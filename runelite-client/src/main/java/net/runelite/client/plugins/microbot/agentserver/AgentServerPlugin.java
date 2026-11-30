@@ -52,7 +52,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 		description = "HTTP server for AI agent communication - exposes widget inspection, game interaction, and state endpoints",
 		tags = {"agent", "ai", "server", "automation"},
 		enabledByDefault = true,
-		alwaysOn = true
+		alwaysOn = true,
+		version = "1.0.1"
 )
 @Slf4j
 public class AgentServerPlugin extends Plugin {

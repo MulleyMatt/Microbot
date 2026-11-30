@@ -596,6 +596,10 @@ return Rs2Tile.fullPathTo(sourceTile, targetTile);
 
 `client.getViewportXOffset/YOffset/Width/Height` covers the whole canvas in the resizable layouts, so a tile that projects inside the viewport can still be drawn under the inventory/side panel, the chatbox or the minimap. A `WALK` menu entry clicks `param0/param1` exactly, so a scene click point under one of those interfaces lands on the interface. Reject scene click points whose click box intersects a visible top-level overlay container and let the caller use the minimap instead.
 
+Read only the containers of the active toplevel (`client.getTopLevelInterfaceId()`, as RuneLite's `OverlayOrigin` does), and do not treat a container's bounds as opaque when they cover most of the viewport. Layout plugins such as Interface Layout can stretch the side, chat or minimap container to the whole canvas so its interfaces can be moved, and that one rectangle then covers every scene target. `Rs2UiHelper.visibleSceneOverlayBounds` uses the visible children of such a container instead.
+
+**Why this matters:** In 2.6.66 on the resizable classic layout with Interface Layout installed, AutoFishing never clicked a fishing spot or the deposit box in plain view and only logged "it is behind the chatbox, side panel or minimap".
+
 **Why this matters:** A Discord report on a clean main build showed the walker clicking the inventory while walking. `Rs2WalkerMovement.sceneCanvasPoint` and `Rs2Camera.isTileOnScreen` only tested the viewport rectangle, so `dispatchSceneWalk` clicked a tile point behind the side panel.
 
 **Pattern to follow:**
@@ -611,7 +615,7 @@ if (!isCanvasPointInsideViewport(canvasPoint, viewport)
 
 **Where this applies:** `Rs2WalkerMovement.sceneCanvasPoint`, `Rs2WalkerMovement.isSceneCanvasClickable`, `Rs2WalkerMovement.dispatchSceneWalk`, and any helper that clicks a projected canvas point with a `WALK` entry.
 
-**Defensive check:** Assert points inside, touching and outside overlay rectangles against `isCanvasPointCoveredByInterface`, as in `Rs2WalkerUnitTest.sceneClickRejectsPointsCoveredByVisibleInterfaces`.
+**Defensive check:** Assert points inside, touching and outside overlay rectangles against `isCanvasPointCoveredByInterface`, as in `Rs2WalkerUnitTest.sceneClickRejectsPointsCoveredByVisibleInterfaces`, and full-canvas containers against `Rs2UiHelper.visibleSceneOverlayBounds`, as in `Rs2UiHelperSceneOverlayBoundsTest`.
 
 ## 31. The player location can be `null` right after a transport
 
@@ -729,3 +733,13 @@ The recovery walk asks the walker for a tile within 2 of the object's own tile. 
 **Where this applies:** `Rs2TileObjectModel.click` (`recoverFromCantReach`).
 
 **Defensive check:** `Rs2TileObjectModelClickRecoveryTest.clicksWhenTheRecoveryWalkEndsWithinRangeOfTheObject`, `doesNotClickWhenTheRecoveryWalkFailsAwayFromTheObject`, `pausesOnlyAfterTheGameKeepsRefusingClicksBesideTheObject` and `CantReachTargetRecoveryTest.onlyAKnownDistanceInsideTheRangeCountsAsBesideTheTarget`.
+
+## 38. A `Tile` held off the client thread can lose its WorldView
+
+`Tile.getWorldLocation()` resolves through the tile's own WorldView. A script thread that holds tiles while the scene is replaced (region load, logout, world hop) gets a `NullPointerException` from `WorldPoint.fromScene` instead of a location. Treat a tile whose world location cannot be resolved as "no path".
+
+**Why this matters:** Telemetry for 2.6.58 recorded `Cannot invoke "net.runelite.api.WorldView.getBaseX()" because "wv" is null` from `Rs2WorldPoint.pathTo`, reached through `distanceToPath` in an AIO Fighter NPC filter. The path tiles came back from `Rs2Tile.pathTo` on the client thread, and the loop that read their world locations ran afterwards on the script thread.
+
+**Where this applies:** `Rs2WorldPoint.pathTo` (returns `null`, so `distanceToPath` returns `Integer.MAX_VALUE`) and any helper that reads `Tile.getWorldLocation()` off the client thread after the tiles were collected.
+
+**Defensive check:** `Rs2WorldPointStaleCheckpointTileTest.pathToReturnsNullWhenACheckpointTileHasLostItsWorldView`.

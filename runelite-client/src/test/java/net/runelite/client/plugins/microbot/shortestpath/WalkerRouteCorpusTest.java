@@ -216,6 +216,21 @@ public class WalkerRouteCorpusTest {
     }
 
     @Test
+    public void mortMyreRepairedRopeBridgeEndRoutesToTheNorthBank() {
+        WorldPoint bridgeNorthEnd = new WorldPoint(3502, 3430, 0);
+        WorldPoint northBank = new WorldPoint(3502, 3432, 0);
+        WorldPoint curpileFyod = new WorldPoint(3508, 3440, 0);
+        List<WorldPoint> path = route(configWith(WalkerRouteCorpusTest::unrestricted),
+                bridgeNorthEnd, curpileFyod);
+
+        assertTrue("a player left on the last bridge tile must still reach Curpile Fyod",
+                arrives(path, curpileFyod, 1));
+        assertTrue("the route must leave the bridge by the Cross-bridge tree",
+                path.size() > 1 && northBank.equals(path.get(1)));
+        assertTrue(usesTransportObject(path, 5003));
+    }
+
+    @Test
     public void quetzalNetworkUsesCurrentQuetzacalliLanding() {
         WorldPoint aldarin = new WorldPoint(1389, 2901, 0);
         WorldPoint quetzacalli = new WorldPoint(1510, 3222, 0);
@@ -489,7 +504,7 @@ public class WalkerRouteCorpusTest {
     }
 
     @Test
-    public void portSarimToMusaPoint_usesShipAndGangplank() {
+    public void portSarimToMusaPoint_usesShipToTheDockLanding() {
         WorldPoint portSarim = new WorldPoint(3029, 3217, 0);
         WorldPoint musaPoint = new WorldPoint(2956, 3146, 0);
         List<WorldPoint> path = route(configWith(t -> unrestricted(t)
@@ -501,8 +516,25 @@ public class WalkerRouteCorpusTest {
         assertTrue("30-coin ship route must arrive at Musa Point", arrives(path, musaPoint, 1));
         assertTrue("Port Sarim to Musa Point must contain a SHIP transport edge",
                 usesTransportType(path, TransportType.SHIP));
-        assertTrue("Microbot's ship route must retain the Musa Point deck/gangplank transition",
+        assertFalse("the ship lands on the Musa Point dock, so the route must not pass the deck tile",
                 visits(path, new WorldPoint(2956, 3143, 1), 0));
+    }
+
+    @Test
+    public void musaPointToPortSarim_usesShipToTheDockLanding() {
+        WorldPoint musaPoint = new WorldPoint(2956, 3146, 0);
+        WorldPoint portSarim = new WorldPoint(3029, 3217, 0);
+        List<WorldPoint> path = route(configWith(t -> unrestricted(t)
+                        || (t.getType() == TransportType.SHIP
+                        && t.getCurrencyAmount() == 30
+                        && (t.getQuests() == null || t.getQuests().isEmpty()))),
+                musaPoint, portSarim);
+
+        assertTrue("30-coin ship route must arrive at Port Sarim", arrives(path, portSarim, 1));
+        assertTrue("Musa Point to Port Sarim must contain a SHIP transport edge",
+                usesTransportType(path, TransportType.SHIP));
+        assertFalse("the ship lands on the Port Sarim dock, so the route must not pass the deck tile",
+                visits(path, new WorldPoint(3032, 3217, 1), 0));
     }
 
     @Test
@@ -916,7 +948,7 @@ public class WalkerRouteCorpusTest {
                     new WorldPoint(3572, 9706, 3), 20672, 20772}
     };
 
-    private static boolean isBarrowsDig(Transport transport) {
+    private static boolean isSpadeDig(Transport transport) {
         return TransportExecutionRegistry.executorFor(transport).orElse(null)
                 == TransportExecutionRegistry.Executor.BARROWS_DIG;
     }
@@ -942,7 +974,7 @@ public class WalkerRouteCorpusTest {
 
     @Test
     public void barrowsMoundsAndIndividualCryptExitsAreStaticallyRoutable() {
-        PathfinderConfig withSpade = configWith(transport -> unrestricted(transport) || isBarrowsDig(transport));
+        PathfinderConfig withSpade = configWith(transport -> unrestricted(transport) || isSpadeDig(transport));
         PathfinderConfig withoutSpecialRequirements = configWith(WalkerRouteCorpusTest::unrestricted);
 
         for (Object[] crypt : BARROWS_CRYPTS) {
@@ -983,10 +1015,35 @@ public class WalkerRouteCorpusTest {
         WorldPoint surface = (WorldPoint) BARROWS_CRYPTS[0][0];
         WorldPoint tunnelChest = new WorldPoint(3551, 9695, 0);
         List<WorldPoint> attempted = route(
-                configWith(transport -> unrestricted(transport) || isBarrowsDig(transport)),
+                configWith(transport -> unrestricted(transport) || isSpadeDig(transport)),
                 surface, tunnelChest);
         assertFalse("a mound dig alone must not claim deterministic access to the randomized tunnel",
                 arrives(attempted, tunnelChest, 2));
+    }
+
+    private static final WorldPoint BRINE_RAT_CAVERN_DIG = new WorldPoint(2748, 3732, 0);
+    private static final WorldPoint BRINE_RAT_CAVERN_LANDING = new WorldPoint(2696, 10120, 0);
+    private static final WorldPoint BRINE_RATS = new WorldPoint(2705, 10133, 0);
+    private static final WorldPoint OLAF = new WorldPoint(2722, 3727, 0);
+
+    @Test
+    public void brineRatCavernIsEnteredByTheSpadeDigAndLeftByTheCaveExit() {
+        List<WorldPoint> blocked = route(configWith(WalkerRouteCorpusTest::unrestricted), OLAF, BRINE_RATS);
+        assertFalse("the cavern has no entry without the spade dig",
+                arrives(blocked, BRINE_RATS, 2));
+
+        List<WorldPoint> entering = route(
+                configWith(transport -> unrestricted(transport) || isSpadeDig(transport)),
+                OLAF, BRINE_RATS);
+        assertTrue("the spade dig must reach the brine rats", arrives(entering, BRINE_RATS, 2));
+        assertTrue("the cavern route must retain the exact spade executor edge",
+                usesExactTransport(entering, BRINE_RAT_CAVERN_DIG, BRINE_RAT_CAVERN_LANDING,
+                        TransportExecutionRegistry.Executor.BARROWS_DIG));
+
+        List<WorldPoint> leaving = route(configWith(WalkerRouteCorpusTest::unrestricted), BRINE_RATS, OLAF);
+        assertTrue("the cave exit must lead back to the surface", arrives(leaving, OLAF, 2));
+        assertTrue("the cavern must be left through the cave exit object",
+                usesTransportObject(leaving, 23158));
     }
 
     private static final WorldPoint GRAND_EXCHANGE = new WorldPoint(3166, 3487, 0);
