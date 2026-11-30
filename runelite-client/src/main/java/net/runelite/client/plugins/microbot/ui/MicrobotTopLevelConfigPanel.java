@@ -65,7 +65,7 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
     private ImageIcon createTextIcon(String text, Color textColor, Color backgroundColor, int width, int height) {
         BufferedImage dummy = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         Graphics2D dummyG = dummy.createGraphics();
-        Font font = FontManager.getRunescapeBoldFont();
+        Font font = PanelFonts.bold();
         dummyG.setFont(font);
         FontMetrics fm = dummyG.getFontMetrics();
         int textWidth = fm.stringWidth(text);
@@ -94,7 +94,7 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
         }
 
         // Set font and text color
-        g2d.setFont(PanelFonts.bold());
+        g2d.setFont(font);
         g2d.setColor(textColor);
 
         // Calculate text position to center it
@@ -130,9 +130,11 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
 
         tabGroup = new MaterialTabGroup();
         if (!ClientTheme.redesign()) {
-            tabGroup.setLayout(new GridLayout(1, 0, 7, 7));
+            tabGroup.setLayout(new GridLayout(1, 0, 4, 4));
+            tabGroup.setBorder(new EmptyBorder(8, 6, 0, 6));
+        } else {
+            tabGroup.setBorder(new EmptyBorder(10, 10, 0, 10));
         }
-        tabGroup.setBorder(new EmptyBorder(10, 10, 0, 10));
 
         content = new JPanel();
         layout = new CardLayout();
@@ -145,12 +147,7 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
 
         this.pluginListPanel = pluginListPanel;
 
-        // Create text-based icons instead of using image files for better clarity
-        ImageIcon myPluginsIcon = createTextIcon("My Plugins", Color.YELLOW, null, 50, 28);
-        ImageIcon installedIcon = createTextIcon("Installed", Color.YELLOW, null, 50, 28);
-        ImageIcon hubIcon = createTextIcon("Plugin Hub", Color.YELLOW, null, 50, 28);
-
-        myPluginsTab = addTab(pluginListPanel.getMuxer(), myPluginsIcon, "My Plugins");
+        myPluginsTab = addTextTab(pluginListPanel.getMuxer(), "My Plugins", "My Plugins");
         myPluginsTab.setOnSelectEvent(() -> {
             pluginListPanel.resetToRoot();
             pluginListPanel.setMode(MicrobotPluginListPanel.PluginListMode.USER_PLUGINS);
@@ -159,8 +156,7 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
         });
         pluginListPanelTab = myPluginsTab;
 
-        installedPluginsTab = new MaterialTab(installedIcon, tabGroup, null);
-        installedPluginsTab.setToolTipText("Installed Microbot Plugins");
+        installedPluginsTab = createTextTab("Installed", "Installed Microbot Plugins");
         installedPluginsTab.setOnSelectEvent(() -> {
             pluginListPanel.resetToRoot();
             pluginListPanel.setMode(MicrobotPluginListPanel.PluginListMode.INSTALLED_PLUGINS);
@@ -306,11 +302,16 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
         return label;
     }
 
-    private MaterialTab addTextTab(MicrobotPluginPanel panel, String label, String tooltip) {
+    private MaterialTab createTextTab(String label, String tooltip) {
         MaterialTab mt = ClientTheme.redesign() ? new MaterialTab(label, tabGroup, null)
-                : new MaterialTab(createTextIcon(label, Color.YELLOW, null, 80, 32), tabGroup, null);
+                : new MaterialTab(createTextIcon(label, Color.YELLOW, null, 50, 28), tabGroup, null);
         mt.setToolTipText(tooltip);
         mt.getAccessibleContext().setAccessibleName(tooltip);
+        return mt;
+    }
+
+    private MaterialTab addTextTab(MicrobotPluginPanel panel, String label, String tooltip) {
+        MaterialTab mt = createTextTab(label, tooltip);
         tabGroup.addTab(mt);
 
         content.add(tooltip, panel.getWrappedPanel()); // Use tooltip as unique key instead of image name
@@ -345,10 +346,7 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
     }
 
     private MaterialTab addTextTab(Provider<? extends MicrobotPluginPanel> panelProvider, String label, String tooltip) {
-        MaterialTab mt = ClientTheme.redesign() ? new MaterialTab(label, tabGroup, null)
-                : new MaterialTab(createTextIcon(label, Color.YELLOW, null, 80, 32), tabGroup, null);
-        mt.setToolTipText(tooltip);
-        mt.getAccessibleContext().setAccessibleName(tooltip);
+        MaterialTab mt = createTextTab(label, tooltip);
         tabGroup.addTab(mt);
 
         mt.setOnSelectEvent(() ->
