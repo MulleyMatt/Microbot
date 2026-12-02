@@ -10,9 +10,9 @@ import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.config.FontType;
 import net.runelite.client.game.SkillIconManager;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.muspah.MuspahConfig;
 import net.runelite.client.plugins.microbot.muspah.MuspahForm;
-import net.runelite.client.plugins.microbot.muspah.MuspahOverlayUtils;
 import net.runelite.client.plugins.microbot.muspah.MuspahPlugin;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
@@ -114,7 +114,7 @@ public class MuspahSceneOverlay extends Overlay
                 || config.phaseDisplayType() == MuspahConfig.DisplayType.BOTH)
         {
             Polygon tilePoly = Perspective.getCanvasTileAreaPoly(client, localPoint, size);
-            MuspahOverlayUtils.renderPolygon(
+            HelperOverlayUtils.renderPolygon(
                     graphics,
                     tilePoly,
                     tileColor,
@@ -142,7 +142,7 @@ public class MuspahSceneOverlay extends Overlay
                 centerCanvas.getY()
         );
 
-        MuspahOverlayUtils.renderTextLocation(
+        HelperOverlayUtils.renderTextLocation(
                 graphics,
                 textLoc,
                 tagText,
@@ -201,7 +201,7 @@ public class MuspahSceneOverlay extends Overlay
 
         // Draw 1-tile expanded melee reach border (7x7 around 5x5 Muspah)
         Polygon meleeReachPoly = Perspective.getCanvasTileAreaPoly(client, muspahLocal, size + 2);
-        MuspahOverlayUtils.renderPolygon(
+        HelperOverlayUtils.renderPolygon(
                 graphics,
                 meleeReachPoly,
                 rangeColor,
@@ -217,7 +217,7 @@ public class MuspahSceneOverlay extends Overlay
                     kiteMsg,
                     localPlayer.getLogicalHeight() + 20
             );
-            MuspahOverlayUtils.renderTextLocation(
+            HelperOverlayUtils.renderTextLocation(
                     graphics,
                     playerTextLoc,
                     kiteMsg,
@@ -267,7 +267,7 @@ public class MuspahSceneOverlay extends Overlay
                 ? MAGIC_CHARGE_COLOR
                 : (shockwaveTicks > 0 ? Color.ORANGE : config.tickCounterColors());
 
-        MuspahOverlayUtils.renderTextLocation(
+        HelperOverlayUtils.renderTextLocation(
                 graphics,
                 textLocation,
                 cntString,
@@ -374,7 +374,7 @@ public class MuspahSceneOverlay extends Overlay
             if (lp != null)
             {
                 Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-                MuspahOverlayUtils.renderPolygon(
+                HelperOverlayUtils.renderPolygon(
                         graphics,
                         poly,
                         STATIONARY_SPIKE_COLOR,
@@ -433,7 +433,7 @@ public class MuspahSceneOverlay extends Overlay
                 conserveStr,
                 player.getLogicalHeight() - 22
         );
-        MuspahOverlayUtils.renderTextLocation(
+        HelperOverlayUtils.renderTextLocation(
                 graphics,
                 txtLoc,
                 conserveStr,
@@ -451,12 +451,12 @@ public class MuspahSceneOverlay extends Overlay
             int fillAlpha)
     {
         Polygon poly = Perspective.getCanvasTilePoly(client, localPoint);
-        MuspahOverlayUtils.renderPolygon(graphics, poly, color, strokeWidth, fillAlpha);
+        HelperOverlayUtils.renderPolygon(graphics, poly, color, strokeWidth, fillAlpha);
 
         if (label != null && !label.isEmpty())
         {
             Point textLoc = Perspective.getCanvasTextLocation(client, graphics, localPoint, label, 0);
-            MuspahOverlayUtils.renderTextLocation(graphics, textLoc, label, color, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, textLoc, label, color, config::textOutline);
         }
     }
 }

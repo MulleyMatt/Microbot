@@ -2,8 +2,8 @@ package net.runelite.client.plugins.microbot.spindel.overlays;
 
 import net.runelite.api.Client;
 import net.runelite.api.Prayer;
-import net.runelite.api.SpriteID;
 import net.runelite.client.game.SpriteManager;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.spindel.SpindelConfig;
 import net.runelite.client.plugins.microbot.spindel.SpindelPlugin;
 import net.runelite.client.ui.overlay.OverlayPanel;
@@ -86,22 +86,6 @@ public class SpindelPrayerHelperOverlay extends OverlayPanel
 
     public static int prayerToSpriteId(Prayer prayer)
     {
-        if (prayer == null)
-        {
-            return -1;
-        }
-        switch (prayer)
-        {
-            case PROTECT_FROM_MELEE:
-                return SpriteID.PRAYER_PROTECT_FROM_MELEE;
-            case PROTECT_FROM_MISSILES:
-                return SpriteID.PRAYER_PROTECT_FROM_MISSILES;
-            case PROTECT_FROM_MAGIC:
-                return SpriteID.PRAYER_PROTECT_FROM_MAGIC;
-            case SMITE:
-                return SpriteID.PRAYER_SMITE;
-            default:
-                return -1;
-        }
+        return HelperOverlayUtils.prayerToSpriteId(prayer);
     }
 }

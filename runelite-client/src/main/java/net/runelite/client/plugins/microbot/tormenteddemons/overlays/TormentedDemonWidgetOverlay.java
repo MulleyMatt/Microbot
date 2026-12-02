@@ -5,9 +5,9 @@ import net.runelite.api.Prayer;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonConfig;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonGearClassifier;
-import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonOverlayUtils;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonPlugin;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonState;
 import net.runelite.client.ui.FontManager;
@@ -100,7 +100,7 @@ public class TormentedDemonWidgetOverlay extends Overlay
         {
             boolean active = client.isPrayerActive(requiredPrayer);
             Color color = active ? Color.GREEN : Color.RED;
-            TormentedDemonOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, !active);
+            HelperOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, !active);
         }
     }
 
@@ -198,7 +198,7 @@ public class TormentedDemonWidgetOverlay extends Overlay
 
             if (color != null)
             {
-                TormentedDemonOverlayUtils.renderWidgetPolygon(graphics, item, color, true, flash);
+                HelperOverlayUtils.renderWidgetPolygon(graphics, item, color, true, flash);
                 drawBoundsLabel(graphics, item.getBounds(), label, color);
             }
         }
@@ -211,7 +211,7 @@ public class TormentedDemonWidgetOverlay extends Overlay
             Widget offerWidget = client.getWidget(InterfaceID.MagicSpellbook.DEMONIC_OFFERING);
             if (offerWidget != null && !offerWidget.isHidden())
             {
-                TormentedDemonOverlayUtils.renderWidgetPolygon(graphics, offerWidget, PURPLE, true, true);
+                HelperOverlayUtils.renderWidgetPolygon(graphics, offerWidget, PURPLE, true, true);
                 drawBoundsLabel(graphics, offerWidget.getBounds(), "OFFER", PURPLE);
             }
         }
@@ -226,7 +226,7 @@ public class TormentedDemonWidgetOverlay extends Overlay
             Widget dcWidget = client.getWidget(InterfaceID.MagicSpellbook.DEATH_CHARGE);
             if (dcWidget != null && !dcWidget.isHidden())
             {
-                TormentedDemonOverlayUtils.renderWidgetPolygon(graphics, dcWidget, Color.CYAN, true, true);
+                HelperOverlayUtils.renderWidgetPolygon(graphics, dcWidget, Color.CYAN, true, true);
                 drawBoundsLabel(graphics, dcWidget.getBounds(), "SPEC+", Color.CYAN);
             }
         }
@@ -248,20 +248,6 @@ public class TormentedDemonWidgetOverlay extends Overlay
 
     public static int prayerToComponentId(Prayer prayer)
     {
-        if (prayer == null)
-        {
-            return -1;
-        }
-        switch (prayer)
-        {
-            case PROTECT_FROM_MAGIC:
-                return InterfaceID.Prayerbook.PRAYER13;
-            case PROTECT_FROM_MISSILES:
-                return InterfaceID.Prayerbook.PRAYER14;
-            case PROTECT_FROM_MELEE:
-                return InterfaceID.Prayerbook.PRAYER15;
-            default:
-                return -1;
-        }
+        return HelperOverlayUtils.prayerToComponentId(prayer);
     }
 }

@@ -4,7 +4,6 @@ import net.runelite.api.Client;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
-import net.runelite.api.widgets.ComponentID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.overlay.Overlay;
@@ -233,7 +232,7 @@ public class MtaInventoryOverlay extends Overlay
 		{
 			return;
 		}
-		Widget inventoryWidget = client.getWidget(ComponentID.INVENTORY_CONTAINER);
+		Widget inventoryWidget = client.getWidget(InterfaceID.Inventory.ITEMS);
 		if (inventoryWidget == null || inventoryWidget.isHidden())
 		{
 			return;

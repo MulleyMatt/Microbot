@@ -10,8 +10,8 @@ import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.config.FontType;
 import net.runelite.client.game.SkillIconManager;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.spindel.SpindelConfig;
-import net.runelite.client.plugins.microbot.spindel.SpindelOverlayUtils;
 import net.runelite.client.plugins.microbot.spindel.SpindelPhase;
 import net.runelite.client.plugins.microbot.spindel.SpindelPlugin;
 import net.runelite.client.ui.overlay.Overlay;
@@ -119,7 +119,7 @@ public class SpindelSceneOverlay extends Overlay
         if (config.displaySpindelTile())
         {
             Polygon tilePoly = Perspective.getCanvasTileAreaPoly(client, localPoint, size);
-            SpindelOverlayUtils.renderPolygon(
+            HelperOverlayUtils.renderPolygon(
                     graphics,
                     tilePoly,
                     tileColor,
@@ -147,7 +147,7 @@ public class SpindelSceneOverlay extends Overlay
                 centerCanvas.getY()
         );
 
-        SpindelOverlayUtils.renderTextLocation(
+        HelperOverlayUtils.renderTextLocation(
                 graphics,
                 textLoc,
                 tagText,
@@ -184,7 +184,7 @@ public class SpindelSceneOverlay extends Overlay
                 tickStr,
                 spindel.getLogicalHeight() - 80
         );
-        SpindelOverlayUtils.renderTextLocation(
+        HelperOverlayUtils.renderTextLocation(
                 graphics,
                 textLocation,
                 tickStr,
@@ -215,7 +215,7 @@ public class SpindelSceneOverlay extends Overlay
                 continue;
             }
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            SpindelOverlayUtils.renderPolygon(
+            HelperOverlayUtils.renderPolygon(
                     graphics,
                     poly,
                     webColor,
@@ -255,7 +255,7 @@ public class SpindelSceneOverlay extends Overlay
                     moveMsg,
                     localPlayer.getLogicalHeight() + 20
             );
-            SpindelOverlayUtils.renderTextLocation(
+            HelperOverlayUtils.renderTextLocation(
                     graphics,
                     playerTextLoc,
                     moveMsg,
@@ -345,7 +345,7 @@ public class SpindelSceneOverlay extends Overlay
             if (lp != null)
             {
                 Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-                SpindelOverlayUtils.renderPolygon(
+                HelperOverlayUtils.renderPolygon(
                         graphics,
                         poly,
                         Color.RED,
@@ -355,7 +355,7 @@ public class SpindelSceneOverlay extends Overlay
             }
 
             Point txtLoc = pker.getCanvasTextLocation(graphics, label, pker.getLogicalHeight() + 30);
-            SpindelOverlayUtils.renderTextLocation(graphics, txtLoc, label, Color.RED, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txtLoc, label, Color.RED, config::textOutline);
         }
     }
 
@@ -379,7 +379,7 @@ public class SpindelSceneOverlay extends Overlay
             Shape clickbox = exitObj.getClickbox();
             if (clickbox != null)
             {
-                SpindelOverlayUtils.renderPolygon(
+                HelperOverlayUtils.renderPolygon(
                         graphics,
                         clickbox,
                         exitColor,
@@ -388,7 +388,7 @@ public class SpindelSceneOverlay extends Overlay
                 );
             }
             Point txtLoc = exitObj.getCanvasTextLocation(graphics, label, 120);
-            SpindelOverlayUtils.renderTextLocation(graphics, txtLoc, label, exitColor, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txtLoc, label, exitColor, config::textOutline);
         }
     }
 
@@ -411,7 +411,7 @@ public class SpindelSceneOverlay extends Overlay
                 conserveStr,
                 player.getLogicalHeight() - 22
         );
-        SpindelOverlayUtils.renderTextLocation(
+        HelperOverlayUtils.renderTextLocation(
                 graphics,
                 txtLoc,
                 conserveStr,
@@ -429,12 +429,12 @@ public class SpindelSceneOverlay extends Overlay
             int fillAlpha)
     {
         Polygon poly = Perspective.getCanvasTilePoly(client, localPoint);
-        SpindelOverlayUtils.renderPolygon(graphics, poly, color, strokeWidth, fillAlpha);
+        HelperOverlayUtils.renderPolygon(graphics, poly, color, strokeWidth, fillAlpha);
 
         if (label != null && !label.isEmpty())
         {
             Point textLoc = Perspective.getCanvasTextLocation(client, graphics, localPoint, label, 0);
-            SpindelOverlayUtils.renderTextLocation(graphics, textLoc, label, color, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, textLoc, label, color, config::textOutline);
         }
     }
 }

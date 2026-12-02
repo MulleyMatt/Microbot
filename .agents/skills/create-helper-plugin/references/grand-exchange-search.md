@@ -33,15 +33,22 @@ This guide details the native RuneLite Grand Exchange search filtering architect
 
 ---
 
-## 2. Widget Injection Timing & Positioning
+## 2. Widget Injection, Region Guard & Dynamic Slot Allocation
 
 - **Event**: Listen for `@Subscribe ScriptPostFired` where `event.getScriptId() == 750` (`SEARCHBOX_LOADED`).
+- **Region Guard**: Only inject when the player is at the Grand Exchange (`worldLocation.getRegionID() == 12598`) so other chatbox search prompts (e.g., skill guides or bank quantity prompts) are unaffected.
 - **Parent Widget**: `client.getWidget(InterfaceID.Chatbox.MES_LAYER)`.
-- **Positioning**:
-  - Size: `20x20`
-  - Position: `x = 455, y = 0` (places button directly to the left of Quest Helper at `x = 480` with zero overlap).
+- **Preferred Default**: Use `HelperGrandExchangeFilterBar` (`net.runelite.client.plugins.microbot.helpercommon`), which calls `HelperButtonSlotAllocator.findGeButtonX(parent, buttonBackgroundWidget, iconWidget)` to pick the rightmost unoccupied `20x20` slot (`455`, `430`, `405`, `380`, `355`, ...) at runtime without overlapping Quest Helper or other active helper plugins.
+- **Positioning & Sprites**:
+  - Size: `20x20`, `y = 0`
   - Background sprite: `SpriteID.Miscgraphics3.UNKNOWN_BUTTON_SQUARE_SMALL` (unselected) and `UNKNOWN_BUTTON_SQUARE_SMALL_SELECTED` (active).
-  - Child icon: sized `16x16` at `x = 457, y = 2`.
+  - Child icon: sized `16x16` at `x = buttonX + 2, y = 2`.
+
+### GE Search Bar Button Allocation (`y = 0`, `20x20`)
+| X Position | Plugin / Owner | Notes |
+|---|---|---|
+| `480` | Quest Helper | Built-in RuneLite/Microbot plugin |
+| Dynamic (`455, 430, 405, ...`) | Herb Run, Redwood, Barbarian Fishing, MTA, Spindel, WGS, Tormented Demons, Vardorvis, and all new plugins | All custom helpers now use `HelperGrandExchangeFilterBar` + `HelperButtonSlotAllocator` to scan `parent.getDynamicChildren()` and claim the rightmost free slot at runtime |
 
 ---
 

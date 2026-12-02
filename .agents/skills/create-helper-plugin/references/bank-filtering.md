@@ -39,17 +39,21 @@ Whenever items are withdrawn or deposited, call `bankSearch.layoutBank()` on the
 clientThread.invokeLater(bankSearch::layoutBank);
 ```
 
-### Bank Universe Button Injection
-To add a toggle button on the bank frame:
-- **Parent**: `client.getWidget(InterfaceID.Bankmain.UNIVERSE)`
-- **Position**: `x = 380, y = 5`, size `25x25` (places it neatly to the left of Quest Helper at `x = 408`).
+### Bank Universe Button Injection & Dynamic Slot Allocation
+To avoid overlapping other active helper plugins on `InterfaceID.Bankmain.UNIVERSE` (`y = 5`, `25x25`):
+- **Preferred Default**: Use `HelperBankFilterBar` (`net.runelite.client.plugins.microbot.helpercommon`), which calls `HelperButtonSlotAllocator.findBankButtonX(parent, buttonBackgroundWidget, iconWidget)` at runtime to automatically pick the rightmost unoccupied `25x25` slot (`380`, `350`, `320`, `290`, ...) without colliding with Quest Helper (`408`) or any other loaded helper plugin.
 - **Sprites**: `SpriteID.Miscgraphics3.UNKNOWN_BUTTON_SQUARE_SMALL` and `UNKNOWN_BUTTON_SQUARE_SMALL_SELECTED`.
 
-### Title Bar Customization
-On `ScriptPreFired` with `scriptId == ScriptID.BANKMAIN_FINISHBUILDING`, customize the title:
-```java
-Widget bankTitle = client.getWidget(InterfaceID.Bankmain.TITLE);
-if (bankTitle != null && active) {
-    bankTitle.setText("Helper Supplies <col=ff9040>(Missing)</col>");
-}
-```
+#### Bank Header Button Allocation (`y = 5`, `25x25`)
+| X Position | Plugin / Owner | Notes |
+|---|---|---|
+| `408` | Quest Helper | Built-in RuneLite/Microbot plugin |
+| Dynamic (`380, 350, 320, ...`) | Herb Run, MTA, Spindel, WGS, Tormented Demons, Vardorvis, and all new plugins | All custom helpers now use `HelperBankFilterBar` + `HelperButtonSlotAllocator` to scan `parent.getDynamicChildren()` and claim the rightmost free slot at runtime |
+
+### Title Bar Customization & Live Refresh
+On `ScriptPreFired`:
+- `ScriptID.BANKMAIN_FINISHBUILDING`: set `InterfaceID.Bankmain.TITLE` text while active.
+- `ScriptID.BANKMAIN_SEARCH_TOGGLE`: close filter when the user clicks the native search button.
+On `ScriptPostFired` (`ScriptID.BANKMAIN_SEARCHING`): set `intStack[intStackSize - 1] = 1` when active.
+On `MenuOptionClicked`: close filter when the user clicks `"View tab"`, `"View all items"`, `"View tag tab"`, or `"Potion store"`.
+On `ItemContainerChanged` (`InventoryID.INV` / `InventoryID.BANK`): recompute missing IDs, auto-close if empty, or call `clientThread.invokeLater(bankSearch::layoutBank)`.

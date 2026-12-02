@@ -8,9 +8,9 @@ import net.runelite.api.Point;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.ItemID;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonConfig;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonGearClassifier;
-import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonOverlayUtils;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonPlugin;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonState;
 import net.runelite.client.ui.overlay.Overlay;
@@ -152,7 +152,7 @@ public class TormentedDemonSceneOverlay extends Overlay
 
             int size = plugin.getNpcSize(demon, 3);
             Polygon poly = Perspective.getCanvasTileAreaPoly(client, lp, size);
-            TormentedDemonOverlayUtils.renderPolygon(graphics, poly, color, outlineWidth, config.fillAlpha());
+            HelperOverlayUtils.renderPolygon(graphics, poly, color, outlineWidth, config.fillAlpha());
 
             StringBuilder label = new StringBuilder("HIT: ").append(targetStyle.getLabel());
             if (state.isShieldDown())
@@ -170,7 +170,7 @@ public class TormentedDemonSceneOverlay extends Overlay
 
             String text = label.toString();
             Point textLoc = demon.getCanvasTextLocation(graphics, text, demon.getLogicalHeight() + 35);
-            TormentedDemonOverlayUtils.renderTextLocation(graphics, textLoc, text, color, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, textLoc, text, color, config::textOutline);
         }
     }
 
@@ -188,9 +188,9 @@ public class TormentedDemonSceneOverlay extends Overlay
                 continue;
             }
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            TormentedDemonOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_DANGER_COLOR, 2, 85);
+            HelperOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_DANGER_COLOR, 2, 85);
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, "FIRE!", 0);
-            TormentedDemonOverlayUtils.renderTextLocation(graphics, txt, "FIRE!", FIRE_BOMB_DANGER_COLOR, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, "FIRE!", FIRE_BOMB_DANGER_COLOR, config::textOutline);
         }
 
         if (plugin.isPlayerInFireBombDanger())
@@ -207,9 +207,9 @@ public class TormentedDemonSceneOverlay extends Overlay
                 Polygon poly = Perspective.getCanvasTilePoly(client, lp);
                 int alpha = i == 0 ? 75 : 35;
                 String tag = i == 0 ? "RUN (CTRL)" : "SAFE";
-                TormentedDemonOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_SAFE_COLOR, 2, alpha);
+                HelperOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_SAFE_COLOR, 2, alpha);
                 Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, tag, 0);
-                TormentedDemonOverlayUtils.renderTextLocation(graphics, txt, tag, FIRE_BOMB_SAFE_COLOR, config::textOutline);
+                HelperOverlayUtils.renderTextLocation(graphics, txt, tag, FIRE_BOMB_SAFE_COLOR, config::textOutline);
             }
         }
     }
@@ -247,12 +247,12 @@ public class TormentedDemonSceneOverlay extends Overlay
                 }
             }
 
-            TormentedDemonOverlayUtils.renderPolygon(graphics, poly, tileColor, 2, 40);
+            HelperOverlayUtils.renderPolygon(graphics, poly, tileColor, 2, 40);
             String label = topDrop.getQuantity() > 1
                     ? topDrop.getName() + " x" + topDrop.getQuantity()
                     : topDrop.getName();
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, label, 15);
-            TormentedDemonOverlayUtils.renderTextLocation(graphics, txt, label, tileColor, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, label, tileColor, config::textOutline);
         }
     }
 
@@ -287,10 +287,10 @@ public class TormentedDemonSceneOverlay extends Overlay
             return;
         }
         Polygon poly = Perspective.getCanvasTilePoly(client, local.getLocalLocation());
-        TormentedDemonOverlayUtils.renderPolygon(graphics, poly, Color.ORANGE, 2, 35);
+        HelperOverlayUtils.renderPolygon(graphics, poly, Color.ORANGE, 2, 35);
         String msg = "MOVE TO OPEN FLOOR";
         Point txt = local.getCanvasTextLocation(graphics, msg, local.getLogicalHeight() + 20);
-        TormentedDemonOverlayUtils.renderTextLocation(graphics, txt, msg, Color.ORANGE, config::textOutline);
+        HelperOverlayUtils.renderTextLocation(graphics, txt, msg, Color.ORANGE, config::textOutline);
     }
 
     private void renderTurnOffPrayersReminder(Graphics2D graphics)
@@ -302,6 +302,6 @@ public class TormentedDemonSceneOverlay extends Overlay
         }
         String text = "TURN OFF PRAYERS";
         Point textLoc = local.getCanvasTextLocation(graphics, text, local.getLogicalHeight() + 40);
-        TormentedDemonOverlayUtils.renderTextLocation(graphics, textLoc, text, Color.RED, config::textOutline);
+        HelperOverlayUtils.renderTextLocation(graphics, textLoc, text, Color.RED, config::textOutline);
     }
 }

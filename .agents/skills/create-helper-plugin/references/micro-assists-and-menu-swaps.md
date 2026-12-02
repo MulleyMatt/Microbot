@@ -121,3 +121,49 @@ public void onPostMenuSort(PostMenuSort event) {
     swapDropToTopIfTarget(client.getMenu());
 }
 ```
+
+---
+
+## Pattern 5: Weapon-Aware Auto Offensive Prayer
+
+Used in [`WgsPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/wgs/WgsPlugin.java#L1510-L1524) and [`TormentedDemonPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/tormenteddemons/TormentedDemonPlugin.java):
+
+- Resolve the player's current attack style from equipped weapon (or manual config override: `AUTO`, `MELEE`, `RANGED`, `MAGIC`).
+- Map style to the best unlocked offensive prayer via Microbot's non-blocking helpers:
+  - `MELEE` -> `Rs2Prayer.getBestMeleePrayer()` (Piety -> Chivalry -> Ultimate Strength)
+  - `RANGED` -> `Rs2Prayer.getBestRangePrayer()` (Rigour -> Eagle Eye)
+  - `MAGIC` -> `Rs2Prayer.getBestMagePrayer()` (Augury -> Mystic Might)
+- Toggle using single-argument `Rs2Prayer.toggle(targetRs2Prayer)` only while in active combat, guarding `client.getBoostedSkillLevel(Skill.PRAYER) > 0`, `client.getRealSkillLevel(Skill.PRAYER) >= target.getLevel()`, and `!client.isPrayerActive(prayer)`.
+
+---
+
+## Pattern 6: Shift-Click / Emergency "Walk Here" NPC Menu Swap
+
+Used in [`TormentedDemonPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/tormenteddemons/TormentedDemonPlugin.java#L787-L830) to prevent misclicking shifting NPC clickboxes during ground hazards:
+
+- Subscribe `@Subscribe(priority = -1) onPostMenuSort(PostMenuSort event)`.
+- Guard `!client.isMenuOpen() && !client.isWidgetSelected()`.
+- Gate on `client.isKeyPressed(KeyCode.KC_SHIFT)` (or `client.isKeyPressed(KeyCode.KC_CONTROL)` when a floor hazard like a fire bomb is active).
+- Inspect `entries = root.getMenuEntries()`; if `entries[entries.length - 1]` targets the boss NPC and is not `MenuAction.WALK`, search downward for `entry.getType() == MenuAction.WALK` and swap/move it to `entries[entries.length - 1]`.
+
+---
+
+## Pattern 7: Instanced Arena Geometry & Pure Safe-Tile Solvers
+
+Used in [`VardorvisArenaSolver`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/vardorvis/VardorvisArenaSolver.java):
+
+- Put all arena bounds, pillar coordinates, hazard lane projection, and safe-tile scoring into a pure, stateless `<Feature>ArenaSolver` class operating strictly in canonical **template `WorldPoint` coordinates**.
+- Pass immutable snapshots (e.g. `AxeSnapshot`, spike tile sets, boss SW tile) so the solver is 100% unit-testable without mocking `Client`.
+- At runtime on the client thread, convert live instance positions to template coordinates with `WorldPoint.fromLocalInstance(client, localPoint)`, and convert returned safe/danger template tiles back to live scene tiles with `WorldPoint.toLocalInstance(client.getTopLevelWorldView(), templatePoint)` before rendering polygons.
+
+---
+
+## Pattern 8: Unified `WidgetOverlay` Highlighting (Prayer Tab, Spellbook, Boss QTE)
+
+Used in `WgsWidgetOverlay`, `TormentedDemonWidgetOverlay`, and [`VardorvisWidgetOverlay`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/vardorvis/overlays/VardorvisWidgetOverlay.java):
+
+- Use a single `OverlayLayer.ABOVE_WIDGETS` overlay class in `overlays/<Feature>WidgetOverlay.java` and delegate drawing to `HelperOverlayUtils.renderWidgetPolygon(...)`.
+- **Prayer Tab Marker**: Check `client.getVarcIntValue(171) == 5`, resolve `HelperOverlayUtils.prayerToComponentId(requiredPrayer)`, and outline red/flashing when inactive or green when active.
+- **Spellbook Highlight**: Check `client.getVarcIntValue(171) == 6` and highlight `InterfaceID.MagicSpellbook.*` widgets (e.g., elemental opposite spells or Telegrab/Alch).
+- **Inventory Gear Switch Highlight**: Scan `InterfaceID.Inventory.ITEMS` children (never deprecated `ComponentID.INVENTORY_CONTAINER`) when boss overheads demand a weapon switch.
+- **Boss QTE Popups**: For interactive QTE overlays (e.g. `InterfaceID.VardorvisQte.QTE_MODEL_1..6`), verify `!widget.isHidden()`, non-empty `getBounds()`, and exclude completed/dying animations (e.g. `spore.getAnimationId() != AnimationID.UI_VARDORVIS_QTE_SPORT_DEATH01`).

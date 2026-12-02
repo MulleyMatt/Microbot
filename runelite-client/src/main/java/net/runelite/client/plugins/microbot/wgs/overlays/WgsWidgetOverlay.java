@@ -6,9 +6,9 @@ import net.runelite.api.Skill;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.wgs.WgsBossStage;
 import net.runelite.client.plugins.microbot.wgs.WgsConfig;
-import net.runelite.client.plugins.microbot.wgs.WgsOverlayUtils;
 import net.runelite.client.plugins.microbot.wgs.WgsPlugin;
 import net.runelite.client.plugins.microbot.wgs.WgsSurokMechanic;
 import net.runelite.client.plugins.microbot.wgs.WgsSupplyCalculator;
@@ -110,7 +110,7 @@ public class WgsWidgetOverlay extends Overlay
         {
             boolean active = client.isPrayerActive(requiredPrayer);
             Color color = active ? Color.GREEN : Color.RED;
-            WgsOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, !active);
+            HelperOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, !active);
         }
     }
 
@@ -123,7 +123,7 @@ public class WgsWidgetOverlay extends Overlay
             Widget spellWidget = client.getWidget(widgetId);
             if (spellWidget != null && !spellWidget.isHidden())
             {
-                WgsOverlayUtils.renderWidgetPolygon(graphics, spellWidget, mechanic.getColor(), true, true);
+                HelperOverlayUtils.renderWidgetPolygon(graphics, spellWidget, mechanic.getColor(), true, true);
                 drawBoundsLabel(graphics, spellWidget.getBounds(), mechanic.getWidgetLabel(), mechanic.getColor());
             }
         }
@@ -171,7 +171,7 @@ public class WgsWidgetOverlay extends Overlay
         {
             if (item != null && item.getItemId() > 0 && targetIds.contains(item.getItemId()))
             {
-                WgsOverlayUtils.renderWidgetPolygon(graphics, item, mechanic.getColor(), true, true);
+                HelperOverlayUtils.renderWidgetPolygon(graphics, item, mechanic.getColor(), true, true);
                 drawBoundsLabel(graphics, item.getBounds(), label, mechanic.getColor());
             }
         }
@@ -193,20 +193,6 @@ public class WgsWidgetOverlay extends Overlay
 
     public static int prayerToComponentId(Prayer prayer)
     {
-        if (prayer == null)
-        {
-            return -1;
-        }
-        switch (prayer)
-        {
-            case PROTECT_FROM_MAGIC:
-                return InterfaceID.Prayerbook.PRAYER13;
-            case PROTECT_FROM_MISSILES:
-                return InterfaceID.Prayerbook.PRAYER14;
-            case PROTECT_FROM_MELEE:
-                return InterfaceID.Prayerbook.PRAYER15;
-            default:
-                return -1;
-        }
+        return HelperOverlayUtils.prayerToComponentId(prayer);
     }
 }

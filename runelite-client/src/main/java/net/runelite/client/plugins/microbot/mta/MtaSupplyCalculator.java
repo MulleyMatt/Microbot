@@ -7,13 +7,12 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
-import net.runelite.api.Varbits;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.plugins.microbot.helpercommon.HelperRunePouchUtil;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
-import net.runelite.client.plugins.microbot.util.inventory.RunePouchType;
 import net.runelite.client.plugins.microbot.util.magic.Runes;
 
 import javax.inject.Inject;
@@ -140,20 +139,6 @@ public class MtaSupplyCalculator
 		ItemID.MAGICTRAINING_PROGHAT_ENERGISED,
 		ItemID.MAGICTRAINING_PROGHAT_FULL
 	);
-
-	private static final int[] RUNE_POUCH_RUNE_VARBITS = {
-		Varbits.RUNE_POUCH_RUNE1,
-		Varbits.RUNE_POUCH_RUNE2,
-		Varbits.RUNE_POUCH_RUNE3,
-		Varbits.RUNE_POUCH_RUNE4
-	};
-
-	private static final int[] RUNE_POUCH_AMOUNT_VARBITS = {
-		Varbits.RUNE_POUCH_AMOUNT1,
-		Varbits.RUNE_POUCH_AMOUNT2,
-		Varbits.RUNE_POUCH_AMOUNT3,
-		Varbits.RUNE_POUCH_AMOUNT4
-	};
 
 	@Getter
 	@RequiredArgsConstructor
@@ -421,47 +406,21 @@ public class MtaSupplyCalculator
 		{
 			return 0;
 		}
-
-		int total = countItemInContainer(InventoryID.INV, targetRune.getItemId());
-		for (Runes combo : Runes.getComboRunes(targetRune))
-		{
-			total += countItemInContainer(InventoryID.INV, combo.getItemId());
-		}
-
-		if (hasRunePouchInInventory() && client != null)
-		{
-			for (int i = 0; i < RUNE_POUCH_RUNE_VARBITS.length; i++)
-			{
-				int runeVarbitVal = client.getVarbitValue(RUNE_POUCH_RUNE_VARBITS[i]);
-				int amountVal = client.getVarbitValue(RUNE_POUCH_AMOUNT_VARBITS[i]);
-				if (runeVarbitVal <= 0 || amountVal <= 0)
-				{
-					continue;
-				}
-				Runes pouchRune = Runes.byVarbitId(runeVarbitVal);
-				if (pouchRune != null && pouchRune.providesRune(targetRune))
-				{
-					total += amountVal;
-				}
-			}
-		}
-
-		return total;
+		ItemContainer inv = client != null ? client.getItemContainer(InventoryID.INV) : null;
+		ItemContainer equip = client != null ? client.getItemContainer(InventoryID.WORN) : null;
+		return HelperRunePouchUtil.getRuneCountInPossession(client, inv, equip, targetRune);
 	}
 
 	public boolean hasRunePouchInInventory()
 	{
-		return countInInventoryOrEquipment(getPouchIdSet()) > 0;
+		ItemContainer inv = client != null ? client.getItemContainer(InventoryID.INV) : null;
+		ItemContainer equip = client != null ? client.getItemContainer(InventoryID.WORN) : null;
+		return HelperRunePouchUtil.hasRunePouch(inv, equip);
 	}
 
 	public static Set<Integer> getPouchIdSet()
 	{
-		Set<Integer> ids = new HashSet<>();
-		for (int id : RunePouchType.getPouchIds())
-		{
-			ids.add(id);
-		}
-		return ids;
+		return HelperRunePouchUtil.getPouchItemIds();
 	}
 
 	public boolean hasPizazzHatInPossession()
@@ -576,20 +535,7 @@ public class MtaSupplyCalculator
 		{
 			return 0;
 		}
-		ItemContainer container = client.getItemContainer(containerId);
-		if (container == null)
-		{
-			return 0;
-		}
-		int count = 0;
-		for (Item item : container.getItems())
-		{
-			if (item != null && item.getId() == itemId)
-			{
-				count += Math.max(1, item.getQuantity());
-			}
-		}
-		return count;
+		return HelperRunePouchUtil.countItemInContainer(client.getItemContainer(containerId), itemId);
 	}
 
 	public int getFreeInventorySlots()

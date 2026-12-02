@@ -3,19 +3,16 @@ package net.runelite.client.plugins.microbot.tormenteddemons;
 import lombok.Value;
 import net.runelite.api.Client;
 import net.runelite.api.InventoryID;
-import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
-import net.runelite.api.Varbits;
 import net.runelite.api.gameval.ItemID;
+import net.runelite.client.plugins.microbot.helpercommon.HelperRunePouchUtil;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
-import net.runelite.client.plugins.microbot.util.inventory.RunePouchType;
 import net.runelite.client.plugins.microbot.util.magic.Runes;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -43,20 +40,6 @@ public class TormentedDemonSupplyCalculator
             ItemID.DIVINE_RUNE_POUCH_TROUVER,
             ItemID.BH_RUNE_POUCH,
             ItemID.BH_RUNE_POUCH_TROUVER
-    };
-
-    private static final int[] RUNE_POUCH_RUNE_VARBITS = {
-            Varbits.RUNE_POUCH_RUNE1,
-            Varbits.RUNE_POUCH_RUNE2,
-            Varbits.RUNE_POUCH_RUNE3,
-            Varbits.RUNE_POUCH_RUNE4
-    };
-
-    private static final int[] RUNE_POUCH_AMOUNT_VARBITS = {
-            Varbits.RUNE_POUCH_AMOUNT1,
-            Varbits.RUNE_POUCH_AMOUNT2,
-            Varbits.RUNE_POUCH_AMOUNT3,
-            Varbits.RUNE_POUCH_AMOUNT4
     };
 
     private final Client client;
@@ -324,79 +307,16 @@ public class TormentedDemonSupplyCalculator
 
     public int getRuneCountInPossession(ItemContainer inv, ItemContainer equip, Runes targetRune)
     {
-        if (targetRune == null)
-        {
-            return 0;
-        }
-
-        int total = 0;
-        if (inv != null)
-        {
-            total += countItemInContainer(inv, targetRune.getItemId());
-            for (Runes combo : Runes.getComboRunes(targetRune))
-            {
-                total += countItemInContainer(inv, combo.getItemId());
-            }
-        }
-
-        if (hasRunePouch(inv, equip) && client != null)
-        {
-            for (int i = 0; i < RUNE_POUCH_RUNE_VARBITS.length; i++)
-            {
-                int runeVarbitVal = client.getVarbitValue(RUNE_POUCH_RUNE_VARBITS[i]);
-                int amountVal = client.getVarbitValue(RUNE_POUCH_AMOUNT_VARBITS[i]);
-                if (runeVarbitVal <= 0 || amountVal <= 0)
-                {
-                    continue;
-                }
-                Runes pouchRune = Runes.byVarbitId(runeVarbitVal);
-                if (pouchRune != null && pouchRune.providesRune(targetRune))
-                {
-                    total += amountVal;
-                }
-            }
-        }
-
-        return total;
-    }
-
-    private static boolean hasRunePouch(ItemContainer inv, ItemContainer equip)
-    {
-        for (int pouchId : getPouchIdSet())
-        {
-            if ((inv != null && countItemInContainer(inv, pouchId) > 0)
-                    || (equip != null && countItemInContainer(equip, pouchId) > 0))
-            {
-                return true;
-            }
-        }
-        return false;
+        return HelperRunePouchUtil.getRuneCountInPossession(client, inv, equip, targetRune);
     }
 
     public static Set<Integer> getPouchIdSet()
     {
-        Set<Integer> ids = new HashSet<>();
-        for (int id : RunePouchType.getPouchIds())
-        {
-            ids.add(id);
-        }
-        return ids;
+        return HelperRunePouchUtil.getPouchItemIds();
     }
 
     public static int countItemInContainer(ItemContainer container, int itemId)
     {
-        if (container == null || container.getItems() == null)
-        {
-            return 0;
-        }
-        int count = 0;
-        for (Item item : container.getItems())
-        {
-            if (item != null && item.getId() == itemId)
-            {
-                count += Math.max(1, item.getQuantity());
-            }
-        }
-        return count;
+        return HelperRunePouchUtil.countItemInContainer(container, itemId);
     }
 }

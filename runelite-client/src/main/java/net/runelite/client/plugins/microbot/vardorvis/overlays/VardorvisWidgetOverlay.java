@@ -2,10 +2,9 @@ package net.runelite.client.plugins.microbot.vardorvis.overlays;
 
 import net.runelite.api.Client;
 import net.runelite.api.Prayer;
-import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisConfig;
-import net.runelite.client.plugins.microbot.vardorvis.VardorvisOverlayUtils;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisPlugin;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.overlay.Overlay;
@@ -89,7 +88,7 @@ public class VardorvisWidgetOverlay extends Overlay
         {
             boolean active = client.isPrayerActive(requiredPrayer);
             Color color = active ? Color.GREEN : Color.RED;
-            VardorvisOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, !active);
+            HelperOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, !active);
         }
     }
 
@@ -108,7 +107,7 @@ public class VardorvisWidgetOverlay extends Overlay
                 continue;
             }
             Rectangle bounds = spore.getBounds();
-            VardorvisOverlayUtils.renderWidgetPolygon(graphics, spore, neon, true, true);
+            HelperOverlayUtils.renderWidgetPolygon(graphics, spore, neon, true, true);
 
             graphics.setColor(neon);
             graphics.setStroke(new BasicStroke(3.0f));
@@ -130,20 +129,6 @@ public class VardorvisWidgetOverlay extends Overlay
 
     public static int prayerToComponentId(Prayer prayer)
     {
-        if (prayer == null)
-        {
-            return -1;
-        }
-        switch (prayer)
-        {
-            case PROTECT_FROM_MAGIC:
-                return InterfaceID.Prayerbook.PRAYER13;
-            case PROTECT_FROM_MISSILES:
-                return InterfaceID.Prayerbook.PRAYER14;
-            case PROTECT_FROM_MELEE:
-                return InterfaceID.Prayerbook.PRAYER15;
-            default:
-                return -1;
-        }
+        return HelperOverlayUtils.prayerToComponentId(prayer);
     }
 }

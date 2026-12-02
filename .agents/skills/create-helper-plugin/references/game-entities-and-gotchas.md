@@ -159,3 +159,29 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Fire Bomb / Shield / Defenceless: `AnimationID.LUC2_UNDEAD_DEMON_EXPLOSION_FIRE = 11387`, `SpotanimID.LUC2_UNDEAD_DEMON_FIREBALL_LARGE_PROJ = 2855`, impacts `2846`/`2856`, shield down `2849`, shield restore `2850`/`4032`, flames extinguished (100% accuracy) `LUC2_UNDEAD_DEMON_SHIELD_DEPLETE_SPOT = 4033`; Stone of Jas quest boost: `VarbitID.WGS_STONE_OF_JAS_BOOST = 10934`.
   - Post-Quest Temple Farming IDs: Regions `16196, 16197, 16452, 16453`; Multi-combat counter varbit `VarbitID.TD_MULTIWAY_INDICATOR = 10960` (`1` = Single, `2` = Double, `3` = Triple); Uniques `ItemID.TORMENTED_SYNAPSE = 29580`, `ItemID.BONE_CLAW = 29574` (drop), `ItemID.BONE_CLAWS = 29577` (combined); Temple scroll `ItemID.TELEPORTSCROLL_GUTHIXIAN_TEMPLE = 29684`; Smouldering drops `SMOULDERING_HEART = 29583`, `SMOULDERING_PILE_OF_FLESH = 29585`, `SMOULDERING_GLAND = 29587`.
 
+---
+
+## 10. Desert Treasure II — Vardorvis (Stranglewood Ritual Site)
+
+- **Template Region & Instanced Arena**:
+  - Template region `4405` (instanced encounter — always map via `WorldPoint.fromLocalInstance` / `WorldPoint.toLocalInstance`).
+  - 11x11 combat arena: `x=1124..1134, y=3413..3423`, center `(1129, 3418, 0)`, Ritual Site entrance zone `x=1118..1142, y=3404..3432, plane=0`.
+  - 4 Cardinal Edge safe tiles: `(1124,3418)`, `(1134,3418)`, `(1129,3423)`, `(1129,3413)`.
+  - 8 Pillar Axe-Skip tiles: `(1125,3420)`, `(1125,3416)`, `(1127,3422)`, `(1131,3422)`, `(1133,3420)`, `(1133,3416)`, `(1127,3414)`, `(1131,3414)`.
+- **Boss & Mechanic NPC IDs (`net.runelite.api.gameval.NpcID`)**:
+  - Active combat forms: `VARDORVIS = 12223` (Post-Quest/Awakened), `VARDORVIS_QUEST = 12224`, `DEADMAN_BREACH_VARDORVIS = 13656`.
+  - Dormant / cutscene forms: `VARDORVIS_BASE_QUEST = 12425`, `VARDORVIS_BASE_POSTQUEST = 12426`, `VARDORVIS_BASE = 12427`, `VARDORVIS_CUTSCENE = 12228`.
+  - Head & Axes: `VARDORVIS_HEAD_TENTACLE = 12226`, `VARDORVIS_BIG_TENTACLE = 12225`, `VARDORVIS_AXE = 12227` (moving), `VARDORVIS_AXE_STATIC = 12229` (spawning).
+- **Animations (`net.runelite.api.gameval.AnimationID`)**:
+  - `NPC_VARDORVIS_01_IDLE_01 = 10337`, `MELEE_01 = 10340`, `DASH_01 = 10341`, `ENTANGLE_START = 10342`, `DEATH_01 = 10346`, `HEAD_01_SCREAM_01 = 10348`.
+  - Strangle QTE clicked/dead blood spore: `UI_VARDORVIS_QTE_SPORT_DEATH01 = 10375`.
+- **Spotanims & Projectiles (`net.runelite.api.gameval.SpotanimID`)**:
+  - Head Gaze projectiles: `VFX_VARDORVIS_HEAD_PROJECTILE_MAGIC_01 = 2520`, `VFX_VARDORVIS_HEAD_PROJECTILE_RANGED_01 = 2521` (impacts `2551` / `2552`).
+  - Head Gaze screams: `VFX_VARDORVIS_01_HEAD_01_SCREAM_MAGIC_01 = 2549`, `VFX_VARDORVIS_01_HEAD_01_SCREAM_RANGED_01 = 2550`.
+  - Darting Spikes: `VARDORVIS_SPIKE_IMPALE = 2508`, `VFX_VARDORVIS_SPIKE_SPAWN_02 = 2509`, `VFX_VARDORVIS_SPIKE_WARNING_01 = 2510`, `WARNING_02 = 2511`, `COMBINED = 2512`, `VARDORVIS_SPIKE_SPAWN_SHORT = 2516`, `MED = 2517`, `TALL = 2518`.
+- **Strangle QTE Interface (`net.runelite.api.gameval.InterfaceID`)**:
+  - Group `InterfaceID.VARDORVIS_QTE = 833`, root `VardorvisQte.MAIN` / `UNIVERSE`.
+  - 6 blood spore widgets: `VardorvisQte.QTE_MODEL_1..6` (active when non-null, `!isHidden()`, non-empty `getBounds()`, and `getAnimationId() != AnimationID.UI_VARDORVIS_QTE_SPORT_DEATH01`).
+- **Quest Key & Supplies (`ItemID`)**:
+  - `ItemID.DT2_STRANGLEWOOD_KEY = 28389` (dropped on quest kill), Haemostatic dressing `ItemID._4DOSEHAEMOSTATICDRESSING`..`_1DOSEHAEMOSTATICDRESSING`.
+

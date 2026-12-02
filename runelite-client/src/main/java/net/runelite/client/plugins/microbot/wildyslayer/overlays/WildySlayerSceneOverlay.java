@@ -5,8 +5,8 @@ import net.runelite.api.Perspective;
 import net.runelite.api.Player;
 import net.runelite.api.Point;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.wildyslayer.WildySlayerConfig;
-import net.runelite.client.plugins.microbot.wildyslayer.WildySlayerOverlayUtils;
 import net.runelite.client.plugins.microbot.wildyslayer.WildySlayerPlugin;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
@@ -68,7 +68,7 @@ public class WildySlayerSceneOverlay extends Overlay
             if (lp != null)
             {
                 Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-                WildySlayerOverlayUtils.renderPolygon(
+                HelperOverlayUtils.renderPolygon(
                         graphics,
                         poly,
                         Color.RED,
@@ -78,7 +78,7 @@ public class WildySlayerSceneOverlay extends Overlay
             }
 
             Point txtLoc = pker.getCanvasTextLocation(graphics, label, pker.getLogicalHeight() + 30);
-            WildySlayerOverlayUtils.renderTextLocation(graphics, txtLoc, label, Color.RED, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txtLoc, label, Color.RED, config::textOutline);
         }
 
         graphics.setFont(prevFont);

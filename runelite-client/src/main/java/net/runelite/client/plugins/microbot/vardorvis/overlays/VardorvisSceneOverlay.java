@@ -8,9 +8,9 @@ import net.runelite.api.Point;
 import net.runelite.api.Prayer;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisArenaSolver;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisConfig;
-import net.runelite.client.plugins.microbot.vardorvis.VardorvisOverlayUtils;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisPlugin;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
@@ -141,7 +141,7 @@ public class VardorvisSceneOverlay extends Overlay
                 continue;
             }
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            VardorvisOverlayUtils.renderPolygon(graphics, poly, markerColor, 1, fillAlpha);
+            HelperOverlayUtils.renderPolygon(graphics, poly, markerColor, 1, fillAlpha);
         }
     }
 
@@ -161,7 +161,7 @@ public class VardorvisSceneOverlay extends Overlay
                 continue;
             }
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            VardorvisOverlayUtils.renderPolygon(graphics, poly, pathColor, 1, pathFill);
+            HelperOverlayUtils.renderPolygon(graphics, poly, pathColor, 1, pathFill);
         }
     }
 
@@ -176,9 +176,9 @@ public class VardorvisSceneOverlay extends Overlay
                 continue;
             }
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            VardorvisOverlayUtils.renderPolygon(graphics, poly, spikeColor, Math.max(2, config.outlineWidth()), 75);
+            HelperOverlayUtils.renderPolygon(graphics, poly, spikeColor, Math.max(2, config.outlineWidth()), 75);
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, "SPIKE", 0);
-            VardorvisOverlayUtils.renderTextLocation(graphics, txt, "SPIKE", spikeColor, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, "SPIKE", spikeColor, config::textOutline);
         }
     }
 
@@ -199,11 +199,11 @@ public class VardorvisSceneOverlay extends Overlay
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
             int alpha = i == 0 ? (urgent ? 85 : 55) : 30;
             int stroke = i == 0 ? Math.max(2, config.outlineWidth() + 1) : Math.max(1, config.outlineWidth());
-            VardorvisOverlayUtils.renderPolygon(graphics, poly, safeColor, stroke, alpha);
+            HelperOverlayUtils.renderPolygon(graphics, poly, safeColor, stroke, alpha);
 
             String tag = i == 0 ? (urgent ? "DODGE" : "SAFE") : "ALT";
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, tag, 0);
-            VardorvisOverlayUtils.renderTextLocation(graphics, txt, tag, safeColor, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, tag, safeColor, config::textOutline);
         }
     }
 
@@ -225,7 +225,7 @@ public class VardorvisSceneOverlay extends Overlay
             int size = tracked.getSize();
             Color color = tracked.isMoving() ? config.axeMoveColor() : config.axeSpawnColor();
             Polygon areaPoly = Perspective.getCanvasTileAreaPoly(client, lp, size);
-            VardorvisOverlayUtils.renderPolygon(graphics, areaPoly, color, strokeWidth, tracked.isMoving() ? 60 : 35);
+            HelperOverlayUtils.renderPolygon(graphics, areaPoly, color, strokeWidth, tracked.isMoving() ? 60 : 35);
 
             if (config.showAxePaths() && (tracked.getDirX() != 0 || tracked.getDirY() != 0) && tracked.getCurrentSwTemplate() != null)
             {
@@ -234,7 +234,7 @@ public class VardorvisSceneOverlay extends Overlay
 
             String label = tracked.isMoving() ? "AXE" : "SPAWN";
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, label, 20);
-            VardorvisOverlayUtils.renderTextLocation(graphics, txt, label, color, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, label, color, config::textOutline);
         }
     }
 
@@ -289,7 +289,7 @@ public class VardorvisSceneOverlay extends Overlay
         int stroke = Math.max(1, config.outlineWidth());
 
         Polygon poly = Perspective.getCanvasTileAreaPoly(client, lp, size);
-        VardorvisOverlayUtils.renderPolygon(graphics, poly, color, stroke, config.fillAlpha());
+        HelperOverlayUtils.renderPolygon(graphics, poly, color, stroke, config.fillAlpha());
         modelOutlineRenderer.drawOutline(boss, stroke, color, 2);
 
         StringBuilder sb = new StringBuilder();
@@ -305,7 +305,7 @@ public class VardorvisSceneOverlay extends Overlay
         {
             String label = sb.toString().trim();
             Point txt = boss.getCanvasTextLocation(graphics, label, boss.getLogicalHeight() + 30);
-            VardorvisOverlayUtils.renderTextLocation(graphics, txt, label, color, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, label, color, config::textOutline);
         }
     }
 
@@ -325,7 +325,7 @@ public class VardorvisSceneOverlay extends Overlay
 
             modelOutlineRenderer.drawOutline(head, Math.max(2, config.outlineWidth()), color, 2);
             Point txt = head.getCanvasTextLocation(graphics, label, head.getLogicalHeight() + 25);
-            VardorvisOverlayUtils.renderTextLocation(graphics, txt, label, color, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, label, color, config::textOutline);
         }
     }
 
@@ -337,9 +337,9 @@ public class VardorvisSceneOverlay extends Overlay
             return;
         }
         Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-        VardorvisOverlayUtils.renderPolygon(graphics, poly, TEMPLE_KEY_COLOR, 2, 60);
+        HelperOverlayUtils.renderPolygon(graphics, poly, TEMPLE_KEY_COLOR, 2, 60);
         Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, "PICK UP TEMPLE KEY!", 15);
-        VardorvisOverlayUtils.renderTextLocation(graphics, txt, "PICK UP TEMPLE KEY!", TEMPLE_KEY_COLOR, config::textOutline);
+        HelperOverlayUtils.renderTextLocation(graphics, txt, "PICK UP TEMPLE KEY!", TEMPLE_KEY_COLOR, config::textOutline);
     }
 
     private void renderTurnOffPrayersReminder(Graphics2D graphics)
@@ -351,6 +351,6 @@ public class VardorvisSceneOverlay extends Overlay
         }
         String text = "Turn off prayers!";
         Point txt = local.getCanvasTextLocation(graphics, text, local.getLogicalHeight() + 35);
-        VardorvisOverlayUtils.renderTextLocation(graphics, txt, text, Color.CYAN, config::textOutline);
+        HelperOverlayUtils.renderTextLocation(graphics, txt, text, Color.CYAN, config::textOutline);
     }
 }

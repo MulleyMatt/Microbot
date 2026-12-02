@@ -4,8 +4,8 @@ import net.runelite.api.Client;
 import net.runelite.api.Prayer;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.muspah.MuspahConfig;
-import net.runelite.client.plugins.microbot.muspah.MuspahOverlayUtils;
 import net.runelite.client.plugins.microbot.muspah.MuspahPlugin;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
@@ -67,7 +67,7 @@ public class MuspahPrayerMarkerOverlay extends Overlay
                     boolean active = client.isPrayerActive(requiredPrayer);
                     Color color = active ? Color.GREEN : Color.RED;
                     boolean urgentFlash = !active && plugin.getMagicAttackTicks() > 0;
-                    MuspahOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, urgentFlash);
+                    HelperOverlayUtils.renderWidgetPolygon(graphics, prayerWidget, color, true, urgentFlash);
                 }
             }
         }
@@ -79,7 +79,7 @@ public class MuspahPrayerMarkerOverlay extends Overlay
             {
                 boolean smiteActive = client.isPrayerActive(Prayer.SMITE);
                 Color smiteColor = smiteActive ? Color.GREEN : Color.CYAN;
-                MuspahOverlayUtils.renderWidgetPolygon(graphics, smiteWidget, smiteColor, true, false);
+                HelperOverlayUtils.renderWidgetPolygon(graphics, smiteWidget, smiteColor, true, false);
             }
         }
 
@@ -88,22 +88,6 @@ public class MuspahPrayerMarkerOverlay extends Overlay
 
     public static int prayerToComponentId(Prayer prayer)
     {
-        if (prayer == null)
-        {
-            return -1;
-        }
-        switch (prayer)
-        {
-            case PROTECT_FROM_MAGIC:
-                return InterfaceID.Prayerbook.PRAYER13;
-            case PROTECT_FROM_MISSILES:
-                return InterfaceID.Prayerbook.PRAYER14;
-            case PROTECT_FROM_MELEE:
-                return InterfaceID.Prayerbook.PRAYER15;
-            case SMITE:
-                return InterfaceID.Prayerbook.PRAYER18;
-            default:
-                return -1;
-        }
+        return HelperOverlayUtils.prayerToComponentId(prayer);
     }
 }

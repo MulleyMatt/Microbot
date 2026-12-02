@@ -8,6 +8,7 @@ import net.runelite.api.Point;
 import net.runelite.api.Prayer;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.wgs.WgsBalanceElementalStyle;
 import net.runelite.client.plugins.microbot.wgs.WgsBossStage;
 import net.runelite.client.plugins.microbot.wgs.WgsConfig;
@@ -101,13 +102,13 @@ public class WgsSceneOverlay extends Overlay
                 Polygon poly = Perspective.getCanvasTileAreaPoly(client, lp, size);
                 boolean protectMage = client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC);
                 Color color = protectMage ? new Color(0, 210, 255) : Color.RED;
-                WgsOverlayUtils.renderPolygon(graphics, poly, color, config.outlineWidth(), config.fillAlpha());
+                HelperOverlayUtils.renderPolygon(graphics, poly, color, config.outlineWidth(), config.fillAlpha());
 
                 String label = protectMage
                         ? "Surok (" + plugin.getSurokAttacksSinceSpecial() + "/8)"
                         : "PRAY MAGIC NOW!";
                 Point textLoc = surok.getCanvasTextLocation(graphics, label, surok.getLogicalHeight() + 40);
-                WgsOverlayUtils.renderTextLocation(graphics, textLoc, label, color, config::textOutline);
+                HelperOverlayUtils.renderTextLocation(graphics, textLoc, label, color, config::textOutline);
             }
         }
 
@@ -144,9 +145,9 @@ public class WgsSceneOverlay extends Overlay
             }
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
             Color c = WgsSurokMechanic.LIT_EXPLOSIVE_GROUND.getColor();
-            WgsOverlayUtils.renderPolygon(graphics, poly, c, Math.max(2, config.outlineWidth()), 55);
+            HelperOverlayUtils.renderPolygon(graphics, poly, c, Math.max(2, config.outlineWidth()), 55);
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, "TELEGRAB -> ALCH!", 20);
-            WgsOverlayUtils.renderTextLocation(graphics, txt, "TELEGRAB -> ALCH!", c, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, "TELEGRAB -> ALCH!", c, config::textOutline);
         }
 
         NPC unconscious = plugin.getSurokUnconsciousNpc();
@@ -183,11 +184,11 @@ public class WgsSceneOverlay extends Overlay
 
         int size = plugin.getNpcSize(boss, 3);
         Polygon poly = Perspective.getCanvasTileAreaPoly(client, lp, size);
-        WgsOverlayUtils.renderPolygon(graphics, poly, style.getColor(), config.outlineWidth(), config.fillAlpha());
+        HelperOverlayUtils.renderPolygon(graphics, poly, style.getColor(), config.outlineWidth(), config.fillAlpha());
 
         String header = style.getPrayerPrompt() + " (" + plugin.getBalanceRemainingInRotation() + " left)";
         Point headerLoc = boss.getCanvasTextLocation(graphics, header, boss.getLogicalHeight() + 45);
-        WgsOverlayUtils.renderTextLocation(graphics, headerLoc, header, style.getColor(), config::textOutline);
+        HelperOverlayUtils.renderTextLocation(graphics, headerLoc, header, style.getColor(), config::textOutline);
 
         String attackRec = WgsOverlayUtils.recommendPlayerAttackStyle(
                 plugin.getBalanceProtectedStyles(),
@@ -196,7 +197,7 @@ public class WgsSceneOverlay extends Overlay
         Point recLoc = Perspective.localToCanvas(client, lp, client.getPlane(), 0);
         if (recLoc != null)
         {
-            WgsOverlayUtils.renderTextLocation(graphics, recLoc, attackRec, Color.GREEN, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, recLoc, attackRec, Color.GREEN, config::textOutline);
         }
     }
 
@@ -224,7 +225,7 @@ public class WgsSceneOverlay extends Overlay
             Polygon poly = Perspective.getCanvasTileAreaPoly(client, lp, size);
             boolean shieldDown = state.getShieldDownTicks() > 0;
             Color tileColor = shieldDown ? Color.GREEN : new Color(255, 130, 50);
-            WgsOverlayUtils.renderPolygon(graphics, poly, tileColor, config.outlineWidth(), config.fillAlpha());
+            HelperOverlayUtils.renderPolygon(graphics, poly, tileColor, config.outlineWidth(), config.fillAlpha());
 
             StringBuilder label = new StringBuilder();
             if (state.getRequiredPrayer() != null)
@@ -252,7 +253,7 @@ public class WgsSceneOverlay extends Overlay
 
             String text = label.toString();
             Point textLoc = demon.getCanvasTextLocation(graphics, text, demon.getLogicalHeight() + 35);
-            WgsOverlayUtils.renderTextLocation(graphics, textLoc, text, tileColor, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, textLoc, text, tileColor, config::textOutline);
         }
 
         // Fire bomb danger tiles
@@ -264,9 +265,9 @@ public class WgsSceneOverlay extends Overlay
                 continue;
             }
             Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-            WgsOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_DANGER_COLOR, 2, 75);
+            HelperOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_DANGER_COLOR, 2, 75);
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, "FIRE", 0);
-            WgsOverlayUtils.renderTextLocation(graphics, txt, "FIRE", FIRE_BOMB_DANGER_COLOR, config::textOutline);
+            HelperOverlayUtils.renderTextLocation(graphics, txt, "FIRE", FIRE_BOMB_DANGER_COLOR, config::textOutline);
         }
 
         // Safe escape tiles when standing in fire bomb danger
@@ -281,9 +282,9 @@ public class WgsSceneOverlay extends Overlay
                     continue;
                 }
                 Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-                WgsOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_SAFE_COLOR, 2, 40);
+                HelperOverlayUtils.renderPolygon(graphics, poly, FIRE_BOMB_SAFE_COLOR, 2, 40);
                 Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, "SAFE", 0);
-                WgsOverlayUtils.renderTextLocation(graphics, txt, "SAFE", FIRE_BOMB_SAFE_COLOR, config::textOutline);
+                HelperOverlayUtils.renderTextLocation(graphics, txt, "SAFE", FIRE_BOMB_SAFE_COLOR, config::textOutline);
             }
         }
     }
@@ -301,9 +302,9 @@ public class WgsSceneOverlay extends Overlay
         }
         int size = plugin.getNpcSize(npc, 1);
         Polygon poly = Perspective.getCanvasTileAreaPoly(client, lp, size);
-        WgsOverlayUtils.renderPolygon(graphics, poly, color, Math.max(2, config.outlineWidth()), 45);
+        HelperOverlayUtils.renderPolygon(graphics, poly, color, Math.max(2, config.outlineWidth()), 45);
         Point textLoc = npc.getCanvasTextLocation(graphics, text, npc.getLogicalHeight() + 30);
-        WgsOverlayUtils.renderTextLocation(graphics, textLoc, text, color, config::textOutline);
+        HelperOverlayUtils.renderTextLocation(graphics, textLoc, text, color, config::textOutline);
     }
 
     private void renderPrayerConservation(Graphics2D graphics)
@@ -315,6 +316,6 @@ public class WgsSceneOverlay extends Overlay
         }
         String text = "TURN OFF PRAYERS";
         Point textLoc = local.getCanvasTextLocation(graphics, text, local.getLogicalHeight() + 40);
-        WgsOverlayUtils.renderTextLocation(graphics, textLoc, text, Color.RED, config::textOutline);
+        HelperOverlayUtils.renderTextLocation(graphics, textLoc, text, Color.RED, config::textOutline);
     }
 }

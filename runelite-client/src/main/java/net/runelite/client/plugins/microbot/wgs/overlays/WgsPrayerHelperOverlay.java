@@ -2,8 +2,8 @@ package net.runelite.client.plugins.microbot.wgs.overlays;
 
 import net.runelite.api.Client;
 import net.runelite.api.Prayer;
-import net.runelite.api.SpriteID;
 import net.runelite.client.game.SpriteManager;
+import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.wgs.WgsBossStage;
 import net.runelite.client.plugins.microbot.wgs.WgsConfig;
 import net.runelite.client.plugins.microbot.wgs.WgsPlugin;
@@ -127,20 +127,6 @@ public class WgsPrayerHelperOverlay extends OverlayPanel
 
     public static int prayerToSpriteId(Prayer prayer)
     {
-        if (prayer == null)
-        {
-            return -1;
-        }
-        switch (prayer)
-        {
-            case PROTECT_FROM_MELEE:
-                return SpriteID.PRAYER_PROTECT_FROM_MELEE;
-            case PROTECT_FROM_MISSILES:
-                return SpriteID.PRAYER_PROTECT_FROM_MISSILES;
-            case PROTECT_FROM_MAGIC:
-                return SpriteID.PRAYER_PROTECT_FROM_MAGIC;
-            default:
-                return -1;
-        }
+        return HelperOverlayUtils.prayerToSpriteId(prayer);
     }
 }
