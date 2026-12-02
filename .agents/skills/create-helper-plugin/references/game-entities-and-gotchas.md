@@ -243,4 +243,33 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Projectiles & Spotanims: Magic orb `VFX_DUKE_SUCELLUS_ATTACK_MAGIC_PROJECTILE_01 = 2434`, Gas Flare spit `PROJANIM_DUKE_SPIT_01 = 2436`, vent GFX `SPOTANIM_DUKE_VENT_01_SPAWN_01 = 2431` / `IDLE_01 = 2432`, melee slam tiles `2437, 2438, 2440..2443`.
   - Freezing Gaze overlay widget group: `InterfaceID.DUKE_SIGHT = 829` (`DukeSight.DUKE_EYE_MODEL`).
 
+---
+
+## 13. Desert Treasure II — The Whisperer (Lassar Undercity — Sunken Cathedral)
+
+- **Template Region & Instanced Arena**:
+  - Template region `10595` (instanced encounter — always map via `WorldPoint.fromLocalInstance` / `WorldPoint.toLocalInstance`).
+  - Sunken Cathedral zone: `x=2638..2674, y=6350..6395, plane=0`, center / Odd Figure / Quest Entrails: `(2656, 6369, 0)` / `(2656, 6370, 0)`.
+- **Boss & Mechanic NPC IDs (`net.runelite.api.gameval.NpcID`)**:
+  - Odd Figure: `WHISPERER_SPAWN = 12203`, `WHISPERER_CUTSCENE = 12213` (size 3).
+  - Post-Quest (900 HP, 140 Enrage heal) / Awakened (2700 HP, 250 Enrage heal): `WHISPERER = 12204`, `WHISPERER_MELEE = 12205`.
+  - Quest (660 HP, 100 Enrage heal): `WHISPERER_QUEST = 12206`, `WHISPERER_MELEE_QUEST = 12207`.
+  - Tentacles: `WHISPERER_TENTACLE = 12208` (size 3; center is `(sw.x + 1, sw.y + 1)`).
+  - Screech Floating Columns: `WHISPERER_SCREECH_SAFESPOT_SHADOW = 12209` (Shadow Realm, exposes health ratio), `WHISPERER_SCREECH_SAFESPOT = 12210` (Real World) — both size 2; 2x2 safe zone is directly north `(px..px+1, py+2..py+3)`.
+  - Lost Souls: `WHISPERER_SOUL = 12211` (Real World), `WHISPERER_SOUL_VULNERABLE = 12212` (Shadow Realm, chants `"Vita!"`, `"Oratio!"`, `"Sanitas!"`, `"Mors!"`).
+- **CRITICAL Corrupted Seed Object ID Gotcha (`net.runelite.api.gameval.ObjectID1`)**:
+  - `WHISPERER_SEED_REGULAR_REALM_WEAK = 47575` (`model 49230`, bright lime-green with water ripple) = **LIGHT GREEN (SAFE — STEP ON IT!)** — do NOT be misled by Jagex's internal name `REGULAR_REALM_WEAK`.
+  - `WHISPERER_SEED_SHADOW_REALM_WEAK = 47573` (`model 49231`) = **DARK GREEN (DANGER — DO NOT STEP ON!)**.
+  - `WHISPERER_SEED_SHADOW_REALM_DANGER = 47574` (`model 49231`) = **REAL WORLD (UNREVEALED)** seed.
+  - Other objects: Screech column blockers `WHISPERER_SCREECH_SAFESPOT_FULL = 47576`, `WHISPERER_SCREECH_SAFESPOT = 47577`; Quest Entrails `WHISPERER_MEDALLION_LOC = 47578`, `WHISPERER_MEDALLION_LOC_OP = 49555`; Escape tentacles `WHISPERER_ESCAPE = 47584`, `WHISPERER_ESCAPE_SHADOW = 47585`, `WHISPERER_EXIT = 47586`.
+- **Animations (`AnimationID`) & Spotanims (`SpotanimID`)**:
+  - Ranged volleys: `NPC_WHISPERER_01_ATTACK_RANGED_01..06 = 10235..10240`, projectile `PROJ_WHISPERER_01_RANGED_01 = 2444`.
+  - Magic volleys: `NPC_WHISPERER_01_ATTACK_MAGIC_01..06 = 10241..10246`, projectile `PROJ_WHISPERER_01_MAGIC_01 = 2445`, impact `WHISPERER_MAGIC_IMPACT = 2446`.
+  - Specials & Death: Corrupted Seeds `NPC_WHISPERER_01_SUMMON_LEECHES_01 = 10254` / `TELEPORT_SUMMON_LEECHES_01 = 10255`; Screech `NPC_WHISPERER_01_ATTACK_SCREECH_01_START = 10250` / `IDLE = 10251` / `END = 10252`, projectile `WHISPERER_SCREECH_PROJ = 2471`; Soul Siphon `NPC_WHISPERER_01_TELEPORT_SUMMON_SOULS_01_START..ATTACK = 10256..10259`; Death `NPC_WHISPERER_01_DEATH_01 = 10260` / `DEATH_02 = 10261`.
+  - Post-special Bind: `WHISPERER_ENTANGLE_TRAVEL = 2467`, impact `WHISPERER_ENTANGLE_IMPACT = 2466`; Egg squash/vanish `NPC_WHISPERER_EGG_SQUASH_NORMAL = 2460` / `SHADOW = 2463`, `VANISH_NORMAL = 2461` / `SHADOW = 2464`.
+- **Varbits, Items & Interfaces (`VarbitID` / `ItemID` / `InterfaceID`)**:
+  - Sanity: `VarbitID.SANITY = 15064` (0..100%), widget `InterfaceID.Sanity.SANITY_PERCENTAGE = 0x0342_000d`.
+  - Realm state: `VarbitID.DT2_LASSAR_IN_SHADOW_REALM = 15162`, `VarbitID.SHADOW_REALM_VISIBILITY = 15152`, `VarbitID.WHISPERER_ALLOWED_TO_SWITCH_REALMS = 15067`.
+  - Items: Blackstone fragment `BLACKSTONE_FRAGMENT = 28357`, `BLACKSTONE_FRAGMENT_ACTIVE = 28356`, `BLACKSTONE_FRAGMENT_INITIAL = 28359`; Quest medallion `DT2_MEDALLION_WHISPERER = 28407`.
+
 
