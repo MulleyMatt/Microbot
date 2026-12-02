@@ -185,3 +185,35 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
 - **Quest Key & Supplies (`ItemID`)**:
   - `ItemID.DT2_STRANGLEWOOD_KEY = 28389` (dropped on quest kill), Haemostatic dressing `ItemID._4DOSEHAEMOSTATICDRESSING`..`_1DOSEHAEMOSTATICDRESSING`.
 
+---
+
+## 11. Desert Treasure II — The Leviathan (The Scar)
+
+- **Template Region & Instanced Arena**:
+  - Region `8291` (instanced encounter — always map via `WorldPoint.fromLocalInstance` / `WorldPoint.toLocalInstance`).
+  - Arena/island zone: `x=2060..2094, y=6356..6387, plane=0`; Quest exit handholds: `(2091, 6380, 0)`.
+  - Leviathan occupies a 7x7 pool; standing on the 1-tile Chebyshev perimeter around the pool (including diagonals) triggers an untelegraphed Melee bite (pray `Protect from Melee`).
+- **Boss & Mechanic NPC IDs (`net.runelite.api.gameval.NpcID`)**:
+  - Active combat forms: `LEVIATHAN = 12214` (Post-Quest 900 HP / Awakened 2700 HP), `LEVIATHAN_QUEST = 12215` (Quest 720 HP).
+  - Cutscene / transmog forms: `LEVIATHAN_CUTSCENE = 12219`, `LEVIATHAN_CUTSCENE_FAKE = 12221`, `LEVIATHAN_TRANSMOG = 12591`.
+  - Enrage & Awakened mechanics: `LEVIATHAN_BUFF_NPC = 12220` (Abyssal Pathfinder — 5x5 buff aura in Quest/Normal, 7x7 in Awakened), `LEVIATHAN_TORNADO = 12222` (Awakened Tornado spawning at 50% HP).
+- **Animations (`net.runelite.api.gameval.AnimationID`)**:
+  - Idle / Spawn / Death: `NPC_LEVIATHAN_01_IDLE_01 = 10276`, `IDLE_02 = 10277`, `SPAWN = 10291`, `DEATH = 10293`.
+  - Orb volley: `NPC_LEVIATHAN_01_PROJECTILE_START_01 = 10278`, `LOOP_01 = 10279`, `END_01 = 10280`, `SINGLE_01 = 10281`.
+  - Shadow Spell Stun: `NPC_LEVIATHAN_01_STUN_01 = 10282`, `NPC_LEVIATHAN_01_STUN_IDLE = 10294` (15 ticks normal/quest, 8 ticks awakened).
+  - Melee bite: `NPC_LEVIATHAN_01_MELEE_01 = 10283`, `MELEE_02 = 10284`.
+  - Lightning Barrage (360): `NPC_LEVIATHAN_01_360_START = 10285`, `LOOP = 10286`, `END = 10287`.
+  - Smoke Blast: `NPC_LEVIATHAN_01_SPIT_START = 10288`, `SPIT_LOOP = 10289`, `EXPLOSION_START = 10290` (10 boulders dropped before blast).
+- **Projectiles, Spotanims & Objects (`SpotanimID` / `ObjectID1`)**:
+  - Ranged orbs (Green -> `Protect from Missiles`): `VFX_LEVIATHAN_01_PROJECTILE_RANGED_01 = 2487`, `VFX_LEVIATHAN_01_PROJECTILE_RANGED_01_SMALL = 4025` (impact `2490`).
+  - Melee orb (Orange -> `Protect from Melee`): `VFX_LEVIATHAN_01_PROJECTILE_MELEE_01 = 2488` (impact `2491`).
+  - Magic orbs (Blue -> `Protect from Magic`): `VFX_LEVIATHAN_01_PROJECTILE_MAGIC_01 = 2489`, `VFX_LEVIATHAN_01_PROJECTILE_MAGIC_01_SMALL = 4026` (impact `2492`, `4027`).
+  - Falling debris shadows: `GARGBOSS_DEBRIS_SHADOW_60 = 2111`, `60_SMALL = 2299`, `90 = 1446`, `90_SMALL = 2380`, `120 = 1447`, `SPOTANIM_BRAIN_01_FALLING_BREAK_01..02 = 2475..2476`, `STAY_01..04 = 2477..2480`, `DT2_LEVIATHAN_BOMB01 = 2506`.
+  - Lightning & Smoke Explosion: `VFX_LEVIATHAN_360_GROUND = 2503`, `VFX_LEVIATHAN_360_LIGHTNING = 2504`, `BEAM_360_ATTACK_VFX_01 = 2493`, `SPOTANIM_LEVIATHAN_EXPLODE = 2494`, `EXPLODE_02 = 2505`, `VFX_LEVIATHAN_EXPLOSION_01..08 = 2495..2502`.
+  - Pathfinder spawn & Tornado GFX: `LEVIATHAN_BUFF_SPAWN = 2298`, `LEVIATHAN_TORNADO_SPOTANIM = 2507`.
+  - Permanent rubble boulder object: `ObjectID1.LEVIATHAN_RUBBLE = 47590`; Wall handholds: `LEVIATHAN_WALL_CLIMB = 47592`, `LEVIATHAN_WALL_CLIMB_QUEST = 47593`, `LEVIATHAN_WALL_CLIMB_QUEST_EXIT = 47594`.
+- **Orb Impact & Stun Gotchas**:
+  - Leviathan's orb hits register upon projectile impact (`remainingCycles <= 0` or impact spotanim), so prayers must prioritize the orb with the smallest `remainingCycles` (tie-broken by spawn order).
+  - First roar debris orientation predicts the first special attack (East/West debris -> Lightning Barrage; North/South debris -> Smoke Blast); specials alternate afterwards.
+
+
