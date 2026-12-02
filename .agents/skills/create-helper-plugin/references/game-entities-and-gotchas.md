@@ -216,4 +216,31 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Leviathan's orb hits register upon projectile impact (`remainingCycles <= 0` or impact spotanim), so prayers must prioritize the orb with the smallest `remainingCycles` (tie-broken by spawn order).
   - First roar debris orientation predicts the first special attack (East/West debris -> Lightning Barrage; North/South debris -> Smoke Blast); specials alternate afterwards.
 
+---
+
+## 12. Desert Treasure II — Duke Sucellus (Ghorrock Prison Asylum)
+
+- **Template Region & Instanced Arena**:
+  - Region `12132` (instanced encounter — always map via `WorldPoint.fromLocalInstance` / `WorldPoint.toLocalInstance`).
+  - Asylum bounds: `x=3024..3054, y=6432..6460, plane=0`. Quest medallion gate outside asylum: `(3023, 6425, 0)`.
+  - Boss SW corner `(3036, 6452, 0)`, size `7x7`. Melee slam row in front of boss: `x=3036..3042, y=6451, plane=0`.
+  - Canonical pillar safe/flinch tiles: West `(3035, 6451, 0)` and East `(3043, 6451, 0)` — standing diagonally here keeps Chebyshev distance `1` (preventing Duke's Magic orb) while shielding both melee slams and Freezing Gaze.
+  - Corridor Extremity run-skip tiles: West `x=3030, y=6441,43,45,47,49,51` (safe mushroom spots `(3030,6452)` & `(3031,6452)`); East `x=3048, y=6441,43,45,47,49,51` (safe mushroom spots `(3048,6452)` & `(3047,6452)`).
+- **Boss & Mechanic NPC IDs (`net.runelite.api.gameval.NpcID`)**:
+  - Post-Quest / Awakened: `DUKE_SUCELLUS_INACTIVE = 12166`, `ASLEEP = 12167`, `AWAKE = 12191` (485 HP / Awakened 1697 HP), `DEAD = 12192`.
+  - Quest: `DUKE_SUCELLUS_INACTIVE_QUEST = 12193`, `ASLEEP_QUEST = 12194`, `AWAKE_QUEST = 12195` (330 HP), `DEAD_QUEST = 12196`.
+  - Base / Prep / Mechanics: `DUKE_SUCELLUS_BASE = 12202`, `DUKE_SUCELLUS_VAT_FERMENT = 12197`, `DUKE_VENT_SPOTANIM_NPC = 12198`, `DUKE_EXTREMITY_CONE_1..3 = 12199..12201`.
+  - **Shared Orb ID Gotcha**: Awakened Duke's Orb of Darkness reuses `NpcID.TOA_HET_ORB = 11708` — guard tracking strictly with `inDukeArena` so ToA Path of Het does not trigger Duke overlays.
+- **Prep & Hazard Objects (`ObjectID1`) & Items (`ItemID`)**:
+  - Shelves: `DUKE_SUCELLUS_PESTLE_MORTAR = 47560`, `DUKE_SUCELLUS_PICKAXE = 47561`.
+  - Salt & Mushrooms: `DUKE_SUCELLUS_SALT = 47522`, `DUKE_SUCELLUS_MUSHROOMS_1 = 47524` (Musca East), `DUKE_SUCELLUS_MUSHROOMS_3 = 47528` (Arder West).
+  - Fermentation Vats: `DUKE_SUCELLUS_VAT_CHECK = 47536`, `VAT_NOOP = 47537`, `VAT_COLLECT_1_3 = 47539`.
+  - Extremity Eyes (awake): `DT2_DUKE_PRISONDOOR_EYE01_AWAKE..EYE03_AWAKE = 47547..47549`.
+  - Prep Items (June 2025 rework — stackable and persist across kills inside the instance): `DUKE_SUCELLUS_MUSHROOM_1 = 28341` / `GROUND = 28342` (Musca), `MUSHROOM_3 = 28345` / `GROUND = 28346` (Arder), `SALT = 28349`, `POTION_1_3 = 28351` (Arder-musca poison), Quest `DT2_DUKE_MEDALLION_KEY = 28430` (Odd key).
+- **Animations, Spotanims & Interface (`AnimationID` / `SpotanimID` / `InterfaceID`)**:
+  - Boss anims: `NPC_DUKE_SUCELLUS01_WAKE_UP_01 = 10179`, `ATTACK_MELEE_01 = 10176`, `MAGIC_ATTACK_01 = 10177`, `MAGIC_ATTACK_FASTER01 = 10178`, `SIGHT_ATTACK_01 = 10180`, `DEATH_01 = 10181`.
+  - Vent NPC anims: active spawn/idle `SPOTANIM_DUKE_VENT_01_SPAWN_01..04 = 10192..10195` & `IDLE_01..04 = 10196..10199`; despawn `10200..10203`.
+  - Projectiles & Spotanims: Magic orb `VFX_DUKE_SUCELLUS_ATTACK_MAGIC_PROJECTILE_01 = 2434`, Gas Flare spit `PROJANIM_DUKE_SPIT_01 = 2436`, vent GFX `SPOTANIM_DUKE_VENT_01_SPAWN_01 = 2431` / `IDLE_01 = 2432`, melee slam tiles `2437, 2438, 2440..2443`.
+  - Freezing Gaze overlay widget group: `InterfaceID.DUKE_SIGHT = 829` (`DukeSight.DUKE_EYE_MODEL`).
+
 
