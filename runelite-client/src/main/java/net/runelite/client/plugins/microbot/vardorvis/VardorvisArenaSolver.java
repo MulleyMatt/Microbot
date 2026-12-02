@@ -1,0 +1,338 @@
+package net.runelite.client.plugins.microbot.vardorvis;
+
+import lombok.Value;
+import net.runelite.api.coords.WorldPoint;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Pure geometry and safe-tile solver for the Vardorvis Ritual Site arena (template region 4405).
+ * All coordinates in this class operate in canonical template WorldPoint space so they remain
+ * independent of dynamic instance offsets and 100% unit-testable.
+ */
+public final class VardorvisArenaSolver
+{
+    public static final int VARDORVIS_REGION_ID = 4405;
+    public static final WorldPoint ARENA_CENTER = new WorldPoint(1129, 3418, 0);
+
+    public static final int ARENA_MIN_X = 1124;
+    public static final int ARENA_MAX_X = 1134;
+    public static final int ARENA_MIN_Y = 3413;
+    public static final int ARENA_MAX_Y = 3423;
+
+    /**
+     * 4 cardinal edge safe tiles (1 tile inside each wall, centered).
+     */
+    public static final List<WorldPoint> CARDINAL_EDGE_TILES = Collections.unmodifiableList(Arrays.asList(
+            new WorldPoint(1124, 3418, 0),
+            new WorldPoint(1134, 3418, 0),
+            new WorldPoint(1129, 3423, 0),
+            new WorldPoint(1129, 3413, 0)
+    ));
+
+    /**
+     * 8 pillar axe-skip tiles (2 tiles in front of each pillar toward the center, matching Wiki guide).
+     */
+    public static final List<WorldPoint> PILLAR_SKIP_TILES = Collections.unmodifiableList(Arrays.asList(
+            new WorldPoint(1125, 3420, 0),
+            new WorldPoint(1125, 3416, 0),
+            new WorldPoint(1127, 3422, 0),
+            new WorldPoint(1131, 3422, 0),
+            new WorldPoint(1133, 3420, 0),
+            new WorldPoint(1133, 3416, 0),
+            new WorldPoint(1127, 3414, 0),
+            new WorldPoint(1131, 3414, 0)
+    ));
+
+    /**
+     * All 12 canonical Wiki safe axe-dodging tiles in the arena.
+     */
+    public static final Set<WorldPoint> ALL_SAFE_AXE_TILES;
+
+    static
+    {
+        Set<WorldPoint> combined = new LinkedHashSet<>(CARDINAL_EDGE_TILES);
+        combined.addAll(PILLAR_SKIP_TILES);
+        ALL_SAFE_AXE_TILES = Collections.unmodifiableSet(combined);
+    }
+
+    private VardorvisArenaSolver()
+    {
+    }
+
+    @Value
+    public static class AxeSnapshot
+    {
+        WorldPoint swTile;
+        int size;
+        int dirX;
+        int dirY;
+        boolean moving;
+        int ticksAlive;
+    }
+
+    /**
+     * Returns true if the template WorldPoint lies inside the 11x11 Vardorvis combat arena.
+     */
+    public static boolean isInsideArena(WorldPoint templatePoint)
+    {
+        if (templatePoint == null || templatePoint.getPlane() != 0)
+        {
+            return false;
+        }
+        int x = templatePoint.getX();
+        int y = templatePoint.getY();
+        return x >= ARENA_MIN_X && x <= ARENA_MAX_X && y >= ARENA_MIN_Y && y <= ARENA_MAX_Y;
+    }
+
+    /**
+     * Returns true if the template WorldPoint lies inside the broader Ritual Site entrance/arena area.
+     */
+    public static boolean isInRitualSiteZone(WorldPoint templatePoint)
+    {
+        if (templatePoint == null || templatePoint.getPlane() != 0)
+        {
+            return false;
+        }
+        int x = templatePoint.getX();
+        int y = templatePoint.getY();
+        return x >= 1118 && x <= 1142 && y >= 3404 && y <= 3432;
+    }
+
+    /**
+     * Returns the default walkable 11x11 arena tiles (excluding the 4 corner pillar tiles).
+     */
+    public static Set<WorldPoint> getDefaultWalkableArenaTiles()
+    {
+        Set<WorldPoint> tiles = new LinkedHashSet<>();
+        for (int x = ARENA_MIN_X; x <= ARENA_MAX_X; x++)
+        {
+            for (int y = ARENA_MIN_Y; y <= ARENA_MAX_Y; y++)
+            {
+                if (isCornerPillarTile(x, y))
+                {
+                    continue;
+                }
+                tiles.add(new WorldPoint(x, y, 0));
+            }
+        }
+        return tiles;
+    }
+
+    private static boolean isCornerPillarTile(int x, int y)
+    {
+        boolean nearWest = x == ARENA_MIN_X;
+        boolean nearEast = x == ARENA_MAX_X;
+        boolean nearSouth = y == ARENA_MIN_Y;
+        boolean nearNorth = y == ARENA_MAX_Y;
+        return (nearWest || nearEast) && (nearSouth || nearNorth);
+    }
+
+    /**
+     * Infers the travel direction vector {dirX, dirY} for a spawning or moving Vardorvis axe.
+     * Prefers actual observed displacement when moving; otherwise points toward arena center.
+     */
+    public static int[] inferAxeDirection(WorldPoint currentSw, int size, WorldPoint previousSw)
+    {
+        if (currentSw == null)
+        {
+            return new int[]{0, 0};
+        }
+        if (previousSw != null && !previousSw.equals(currentSw))
+        {
+            int dx = Integer.signum(currentSw.getX() - previousSw.getX());
+            int dy = Integer.signum(currentSw.getY() - previousSw.getY());
+            if (dx != 0 || dy != 0)
+            {
+                return new int[]{dx, dy};
+            }
+        }
+        int effectiveSize = Math.max(1, size);
+        int centerX = currentSw.getX() + effectiveSize / 2;
+        int centerY = currentSw.getY() + effectiveSize / 2;
+        int dxCenter = ARENA_CENTER.getX() - centerX;
+        int dyCenter = ARENA_CENTER.getY() - centerY;
+        int dirX = Math.abs(dxCenter) >= 2 ? Integer.signum(dxCenter) : 0;
+        int dirY = Math.abs(dyCenter) >= 2 ? Integer.signum(dyCenter) : 0;
+        return new int[]{dirX, dirY};
+    }
+
+    /**
+     * Returns all tiles covered by an NPC's size x size footprint anchored at its southwest tile.
+     */
+    public static Set<WorldPoint> getFootprintTiles(WorldPoint swTile, int size)
+    {
+        if (swTile == null)
+        {
+            return Collections.emptySet();
+        }
+        int effectiveSize = Math.max(1, size);
+        Set<WorldPoint> tiles = new LinkedHashSet<>(effectiveSize * effectiveSize);
+        for (int dx = 0; dx < effectiveSize; dx++)
+        {
+            for (int dy = 0; dy < effectiveSize; dy++)
+            {
+                tiles.add(new WorldPoint(swTile.getX() + dx, swTile.getY() + dy, swTile.getPlane()));
+            }
+        }
+        return tiles;
+    }
+
+    /**
+     * Projects the axe's footprint along its travel vector across the arena.
+     */
+    public static Set<WorldPoint> projectAxePathTiles(AxeSnapshot axe)
+    {
+        if (axe == null || axe.getSwTile() == null || (axe.getDirX() == 0 && axe.getDirY() == 0))
+        {
+            return Collections.emptySet();
+        }
+        Set<WorldPoint> projected = new LinkedHashSet<>();
+        int size = Math.max(1, axe.getSize());
+        int curX = axe.getSwTile().getX();
+        int curY = axe.getSwTile().getY();
+        int plane = axe.getSwTile().getPlane();
+
+        for (int step = 0; step <= 12; step++)
+        {
+            WorldPoint sw = new WorldPoint(curX, curY, plane);
+            boolean intersectsBounds = false;
+            for (WorldPoint tile : getFootprintTiles(sw, size))
+            {
+                if (tile.getX() >= ARENA_MIN_X - 1 && tile.getX() <= ARENA_MAX_X + 1
+                        && tile.getY() >= ARENA_MIN_Y - 1 && tile.getY() <= ARENA_MAX_Y + 1)
+                {
+                    intersectsBounds = true;
+                }
+                if (isInsideArena(tile))
+                {
+                    projected.add(tile);
+                }
+            }
+            if (!intersectsBounds && step > 0)
+            {
+                break;
+            }
+            curX += axe.getDirX();
+            curY += axe.getDirY();
+        }
+        return projected;
+    }
+
+    /**
+     * Scores and selects the best safe dodge tile(s) when hazards threaten the player.
+     */
+    public static List<WorldPoint> findSafeDodgeTiles(
+            WorldPoint playerTemplate,
+            WorldPoint bossSwTemplate,
+            int bossSize,
+            Set<WorldPoint> spikeDangerTiles,
+            Set<WorldPoint> axeCurrentTiles,
+            Set<WorldPoint> axePathTiles,
+            Set<WorldPoint> walkableArenaTiles,
+            int maxResults)
+    {
+        if (playerTemplate == null || maxResults <= 0)
+        {
+            return Collections.emptyList();
+        }
+
+        Set<WorldPoint> spikes = spikeDangerTiles != null ? spikeDangerTiles : Collections.emptySet();
+        Set<WorldPoint> axeNow = axeCurrentTiles != null ? axeCurrentTiles : Collections.emptySet();
+        Set<WorldPoint> axePath = axePathTiles != null ? axePathTiles : Collections.emptySet();
+        Set<WorldPoint> walkable = (walkableArenaTiles != null && !walkableArenaTiles.isEmpty())
+                ? walkableArenaTiles
+                : getDefaultWalkableArenaTiles();
+        Set<WorldPoint> bossTiles = bossSwTemplate != null
+                ? getFootprintTiles(bossSwTemplate, Math.max(1, bossSize))
+                : Collections.emptySet();
+
+        List<WorldPoint> tier1 = new ArrayList<>();
+        List<WorldPoint> tier2 = new ArrayList<>();
+
+        for (WorldPoint candidate : walkable)
+        {
+            if (candidate == null || !isInsideArena(candidate) || bossTiles.contains(candidate))
+            {
+                continue;
+            }
+            if (spikes.contains(candidate) || axeNow.contains(candidate))
+            {
+                continue;
+            }
+            if (!axePath.contains(candidate))
+            {
+                tier1.add(candidate);
+            }
+            else
+            {
+                tier2.add(candidate);
+            }
+        }
+
+        List<WorldPoint> pool = !tier1.isEmpty() ? tier1 : tier2;
+        if (pool.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+
+        pool.sort(Comparator
+                .comparingInt((WorldPoint tile) -> scoreSafeTile(tile, playerTemplate, bossTiles))
+                .thenComparingInt(tile -> chebyshevDistance(playerTemplate, tile)));
+
+        return pool.size() > maxResults ? new ArrayList<>(pool.subList(0, maxResults)) : pool;
+    }
+
+    private static int scoreSafeTile(WorldPoint tile, WorldPoint playerTemplate, Set<WorldPoint> bossTiles)
+    {
+        int score = chebyshevDistance(playerTemplate, tile) * 10;
+
+        if (ALL_SAFE_AXE_TILES.contains(tile))
+        {
+            score -= 15;
+        }
+        if (isAdjacentToFootprint(tile, bossTiles))
+        {
+            score -= 10;
+        }
+        if (isArenaPerimeter(tile))
+        {
+            score -= 5;
+        }
+        return score;
+    }
+
+    private static boolean isAdjacentToFootprint(WorldPoint tile, Set<WorldPoint> footprint)
+    {
+        for (WorldPoint occ : footprint)
+        {
+            if (chebyshevDistance(tile, occ) == 1)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isArenaPerimeter(WorldPoint tile)
+    {
+        int x = tile.getX();
+        int y = tile.getY();
+        return x == ARENA_MIN_X || x == ARENA_MAX_X || y == ARENA_MIN_Y || y == ARENA_MAX_Y;
+    }
+
+    public static int chebyshevDistance(WorldPoint a, WorldPoint b)
+    {
+        if (a == null || b == null)
+        {
+            return Integer.MAX_VALUE;
+        }
+        return Math.max(Math.abs(a.getX() - b.getX()), Math.abs(a.getY() - b.getY()));
+    }
+}
