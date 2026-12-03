@@ -7,6 +7,7 @@ import net.runelite.api.Player;
 import net.runelite.api.Point;
 import net.runelite.api.Prayer;
 import net.runelite.api.Projectile;
+import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
@@ -319,6 +320,11 @@ public class WhispererSceneOverlay extends Overlay
 
     private void renderProjectileLabels(Graphics2D graphics)
     {
+        WorldView wv = client.getTopLevelWorldView();
+        if (wv == null)
+        {
+            return;
+        }
         for (WhispererPlugin.TrackedProjectile tracked : plugin.getTrackedProjectiles())
         {
             Projectile proj = tracked.getProjectile();
@@ -326,7 +332,7 @@ public class WhispererSceneOverlay extends Overlay
             {
                 continue;
             }
-            LocalPoint lp = new LocalPoint((int) proj.getX(), (int) proj.getY(), client.getTopLevelWorldView());
+            LocalPoint lp = new LocalPoint((int) proj.getX(), (int) proj.getY(), wv);
             int ticks = Math.max(1, (proj.getRemainingCycles() + 29) / 30);
             String label = tracked.getRequiredPrayer() == Prayer.PROTECT_FROM_MAGIC
                     ? "MAGE " + ticks + "t"
@@ -334,7 +340,7 @@ public class WhispererSceneOverlay extends Overlay
             Color color = tracked.getRequiredPrayer() == Prayer.PROTECT_FROM_MAGIC
                     ? new Color(85, 200, 255)
                     : new Color(90, 240, 120);
-            Point canvasPoint = Perspective.localToCanvas(client, lp, client.getTopLevelWorldView().getPlane(), (int) proj.getZ());
+            Point canvasPoint = Perspective.localToCanvas(client, lp, wv.getPlane(), (int) proj.getZ());
             if (canvasPoint != null)
             {
                 HelperOverlayUtils.renderTextLocation(graphics, canvasPoint, label, color, config::textOutline);
@@ -344,6 +350,11 @@ public class WhispererSceneOverlay extends Overlay
 
     private void drawRouteLines(Graphics2D graphics, List<WorldPoint> route, Color color)
     {
+        WorldView wv = client.getTopLevelWorldView();
+        if (wv == null)
+        {
+            return;
+        }
         Stroke prevStroke = graphics.getStroke();
         graphics.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 180));
         graphics.setStroke(new BasicStroke(2.0f));
@@ -355,8 +366,8 @@ public class WhispererSceneOverlay extends Overlay
             {
                 continue;
             }
-            Point pA = Perspective.localToCanvas(client, lpA, client.getTopLevelWorldView().getPlane());
-            Point pB = Perspective.localToCanvas(client, lpB, client.getTopLevelWorldView().getPlane());
+            Point pA = Perspective.localToCanvas(client, lpA, wv.getPlane());
+            Point pB = Perspective.localToCanvas(client, lpB, wv.getPlane());
             if (pA != null && pB != null)
             {
                 graphics.drawLine(pA.getX(), pA.getY(), pB.getX(), pB.getY());

@@ -1,7 +1,6 @@
 package net.runelite.client.plugins.microbot.whisperer.overlays;
 
 import net.runelite.api.Client;
-import net.runelite.api.ItemComposition;
 import net.runelite.api.Prayer;
 import net.runelite.api.Skill;
 import net.runelite.api.gameval.InterfaceID;
@@ -23,7 +22,6 @@ import javax.inject.Inject;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
-import java.util.Locale;
 
 /**
  * Widget highlights (ABOVE_WIDGETS):
@@ -120,10 +118,11 @@ public class WhispererWidgetOverlay extends Overlay
         }
 
         WhispererPhase.RealmAction realmAction = plugin.getRecommendedRealmAction();
+        String equippedWeapon = plugin.getCachedEquippedWeaponName();
         boolean highlightRangedSwitch = plugin.getPhase() == WhispererPhase.SOUL_SIPHON
-                && !WhispererPlugin.isRangedWeaponName(plugin.getEquippedWeaponName());
+                && !WhispererPlugin.isRangedWeaponName(equippedWeapon);
         boolean highlightMagicSwitchBack = plugin.getPhase() != WhispererPhase.SOUL_SIPHON
-                && WhispererPlugin.isRangedWeaponName(plugin.getEquippedWeaponName());
+                && WhispererPlugin.isRangedWeaponName(equippedWeapon);
         boolean insane = plugin.isInsane();
 
         for (Widget itemWidget : children)
@@ -153,11 +152,11 @@ public class WhispererWidgetOverlay extends Overlay
                 continue;
             }
 
-            if (highlightRangedSwitch && isRangedSwitchItem(itemId))
+            if (highlightRangedSwitch && plugin.getCachedInventoryRangedItemIds().contains(itemId))
             {
                 HelperOverlayUtils.renderWidgetPolygon(graphics, itemWidget, Color.GREEN, true, true);
             }
-            else if (highlightMagicSwitchBack && isMagicWeaponItem(itemId))
+            else if (highlightMagicSwitchBack && plugin.getCachedInventoryMagicItemIds().contains(itemId))
             {
                 HelperOverlayUtils.renderWidgetPolygon(graphics, itemWidget, Color.CYAN, true, true);
             }
@@ -227,30 +226,6 @@ public class WhispererWidgetOverlay extends Overlay
             }
         }
         return -1;
-    }
-
-    private boolean isRangedSwitchItem(int itemId)
-    {
-        ItemComposition comp = client.getItemDefinition(itemId);
-        return comp != null && WhispererPlugin.isRangedWeaponName(comp.getName());
-    }
-
-    private boolean isMagicWeaponItem(int itemId)
-    {
-        ItemComposition comp = client.getItemDefinition(itemId);
-        if (comp == null || comp.getName() == null)
-        {
-            return false;
-        }
-        String lower = comp.getName().toLowerCase(Locale.ROOT);
-        return lower.contains("shadow")
-                || lower.contains("staff")
-                || lower.contains("wand")
-                || lower.contains("trident")
-                || lower.contains("sanguinesti")
-                || lower.contains("sceptre")
-                || lower.contains("eye of ayak")
-                || lower.contains("zorya");
     }
 
     private boolean isEmergencyTeleportItem(int itemId)

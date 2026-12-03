@@ -426,6 +426,15 @@ public class WhispererPlugin extends Plugin
     @Getter
     private final List<WorldPoint> bindSkipSafeTiles = new ArrayList<>();
 
+    @Getter
+    private volatile String cachedEquippedWeaponName;
+
+    @Getter
+    private final Set<Integer> cachedInventoryRangedItemIds = new LinkedHashSet<>();
+
+    @Getter
+    private final Set<Integer> cachedInventoryMagicItemIds = new LinkedHashSet<>();
+
     private boolean soulsSawClear;
     private int projectileSequenceCounter;
     private int currentVolleyTick = -1;
@@ -453,8 +462,6 @@ public class WhispererPlugin extends Plugin
     protected void startUp()
     {
         resetAll();
-        bankInterface.init();
-        geInterface.init();
         overlayManager.add(hudOverlay);
         overlayManager.add(sceneOverlay);
         overlayManager.add(prayerHelperOverlay);
@@ -462,9 +469,18 @@ public class WhispererPlugin extends Plugin
         overlayManager.add(flashOverlay);
 
         clientThread.invokeLater(() -> {
+            if (bankInterface.isBankOpen())
+            {
+                bankInterface.init();
+            }
+            if (geInterface.isAtGrandExchange())
+            {
+                geInterface.init();
+            }
             if (client.getGameState() == GameState.LOGGED_IN)
             {
                 refreshArenaPresence();
+                refreshCachedEquipmentAndInventoryItems();
                 scanScene();
             }
         });
@@ -478,9 +494,11 @@ public class WhispererPlugin extends Plugin
         overlayManager.remove(prayerHelperOverlay);
         overlayManager.remove(widgetOverlay);
         overlayManager.remove(flashOverlay);
-        bankInterface.destroy();
-        geInterface.destroy();
         resetAll();
+        clientThread.invokeLater(() -> {
+            bankInterface.destroy();
+            geInterface.destroy();
+        });
     }
 
     private void resetAll()
@@ -489,6 +507,9 @@ public class WhispererPlugin extends Plugin
         oddFigureNpc = null;
         entrailsLocation = null;
         lastKillDuration = null;
+        cachedEquippedWeaponName = null;
+        cachedInventoryRangedItemIds.clear();
+        cachedInventoryMagicItemIds.clear();
         resetFightOnly();
     }
 
@@ -710,7 +731,12 @@ public class WhispererPlugin extends Plugin
 
     private void scanScene()
     {
-        for (NPC npc : client.getTopLevelWorldView().npcs())
+        WorldView wv = client.getTopLevelWorldView();
+        if (wv == null)
+        {
+            return;
+        }
+        for (NPC npc : wv.npcs())
         {
             if (npc == null)
             {
@@ -1423,6 +1449,7 @@ public class WhispererPlugin extends Plugin
 
         if (inActiveFight)
         {
+            refreshCachedEquipmentAndInventoryItems();
             handleAutoPrayers();
             handleAutoThrall();
             checkLowPrayerAlert();
@@ -2163,6 +2190,67 @@ public class WhispererPlugin extends Plugin
                 || lower.contains("atlatl");
     }
 
+    /**
+     * Pure helper: identifies Magic staves/weapons commonly swapped back after Soul Siphon.
+     */
+    public static boolean isMagicWeaponName(String weaponName)
+    {
+        if (weaponName == null || weaponName.isEmpty())
+        {
+            return false;
+        }
+        String lower = weaponName.toLowerCase(Locale.ROOT);
+        return lower.contains("shadow")
+                || lower.contains("staff")
+                || lower.contains("wand")
+                || lower.contains("trident")
+                || lower.contains("sanguinesti")
+                || lower.contains("sceptre")
+                || lower.contains("eye of ayak")
+                || lower.contains("zorya");
+    }
+
+    private void refreshCachedEquipmentAndInventoryItems()
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+        cachedEquippedWeaponName = getEquippedWeaponName();
+
+        Set<Integer> rangedIds = new LinkedHashSet<>();
+        Set<Integer> magicIds = new LinkedHashSet<>();
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        if (inv != null)
+        {
+            for (Item item : inv.getItems())
+            {
+                if (item == null || item.getId() <= 0)
+                {
+                    continue;
+                }
+                ItemComposition comp = client.getItemDefinition(item.getId());
+                if (comp == null || comp.getName() == null)
+                {
+                    continue;
+                }
+                String name = comp.getName();
+                if (isRangedWeaponName(name))
+                {
+                    rangedIds.add(item.getId());
+                }
+                else if (isMagicWeaponName(name))
+                {
+                    magicIds.add(item.getId());
+                }
+            }
+        }
+        cachedInventoryRangedItemIds.clear();
+        cachedInventoryRangedItemIds.addAll(rangedIds);
+        cachedInventoryMagicItemIds.clear();
+        cachedInventoryMagicItemIds.addAll(magicIds);
+    }
+
     private void syncExpectedActiveOverhead()
     {
         if (client == null)
@@ -2623,6 +2711,10 @@ public class WhispererPlugin extends Plugin
         if (geInterface.isAtGrandExchange())
         {
             geInterface.refreshMissingTradeableIds();
+        }
+        if (event.getContainerId() == InventoryID.INV || event.getContainerId() == InventoryID.WORN)
+        {
+            refreshCachedEquipmentAndInventoryItems();
         }
     }
 

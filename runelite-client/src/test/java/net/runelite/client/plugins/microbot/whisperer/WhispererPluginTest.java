@@ -1,5 +1,7 @@
 package net.runelite.client.plugins.microbot.whisperer;
 
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
@@ -10,15 +12,22 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID1;
 import net.runelite.api.gameval.SpotanimID;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
+import net.runelite.client.plugins.microbot.whisperer.overlays.WhispererFlashOverlay;
+import net.runelite.client.plugins.microbot.whisperer.overlays.WhispererHudOverlay;
 import net.runelite.client.plugins.microbot.whisperer.overlays.WhispererPrayerHelperOverlay;
+import net.runelite.client.plugins.microbot.whisperer.overlays.WhispererSceneOverlay;
 import net.runelite.client.plugins.microbot.whisperer.overlays.WhispererWidgetOverlay;
+import net.runelite.client.ui.overlay.OverlayManager;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
+import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -29,6 +38,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -205,5 +215,64 @@ public class WhispererPluginTest
         assertTrue(WhispererPlugin.isWhispererMenuTarget("<col=ffff00>The Whisperer</col> (level-587)"));
         assertTrue(WhispererPlugin.isWhispererMenuTarget("<col=ffff00>Odd Figure</col>"));
         assertFalse(WhispererPlugin.isWhispererMenuTarget("<col=ffff00>Lost Soul</col>"));
+    }
+
+    @Test
+    public void testMagicWeaponNameAndClientThreadLifecycleDeferral() throws Exception
+    {
+        assertTrue(WhispererPlugin.isMagicWeaponName("Tumeken's shadow"));
+        assertTrue(WhispererPlugin.isMagicWeaponName("Trident of the swamp"));
+        assertTrue(WhispererPlugin.isMagicWeaponName("Eye of Ayak"));
+        assertFalse(WhispererPlugin.isMagicWeaponName("Venator bow"));
+        assertFalse(WhispererPlugin.isMagicWeaponName(null));
+
+        WhispererPlugin plugin = new WhispererPlugin();
+        Client client = mock(Client.class);
+        when(client.getGameState()).thenReturn(GameState.LOGIN_SCREEN);
+        ClientThread clientThread = mock(ClientThread.class);
+        OverlayManager overlayManager = mock(OverlayManager.class);
+        WhispererBankInterface bankInterface = mock(WhispererBankInterface.class);
+        when(bankInterface.isBankOpen()).thenReturn(true);
+        WhispererGrandExchangeInterface geInterface = mock(WhispererGrandExchangeInterface.class);
+        when(geInterface.isAtGrandExchange()).thenReturn(true);
+
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", clientThread);
+        setField(plugin, "overlayManager", overlayManager);
+        setField(plugin, "config", new WhispererConfig() {});
+        setField(plugin, "bankInterface", bankInterface);
+        setField(plugin, "geInterface", geInterface);
+        setField(plugin, "hudOverlay", mock(WhispererHudOverlay.class));
+        setField(plugin, "sceneOverlay", mock(WhispererSceneOverlay.class));
+        setField(plugin, "prayerHelperOverlay", mock(WhispererPrayerHelperOverlay.class));
+        setField(plugin, "widgetOverlay", mock(WhispererWidgetOverlay.class));
+        setField(plugin, "flashOverlay", mock(WhispererFlashOverlay.class));
+
+        plugin.startUp();
+        verify(bankInterface, never()).init();
+        verify(geInterface, never()).init();
+
+        ArgumentCaptor<Runnable> startCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(clientThread).invokeLater(startCaptor.capture());
+        startCaptor.getValue().run();
+        verify(bankInterface).init();
+        verify(geInterface).init();
+
+        plugin.shutDown();
+        verify(bankInterface, never()).destroy();
+        verify(geInterface, never()).destroy();
+
+        ArgumentCaptor<Runnable> stopCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(clientThread, org.mockito.Mockito.times(2)).invokeLater(stopCaptor.capture());
+        stopCaptor.getValue().run();
+        verify(bankInterface).destroy();
+        verify(geInterface).destroy();
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception
+    {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }

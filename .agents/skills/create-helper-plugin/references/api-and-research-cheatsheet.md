@@ -43,3 +43,5 @@ Always cross-verify every NPC, Object, Item, Animation, Spotanim, Varbit, and In
 | Boss overheads | Deprecated `getHeadIcon()` | `npc.getOverheadSpriteIds()` (handle combined `HeadIcon` ordinals like `RANGE_MAGE` and multi-entry arrays) |
 | Modifier keys | Guessing AWT constants | `client.isKeyPressed(KeyCode.KC_SHIFT)` / `KeyCode.KC_CONTROL` inside `onPostMenuSort` |
 | Offensive prayers | Hardcoding `PIETY` / `RIGOUR` / `AUGURY` | `Rs2Prayer.getBestMeleePrayer()`, `Rs2Prayer.getBestRangePrayer()`, `Rs2Prayer.getBestMagePrayer()` |
+| Bank / GE filter lifecycle | Calling `bankInterface.init()/destroy()` or `geInterface.init()/destroy()` directly inside `startUp()`/`shutDown()` (runs on Swing EDT and throws `IllegalStateException: must be called on client thread`) | Defer inside `clientThread.invokeLater(() -> { ... })` and guard `init()` with `bankInterface.isBankOpen()` / `geInterface.isAtGrandExchange()` |
+| Overlay item lookups | Calling `client.getItemDefinition(itemId)` inside `Overlay.render(...)` | Cache weapon names and inventory item IDs on the client thread (`onItemContainerChanged` / `onGameTick`) and read cached sets/strings in overlays |
