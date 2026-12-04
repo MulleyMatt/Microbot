@@ -16,7 +16,22 @@ Fast reference to prevent repeated shell-tool errors, vague web queries, and com
 
 ---
 
-## 2. OSRS Wiki Structured Research
+## 2. Microbot-Hub Community Prior Art Lookup
+
+Before building a new plugin from scratch, search `chsami/Microbot-Hub` using the [`search-microbot-hub`](file:///c:/DEV/Microbot/.agents/skills/search-microbot-hub/SKILL.md) skill for verified mechanics, entity/projectile/animation IDs, tick timings, and event hooks:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .agents/skills/search-microbot-hub/scripts/search-hub.ps1 -Action search -Query "<boss or skill keywords>"
+powershell -ExecutionPolicy Bypass -File .agents/skills/search-microbot-hub/scripts/search-hub.ps1 -Action files -Package "<PackageName>"
+powershell -ExecutionPolicy Bypass -File .agents/skills/search-microbot-hub/scripts/search-hub.ps1 -Action fetch -Path "<repo/file/path.java>" -Pattern "@Subscribe|Projectile|Animation|SpotAnim|Varbit|ID" -ContextLines 2
+```
+
+- **Reference-Only Guardrail**: Never copy full automation loops (`Script`, `Rs2Walker`, automated `Rs2Npc.interact` / `Rs2GameObject.interact` / `Rs2Bank` / `Rs2GrandExchange`, or static sleeps) unless the user explicitly requests them.
+- **No Blind Trust**: Always cross-verify extracted IDs against local `runelite-api/src/main/java/net/runelite/api/gameval/*.java` and replace deprecated community API calls with Section 4 below.
+
+---
+
+## 3. OSRS Wiki Structured Research
 
 General web searches often return vague summaries that omit tick timings, tile dimensions, or variant HP caps. Query the OSRS Wiki MediaWiki Parse API directly with a custom `User-Agent`:
 
@@ -28,7 +43,7 @@ Always cross-verify every NPC, Object, Item, Animation, Spotanim, Varbit, and In
 
 ---
 
-## 3. Verified RuneLite & Microbot API Gotchas
+## 4. Verified RuneLite & Microbot API Gotchas
 
 | Topic | Do NOT Use (Fails / Deprecated) | Use Instead (Verified Current API) |
 |---|---|---|
