@@ -70,10 +70,14 @@ Upstream `main` frequently updates the Microbot plugin list UI and config files.
 
 ### 2. [`MicrobotTopLevelConfigPanel.java`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/ui/MicrobotTopLevelConfigPanel.java)
 - Preserve `myPluginsTab` (`PluginListMode.USER_PLUGINS`) and `installedPluginsTab` (`PluginListMode.INSTALLED_PLUGINS`), the right-click popup menus (`setupTabPopupMenus()`), and `updateInstalledTabVisibility()` (which calls `pluginListPanel.refresh()`).
+- Obtain `MicrobotConfig` via `configManager.getConfig(MicrobotConfig.class)` rather than injecting `MicrobotConfig` directly into the constructor (because `MicrobotConfig` is only `@Provides`-bound in `MicrobotPlugin`'s child injector).
 - Preserve upstream constructor dependencies (`MicrobotCloudPanel`, `MicrobotHelpMenu`, `pluginListPanel.setOpenHub(...)`).
 
 ### 3. [`MicrobotConfig.java`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/MicrobotConfig.java)
 - Preserve `keyShowInstalledPluginsTab = "showInstalledPluginsTab"` and `showInstalledPluginsTab()` in `generalSection` (adjusting its `position` value if upstream added a new `@ConfigItem` in `generalSection`).
+
+### 4. [`TopLevelConfigPanel.java`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/config/TopLevelConfigPanel.java)
+- Keep the unused `Provider<MicrobotPluginHubPanel>` constructor parameter (and its import) removed so `ConfigPlugin` stays decoupled from Microbot's UI graph and never fails Guice instantiation.
 
 ---
 

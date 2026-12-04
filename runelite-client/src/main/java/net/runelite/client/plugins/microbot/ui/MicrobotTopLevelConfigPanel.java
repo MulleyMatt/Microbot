@@ -117,7 +117,6 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
             Provider<MicrobotPluginHubPanel> microbotPluginHubPanelProvider,
             MicrobotCloudPanel cloudPanel,
             MicrobotHelpMenu helpMenu,
-            MicrobotConfig microbotConfig,
             ConfigManager configManager
     ) {
         super(false);
@@ -125,7 +124,7 @@ public class MicrobotTopLevelConfigPanel extends PluginPanel {
         this.eventBus = eventBus;
         this.cloudPanel = cloudPanel;
         this.helpMenu = helpMenu;
-        this.microbotConfig = microbotConfig;
+        this.microbotConfig = configManager.getConfig(MicrobotConfig.class);
         this.configManager = configManager;
 
         tabGroup = new MaterialTabGroup();
