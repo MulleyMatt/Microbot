@@ -272,4 +272,33 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Realm state: `VarbitID.DT2_LASSAR_IN_SHADOW_REALM = 15162`, `VarbitID.SHADOW_REALM_VISIBILITY = 15152`, `VarbitID.WHISPERER_ALLOWED_TO_SWITCH_REALMS = 15067`.
   - Items: Blackstone fragment `BLACKSTONE_FRAGMENT = 28357`, `BLACKSTONE_FRAGMENT_ACTIVE = 28356`, `BLACKSTONE_FRAGMENT_INITIAL = 28359`; Quest medallion `DT2_MEDALLION_WHISPERER = 28407`.
 
+---
+
+## 14. The Blood Moon Rises (MYQ6)
+
+- **Quest Varbits & Supplies (`VarbitID` / `ItemID`)**:
+  - Quest varbit `VarbitID.MYQ6 = 15464`; Sotfa Forest instance `VarbitID.IN_SOTFA_FOREST_INSTANCE = 15604`; Sangvesti pursuit `VarbitID.SANGVESTI_BEING_PURSUED = 15603`.
+  - Vampyrium-only supplies: `VAMPYRIUM_CONGEALED_BLOOD = 33819` (full HP + Prayer), `VAMPYRIUM_SLIMY_POTION_1..4 = 33811..33814` (brew draining offensive stats by 1), `VAMPYRIUM_CHUNKY_POTION_1..4 = 33807..33810`, `VAMPYRIUM_FROTHY_POTION_1..4 = 33815..33818`, `HALLOWED_FLAIL = 33718`, `BLISTERWOOD_STAKE = 33716` (need at least 5 in inventory during Palace Hall Defence), `SOTFA_FOREST_TICK = 33793`.
+- **Early Quest Fights & Castle Drakan / Sangvesti**:
+  - Defending Ivan: `MYQ6_IVAN_DEFENCE = 15861`, `MYQ6_DEFENDING_IVAN_BLOODVELD = 16143` (explodes on Ivan for 25-30), `MYQ6_DEFENDING_IVAN_VYREWATCH_ELITE_1..4 = 16144..16147` (blood-spell Sentinels).
+  - Daeyalt Refinery: `MYQ6_VYREWATCH_ELITE = 16136`, `_2 = 16137`, blood orb `ObjectID1.MYQ5_VANSTROM_ORB = 38015` (stay 2+ tiles away; lure Vyres into orb).
+  - Venators (`CASTLE_DRAKAN_VENATOR.._5 = 16213..16217`): screech `AnimationID.NPC_VENATOR_SPECIAL01 = 14050` / `SpotanimID.VFX_VENATOR_ROAR_01 = 3850` punishes active overhead prayers; paired `CASTLE_DRAKAN_CROW = 16226` enrages and pierces prayer if one crow is killed before the other.
+- **Sotfa Forest & Drakan's Siege**:
+  - Ancient feral vyres (`SOTFA_FOREST_ANCIENT_FERAL_VYRE_1..4 = 16229..16232`) swap places (`SpotanimID.MYQ6_FERAL_VYRE_SPOTANIM = 3954`) and heal; switch targets back to the healing vyre.
+  - Maxilla beasts (`SOTFA_FOREST_MAXILLA_BEAST = 16233`): hear running within 9 tiles, walking within 2 tiles, and knock down at 1 tile regardless of Run (`VarPlayerID.OPTION_RUN = 173`).
+  - Blood serpents (`SOTFA_FOREST_BLOOD_SERPENT = 16238`): must be wrangled from directly behind (front deals 5 poison damage).
+  - Bridge Defence (`MYQ6_BRIDGE_DEFENCE_PORTAL = 16251`, `ItemID.MYQ6_BALLISTA = 33800`); Palace Hall (`MYQ6_ENTRY_HALL_DEFENCE_ARANEI_INJURED_1..6 = 16262..16267`, `ObjectID1.MYQ6_ENTRY_HALL_PILLAR_DAMAGED = 62155`, `WINDOW_DAMAGED = 62158`).
+- **Another Night at the Theatre (NORMAL DEATH RULES)**:
+  - `MYQ6_THEATRE_NYLOCAS_MELEE/RANGED/MAGIC` (`15976..15981`), `MYQ6_MAIDEN_100..30` (`15987..15990`), healer `MYQ6_MAIDEN_ELEMENTAL = 15993`, blood pool `ObjectID1.MYQ6_MAIDEN_BLOOD = 62171`, `MYQ6_NYLOCAS_BOSS_MELEE/MAGIC/RANGED` (`15983..15985`).
+- **Wyrd (Safalaan, `NpcID.SAFALAAN_WYRD = 16212`, size 3x3)**:
+  - Repeats `2 punches -> screech -> 2 punches -> screech -> double slam`, swapping screeches for Bloody Screech below ~60% HP.
+  - Watch the arms of the second punch set (`NPC_WYRD01_PUNCH_RIGHT = 14018`, `PUNCH_LEFT = 14019`) and dodge **exactly 1 tile** to the opposite side after the second screech (`NPC_WYRD01_TANTRUM01..02 = 14021..14022`).
+  - Turn overhead prayers **OFF** during normal screeches (`14023..14025`) and Bloody Screech (`SpotanimID.VFX_WYRD_MAGIC_SHIELD_01 = 3862`).
+- **Lowerniel Drakan (`MYQ6_LOWERNIEL_COMBAT_1..3 = 16211..16209`, `MYQ6_LOWERNIEL_FINAL_COMBAT = 16204`)**:
+  - Round 1 stops at 85% HP, Round 2 at 58% HP, Round 3 at 30% HP, Round 4 is 3,000 -> 0 HP.
+  - Dodge cue sparkles (`SpotanimID.DR_DODGE_VISUALS.._6 = 3834..3840`) disappear below 2,900 HP; always step >= 1 tile back opposite the blood mark on red glow (`VFX_DRAKAN_UNDERGLOW_45/30 = 3942/3943`). After a slam (`NPC_LOWERNIEL_DRAKAN_COMBO_SPIN01 = 14325`), side lunges alternate (`left <-> right`).
+  - Phase 2 (<2100 HP): 19-wave fixed Blood Wave pattern (`DRAKAN_BLOOD_WAVE = 16205`: `L, R, T, L, R, L, T, Pincer, L, R, T, L, R, L, T, Pincer, L, T, R`), run straight through waves, then pray `Protect from Magic` on 4 Blood Bolts (`VFX_BLOOD_BOLT_* = 3867..3880`).
+  - Phase 3 (<900 HP): `LOWERNIEL_DRAKAN_AFTERIMAGE_HOLDER = 16208` appears 3 times rotating 90 deg; move 2-5 tiles toward the first spawn direction. Lightning shadows (`GARGBOSS_DEBRIS_SHADOW_*_DARK = 3996..4003`) and blood pools (`SAFALAAN_BLOOD_RAIN = 16207`) disable overhead prayers.
+
+
 

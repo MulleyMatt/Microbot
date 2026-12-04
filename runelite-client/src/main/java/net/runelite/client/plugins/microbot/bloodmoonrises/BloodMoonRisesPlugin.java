@@ -1,0 +1,2347 @@
+package net.runelite.client.plugins.microbot.bloodmoonrises;
+
+import com.google.inject.Provides;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.Actor;
+import net.runelite.api.ChatMessageType;
+import net.runelite.api.Client;
+import net.runelite.api.Constants;
+import net.runelite.api.EquipmentInventorySlot;
+import net.runelite.api.GameObject;
+import net.runelite.api.GameState;
+import net.runelite.api.GraphicsObject;
+import net.runelite.api.GroundObject;
+import net.runelite.api.Item;
+import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.NPC;
+import net.runelite.api.Player;
+import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
+import net.runelite.api.Skill;
+import net.runelite.api.Tile;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.Direction;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.AnimationChanged;
+import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameObjectDespawned;
+import net.runelite.api.events.GameObjectSpawned;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.GraphicChanged;
+import net.runelite.api.events.GraphicsObjectCreated;
+import net.runelite.api.events.GroundObjectDespawned;
+import net.runelite.api.events.GroundObjectSpawned;
+import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.NpcChanged;
+import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.events.ProjectileMoved;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.CombatStyle;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanCleaveType;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanComboStep;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanFightRound;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanPhase;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.MaxillaThreatLevel;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.OverheadDirective;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.SiegeSubMode;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.SotfaSubMode;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.ToBWave;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.WyrdArm;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.WyrdCycleStep;
+import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesFlashOverlay;
+import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesHudOverlay;
+import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesPrayerHelperOverlay;
+import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesSceneOverlay;
+import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesWidgetOverlay;
+import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
+import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
+import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
+import net.runelite.client.ui.overlay.OverlayManager;
+
+import javax.inject.Inject;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@PluginDescriptor(
+        name = PluginDescriptor.Default + "Blood Moon Rises Helper",
+        description = "Interactive combat and hazard helper for all 11 encounters in The Blood Moon Rises: Lowerniel Drakan (all 4 fights), Wyrd, Another Night at the Theatre, Sotfa Forest, Drakan's Siege, Castle Drakan, Daeyalt Refinery, and early quest fights with opt-in auto-prayers",
+        tags = {"user", "helper", "blood moon rises", "myq6", "drakan", "lowerniel", "wyrd", "vampyrium", "myreque", "quest", "boss", "pvm", "overlay", "microbot"},
+        enabledByDefault = false
+)
+@Slf4j
+public class BloodMoonRisesPlugin extends Plugin
+{
+    private static final int LOW_PRAYER_ALERT_COOLDOWN_TICKS = 8;
+    private static final int MECHANIC_ALERT_COOLDOWN_TICKS = 4;
+    private static final int BLOCKED_TILE_MASK = 0x240100;
+
+    @Inject
+    private Client client;
+
+    @Inject
+    private BloodMoonRisesConfig config;
+
+    @Inject
+    private OverlayManager overlayManager;
+
+    @Inject
+    private BloodMoonRisesHudOverlay hudOverlay;
+
+    @Inject
+    private BloodMoonRisesSceneOverlay sceneOverlay;
+
+    @Inject
+    private BloodMoonRisesPrayerHelperOverlay prayerHelperOverlay;
+
+    @Inject
+    private BloodMoonRisesWidgetOverlay widgetOverlay;
+
+    @Inject
+    private BloodMoonRisesFlashOverlay flashOverlay;
+
+    // Core encounter state
+    @Getter
+    private BloodMoonRisesEncounter activeEncounter = BloodMoonRisesEncounter.NONE;
+    private BloodMoonRisesEncounter previousCombatEncounter = BloodMoonRisesEncounter.NONE;
+    @Getter
+    private int totalTicks = 0;
+
+    // Cached equipment & inventory state (updated on client thread only)
+    @Getter
+    private String equippedWeaponName = "";
+    @Getter
+    private int equippedWeaponId = -1;
+    @Getter
+    private boolean hasDarkwoodTick = false;
+    @Getter
+    private boolean hasCongealedBlood = false;
+    @Getter
+    private boolean hasBallistaInInv = false;
+    @Getter
+    private boolean hasEntryHallPotion = false;
+    @Getter
+    private int blisterwoodStakeCount = 0;
+    private final Map<Integer, CombatStyle> inventoryWeaponStyles = new HashMap<>();
+
+    // Prayer assist debounce
+    private int lastOverheadToggleTick = -10;
+    private int lastOffensiveToggleTick = -10;
+    private int lastLowPrayerAlertTick = -20;
+    private int lastMechanicAlertTick = -20;
+    private boolean postKillPrayerReminder = false;
+
+    // Lowerniel Drakan state (Rounds 1-4)
+    @Getter
+    private NPC drakanNpc = null;
+    @Getter
+    private DrakanFightRound drakanRound = null;
+    @Getter
+    private DrakanPhase drakanPhase = DrakanPhase.PHASE_1;
+    @Getter
+    private double drakanHpPercent = 100.0;
+    @Getter
+    private int drakanEstimatedHp = 3000;
+    private final Deque<DrakanComboStep> drakanComboQueue = new ArrayDeque<>();
+    @Getter
+    private DrakanComboStep lastDrakanSideStep = null;
+    @Getter
+    private int drakanRedGlowTicks = 0;
+    private int drakanComboResetTicks = 0;
+    @Getter
+    private DrakanCleaveType drakanCleaveType = DrakanCleaveType.NONE;
+    @Getter
+    private int drakanCleaveTicks = 0;
+    @Getter
+    private final Set<WorldPoint> drakanCleaveDangerTiles = new LinkedHashSet<>();
+    @Getter
+    private final Set<WorldPoint> drakanCleaveSafeTiles = new LinkedHashSet<>();
+    @Getter
+    private final List<WorldPoint> drakanDodgeSafeTiles = new ArrayList<>();
+    @Getter
+    private final Set<WorldPoint> drakanSparkleTiles = new LinkedHashSet<>();
+    @Getter
+    private int drakanBackingSpace = 5;
+    @Getter
+    private int drakanMagicThreatTicks = 0;
+    @Getter
+    private int drakanWaveIndex = -1;
+    private int lastBloodWaveBurstTick = -20;
+    @Getter
+    private final List<NPC> drakanBloodWaves = new ArrayList<>();
+    private Direction drakanAfterimageInitialDir = null;
+    private int drakanAfterimageCount = 0;
+    private int drakanDashResetTicks = 0;
+    @Getter
+    private final List<WorldPoint> drakanDashSafeTiles = new ArrayList<>();
+    @Getter
+    private final Map<WorldPoint, Integer> lightningShadowTiles = new LinkedHashMap<>();
+    @Getter
+    private final Set<WorldPoint> drakanBloodPools = new LinkedHashSet<>();
+    private final Set<Integer> seenDrakanSpotanimsThisTick = new HashSet<>();
+
+    // Wyrd (Safalaan) state
+    @Getter
+    private NPC wyrdNpc = null;
+    @Getter
+    private double wyrdHpPercent = 100.0;
+    @Getter
+    private WyrdCycleStep wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
+    private int wyrdPunchCountInSet = 0;
+    @Getter
+    private final List<WyrdArm> wyrdRecordedSet2Arms = new ArrayList<>();
+    @Getter
+    private int wyrdSlamIndex = 0;
+    @Getter
+    private int wyrdScreechTicks = 0;
+    @Getter
+    private int wyrdBloodyScreechTicks = 0;
+    @Getter
+    private int wyrdSlamHighlightTicks = 0;
+    @Getter
+    private int wyrdWallHitTicks = 0;
+    @Getter
+    private WorldPoint wyrdSlamSafeTile = null;
+    @Getter
+    private final Set<WorldPoint> wyrdBloodPools = new LinkedHashSet<>();
+    @Getter
+    private final List<WorldPoint> wyrdEscapeTiles = new ArrayList<>();
+    @Getter
+    private boolean wyrdRangedStrategy = false;
+
+    // Another Night at the Theatre state
+    @Getter
+    private ToBWave tobWave = ToBWave.NONE;
+    @Getter
+    private NPC maidenNpc = null;
+    @Getter
+    private NPC vasiliasNpc = null;
+    @Getter
+    private CombatStyle vasiliasStyle = CombatStyle.MELEE;
+    @Getter
+    private final List<NPC> theatreMeleeNylocas = new ArrayList<>();
+    @Getter
+    private final List<NPC> theatreRangedNylocas = new ArrayList<>();
+    @Getter
+    private final List<NPC> theatreMagicNylocas = new ArrayList<>();
+    @Getter
+    private final List<NPC> maidenHealers = new ArrayList<>();
+    @Getter
+    private final List<NPC> maidenBloodSpawns = new ArrayList<>();
+    @Getter
+    private final Set<WorldPoint> maidenBloodPools = new LinkedHashSet<>();
+
+    // Early Quest Fights & Hazards
+    @Getter
+    private NPC ivanDefenceNpc = null;
+    @Getter
+    private double ivanHpPercent = 100.0;
+    @Getter
+    private final List<NPC> acidicBloodvelds = new ArrayList<>();
+    @Getter
+    private final List<NPC> prioritySentinels = new ArrayList<>();
+    @Getter
+    private final List<NPC> vyrewatchNpcs = new ArrayList<>();
+    @Getter
+    private final List<NPC> zamorakMonks = new ArrayList<>();
+    @Getter
+    private final Set<WorldPoint> refineryBloodOrbs = new LinkedHashSet<>();
+
+    // Castle Drakan & Sangvesti Hazards
+    @Getter
+    private final List<NPC> venatorNpcs = new ArrayList<>();
+    @Getter
+    private int venatorScreechTicks = 0;
+    @Getter
+    private boolean venatorInMeleeRange = false;
+    @Getter
+    private final List<NPC> sanguidaeNpcs = new ArrayList<>();
+    @Getter
+    private final List<NPC> crowNpcs = new ArrayList<>();
+    @Getter
+    private boolean crowEnraged = false;
+    @Getter
+    private NPC sangvestiPursuer = null;
+
+    // Sotfa Forest state
+    @Getter
+    private SotfaSubMode sotfaSubMode = SotfaSubMode.NONE;
+    @Getter
+    private final List<NPC> feralVyres = new ArrayList<>();
+    @Getter
+    private final Set<Integer> healingFeralVyreIndices = new HashSet<>();
+    private final Map<Integer, Integer> lastFeralVyreHealth = new HashMap<>();
+    @Getter
+    private final List<NPC> oddTrees = new ArrayList<>();
+    @Getter
+    private final List<NPC> maxillaBeasts = new ArrayList<>();
+    @Getter
+    private MaxillaThreatLevel maxillaThreatLevel = MaxillaThreatLevel.SAFE;
+    @Getter
+    private boolean runEnabled = false;
+    @Getter
+    private final List<NPC> forestMeleeNylocas = new ArrayList<>();
+    @Getter
+    private final List<NPC> forestRangedNylocas = new ArrayList<>();
+    @Getter
+    private final List<NPC> bloodSerpents = new ArrayList<>();
+
+    // Drakan's Siege state
+    @Getter
+    private SiegeSubMode siegeSubMode = SiegeSubMode.NONE;
+    @Getter
+    private final List<NPC> bridgePortals = new ArrayList<>();
+    @Getter
+    private final List<NPC> injuredAranei = new ArrayList<>();
+    @Getter
+    private final Set<WorldPoint> damagedPillars = new LinkedHashSet<>();
+    @Getter
+    private final Set<WorldPoint> damagedWindows = new LinkedHashSet<>();
+    @Getter
+    private final Set<WorldPoint> siegeSupplyCrates = new LinkedHashSet<>();
+
+    @Provides
+    BloodMoonRisesConfig provideConfig(ConfigManager configManager)
+    {
+        return configManager.getConfig(BloodMoonRisesConfig.class);
+    }
+
+    @Override
+    protected void startUp()
+    {
+        resetAllState();
+        overlayManager.add(hudOverlay);
+        overlayManager.add(sceneOverlay);
+        overlayManager.add(prayerHelperOverlay);
+        overlayManager.add(widgetOverlay);
+        overlayManager.add(flashOverlay);
+    }
+
+    @Override
+    protected void shutDown()
+    {
+        overlayManager.remove(hudOverlay);
+        overlayManager.remove(sceneOverlay);
+        overlayManager.remove(prayerHelperOverlay);
+        overlayManager.remove(widgetOverlay);
+        overlayManager.remove(flashOverlay);
+        resetAllState();
+    }
+
+    public void resetAllState()
+    {
+        activeEncounter = BloodMoonRisesEncounter.NONE;
+        previousCombatEncounter = BloodMoonRisesEncounter.NONE;
+        postKillPrayerReminder = false;
+
+        resetDrakanState();
+        resetWyrdState();
+        resetTheatreState();
+        resetEarlyAndHazardState();
+        resetSotfaState();
+        resetSiegeState();
+    }
+
+    private void resetDrakanState()
+    {
+        drakanNpc = null;
+        drakanRound = null;
+        drakanPhase = DrakanPhase.PHASE_1;
+        drakanHpPercent = 100.0;
+        drakanEstimatedHp = 3000;
+        drakanComboQueue.clear();
+        lastDrakanSideStep = null;
+        drakanRedGlowTicks = 0;
+        drakanComboResetTicks = 0;
+        drakanCleaveType = DrakanCleaveType.NONE;
+        drakanCleaveTicks = 0;
+        drakanCleaveDangerTiles.clear();
+        drakanCleaveSafeTiles.clear();
+        drakanDodgeSafeTiles.clear();
+        drakanSparkleTiles.clear();
+        drakanBackingSpace = 5;
+        drakanMagicThreatTicks = 0;
+        drakanWaveIndex = -1;
+        lastBloodWaveBurstTick = -20;
+        drakanBloodWaves.clear();
+        drakanAfterimageInitialDir = null;
+        drakanAfterimageCount = 0;
+        drakanDashResetTicks = 0;
+        drakanDashSafeTiles.clear();
+        lightningShadowTiles.clear();
+        drakanBloodPools.clear();
+        seenDrakanSpotanimsThisTick.clear();
+    }
+
+    private void resetWyrdState()
+    {
+        wyrdNpc = null;
+        wyrdHpPercent = 100.0;
+        wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
+        wyrdPunchCountInSet = 0;
+        wyrdRecordedSet2Arms.clear();
+        wyrdSlamIndex = 0;
+        wyrdScreechTicks = 0;
+        wyrdBloodyScreechTicks = 0;
+        wyrdSlamHighlightTicks = 0;
+        wyrdWallHitTicks = 0;
+        wyrdSlamSafeTile = null;
+        wyrdBloodPools.clear();
+        wyrdEscapeTiles.clear();
+        wyrdRangedStrategy = false;
+    }
+
+    private void resetTheatreState()
+    {
+        tobWave = ToBWave.NONE;
+        maidenNpc = null;
+        vasiliasNpc = null;
+        vasiliasStyle = CombatStyle.MELEE;
+        theatreMeleeNylocas.clear();
+        theatreRangedNylocas.clear();
+        theatreMagicNylocas.clear();
+        maidenHealers.clear();
+        maidenBloodSpawns.clear();
+        maidenBloodPools.clear();
+    }
+
+    private void resetEarlyAndHazardState()
+    {
+        ivanDefenceNpc = null;
+        ivanHpPercent = 100.0;
+        acidicBloodvelds.clear();
+        prioritySentinels.clear();
+        vyrewatchNpcs.clear();
+        zamorakMonks.clear();
+        refineryBloodOrbs.clear();
+        venatorNpcs.clear();
+        venatorScreechTicks = 0;
+        venatorInMeleeRange = false;
+        sanguidaeNpcs.clear();
+        crowNpcs.clear();
+        crowEnraged = false;
+        sangvestiPursuer = null;
+    }
+
+    private void resetSotfaState()
+    {
+        sotfaSubMode = SotfaSubMode.NONE;
+        feralVyres.clear();
+        healingFeralVyreIndices.clear();
+        lastFeralVyreHealth.clear();
+        oddTrees.clear();
+        maxillaBeasts.clear();
+        maxillaThreatLevel = MaxillaThreatLevel.SAFE;
+        forestMeleeNylocas.clear();
+        forestRangedNylocas.clear();
+        bloodSerpents.clear();
+    }
+
+    private void resetSiegeState()
+    {
+        siegeSubMode = SiegeSubMode.NONE;
+        bridgePortals.clear();
+        injuredAranei.clear();
+        damagedPillars.clear();
+        damagedWindows.clear();
+        siegeSupplyCrates.clear();
+    }
+
+    @Subscribe
+    public void onGameStateChanged(GameStateChanged event)
+    {
+        if (event.getGameState() == GameState.LOGIN_SCREEN || event.getGameState() == GameState.HOPPING)
+        {
+            resetAllState();
+        }
+    }
+
+    @Subscribe
+    public void onItemContainerChanged(ItemContainerChanged event)
+    {
+        if (event.getContainerId() == InventoryID.WORN || event.getContainerId() == InventoryID.INV)
+        {
+            refreshEquipmentAndInventoryCache();
+        }
+    }
+
+    @Subscribe
+    public void onGameTick(GameTick event)
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+        totalTicks++;
+        seenDrakanSpotanimsThisTick.clear();
+
+        if (equippedWeaponId == -1 && equippedWeaponName.isEmpty())
+        {
+            refreshEquipmentAndInventoryCache();
+        }
+
+        runEnabled = client.getVarpValue(BloodMoonRisesIds.VARP_OPTION_RUN) == 1;
+        decrementTimers();
+        scanWorldEntities();
+        updateEncounterLogic();
+
+        handleEncounterTransitions();
+        handleAutoPrayers();
+        handleAudioAlerts();
+    }
+
+    private void decrementTimers()
+    {
+        if (drakanRedGlowTicks > 0)
+        {
+            drakanRedGlowTicks--;
+        }
+        if (drakanComboResetTicks > 0)
+        {
+            drakanComboResetTicks--;
+            if (drakanComboResetTicks == 0)
+            {
+                drakanComboQueue.clear();
+                drakanDodgeSafeTiles.clear();
+            }
+        }
+        if (drakanCleaveTicks > 0)
+        {
+            drakanCleaveTicks--;
+            if (drakanCleaveTicks == 0)
+            {
+                drakanCleaveType = DrakanCleaveType.NONE;
+                drakanCleaveDangerTiles.clear();
+                drakanCleaveSafeTiles.clear();
+            }
+        }
+        if (drakanMagicThreatTicks > 0)
+        {
+            drakanMagicThreatTicks--;
+        }
+        if (drakanDashResetTicks > 0)
+        {
+            drakanDashResetTicks--;
+            if (drakanDashResetTicks == 0)
+            {
+                drakanAfterimageInitialDir = null;
+                drakanAfterimageCount = 0;
+                drakanDashSafeTiles.clear();
+            }
+        }
+        if (wyrdScreechTicks > 0)
+        {
+            wyrdScreechTicks--;
+        }
+        if (wyrdBloodyScreechTicks > 0)
+        {
+            wyrdBloodyScreechTicks--;
+        }
+        if (wyrdSlamHighlightTicks > 0)
+        {
+            wyrdSlamHighlightTicks--;
+            if (wyrdSlamHighlightTicks == 0 && wyrdCycleStep == WyrdCycleStep.DOUBLE_SLAM)
+            {
+                wyrdSlamSafeTile = null;
+                wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
+                wyrdPunchCountInSet = 0;
+                wyrdRecordedSet2Arms.clear();
+                wyrdSlamIndex = 0;
+            }
+        }
+        if (wyrdWallHitTicks > 0)
+        {
+            wyrdWallHitTicks--;
+        }
+        if (venatorScreechTicks > 0)
+        {
+            venatorScreechTicks--;
+        }
+        lightningShadowTiles.entrySet().removeIf(e -> {
+            int next = e.getValue() - 1;
+            if (next <= 0)
+            {
+                return true;
+            }
+            e.setValue(next);
+            return false;
+        });
+    }
+
+    private void scanWorldEntities()
+    {
+        drakanNpc = null;
+        drakanBloodWaves.clear();
+        wyrdNpc = null;
+        maidenNpc = null;
+        vasiliasNpc = null;
+        theatreMeleeNylocas.clear();
+        theatreRangedNylocas.clear();
+        theatreMagicNylocas.clear();
+        maidenHealers.clear();
+        maidenBloodSpawns.clear();
+
+        ivanDefenceNpc = null;
+        acidicBloodvelds.clear();
+        prioritySentinels.clear();
+        vyrewatchNpcs.clear();
+        zamorakMonks.clear();
+
+        venatorNpcs.clear();
+        sanguidaeNpcs.clear();
+        crowNpcs.clear();
+        sangvestiPursuer = null;
+
+        feralVyres.clear();
+        oddTrees.clear();
+        maxillaBeasts.clear();
+        forestMeleeNylocas.clear();
+        forestRangedNylocas.clear();
+        bloodSerpents.clear();
+
+        bridgePortals.clear();
+        injuredAranei.clear();
+
+        drakanBloodPools.clear();
+        wyrdBloodPools.clear();
+
+        WorldView wv = client.getTopLevelWorldView();
+        if (wv == null)
+        {
+            return;
+        }
+
+        boolean hasBridgeDrakan = false;
+        boolean hasEntryHallNpc = false;
+
+        for (NPC npc : wv.npcs())
+        {
+            if (npc == null)
+            {
+                continue;
+            }
+            int id = npc.getId();
+            boolean dead = npc.isDead();
+
+            if (BloodMoonRisesIds.DRAKAN_BOSS_IDS.contains(id) && !dead)
+            {
+                drakanNpc = npc;
+                drakanRound = roundForNpcId(id);
+            }
+            else if (id == BloodMoonRisesIds.NPC_DRAKAN_BLOOD_WAVE && !dead)
+            {
+                drakanBloodWaves.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_WYRD && !dead)
+            {
+                wyrdNpc = npc;
+            }
+            else if (id == BloodMoonRisesIds.NPC_BLOOD_RAIN)
+            {
+                WorldPoint wp = npc.getWorldLocation();
+                if (wp != null)
+                {
+                    drakanBloodPools.add(wp);
+                    wyrdBloodPools.add(wp);
+                }
+            }
+            else if (BloodMoonRisesIds.MAIDEN_ACTIVE_IDS.contains(id) && !dead)
+            {
+                maidenNpc = npc;
+            }
+            else if (BloodMoonRisesIds.VASILIAS_IDS.contains(id) && !dead)
+            {
+                vasiliasNpc = npc;
+                if (id == BloodMoonRisesIds.NPC_VASILIAS_MAGIC)
+                {
+                    vasiliasStyle = CombatStyle.MAGIC;
+                }
+                else if (id == BloodMoonRisesIds.NPC_VASILIAS_RANGED)
+                {
+                    vasiliasStyle = CombatStyle.RANGED;
+                }
+                else if (id == BloodMoonRisesIds.NPC_VASILIAS_MELEE)
+                {
+                    vasiliasStyle = CombatStyle.MELEE;
+                }
+            }
+            else if (BloodMoonRisesIds.THEATRE_NYLOCAS_MELEE_IDS.contains(id) && !dead)
+            {
+                theatreMeleeNylocas.add(npc);
+            }
+            else if (BloodMoonRisesIds.THEATRE_NYLOCAS_RANGED_IDS.contains(id) && !dead)
+            {
+                theatreRangedNylocas.add(npc);
+            }
+            else if (BloodMoonRisesIds.THEATRE_NYLOCAS_MAGIC_IDS.contains(id) && !dead)
+            {
+                theatreMagicNylocas.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_MAIDEN_HEALER && !dead)
+            {
+                maidenHealers.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_MAIDEN_BLOOD_SPAWN && !dead)
+            {
+                maidenBloodSpawns.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_IVAN_DEFENCE)
+            {
+                ivanDefenceNpc = npc;
+                double pct = computeHpPercent(npc);
+                if (pct > 0)
+                {
+                    ivanHpPercent = pct;
+                }
+            }
+            else if (id == BloodMoonRisesIds.NPC_ACIDIC_BLOODVELD && !dead)
+            {
+                acidicBloodvelds.add(npc);
+            }
+            else if ((BloodMoonRisesIds.DEFENDING_IVAN_SENTINEL_IDS.contains(id)
+                    || BloodMoonRisesIds.REFINERY_SENTINEL_IDS.contains(id)) && !dead)
+            {
+                prioritySentinels.add(npc);
+            }
+            else if ((BloodMoonRisesIds.DEFENDING_IVAN_VYREWATCH_IDS.contains(id)
+                    || BloodMoonRisesIds.CROMBWICK_VYREWATCH_IDS.contains(id)) && !dead)
+            {
+                vyrewatchNpcs.add(npc);
+            }
+            else if (BloodMoonRisesIds.PATERDOMUS_MONK_IDS.contains(id) && !dead)
+            {
+                zamorakMonks.add(npc);
+            }
+            else if (BloodMoonRisesIds.ALL_VENATOR_IDS.contains(id) && !dead)
+            {
+                venatorNpcs.add(npc);
+            }
+            else if (BloodMoonRisesIds.SANGUIDAE_IDS.contains(id) && !dead)
+            {
+                sanguidaeNpcs.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_CROW && !dead)
+            {
+                crowNpcs.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_SANGVESTI_DRAKAN)
+            {
+                sangvestiPursuer = npc;
+            }
+            else if (BloodMoonRisesIds.FERAL_VYRE_IDS.contains(id) && !dead)
+            {
+                feralVyres.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_ODD_TREE)
+            {
+                oddTrees.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_MAXILLA_BEAST)
+            {
+                maxillaBeasts.add(npc);
+            }
+            else if (BloodMoonRisesIds.FOREST_NYLOCAS_MELEE_IDS.contains(id) && !dead)
+            {
+                forestMeleeNylocas.add(npc);
+            }
+            else if (BloodMoonRisesIds.FOREST_NYLOCAS_RANGED_IDS.contains(id) && !dead)
+            {
+                forestRangedNylocas.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_BLOOD_SERPENT)
+            {
+                bloodSerpents.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_BRIDGE_PORTAL && !dead)
+            {
+                bridgePortals.add(npc);
+            }
+            else if (id == BloodMoonRisesIds.NPC_BRIDGE_DRAKAN)
+            {
+                hasBridgeDrakan = true;
+            }
+            else if (BloodMoonRisesIds.INJURED_ARANEI_IDS.contains(id))
+            {
+                injuredAranei.add(npc);
+                hasEntryHallNpc = true;
+            }
+            else if (BloodMoonRisesIds.ACTIVE_ARANEI_DEFENCE_IDS.contains(id)
+                    || id == BloodMoonRisesIds.NPC_ENTRY_HALL_EFARITAY)
+            {
+                hasEntryHallNpc = true;
+            }
+        }
+
+        scanGraphicsObjects(wv);
+        scanSceneObjects(wv);
+
+        boolean hasDrakanInterludeNpc = !drakanBloodWaves.isEmpty()
+                || hasNpcInView(wv, BloodMoonRisesIds.NPC_DRAKAN_FINAL_PORTAL)
+                || hasNpcInView(wv, BloodMoonRisesIds.NPC_DRAKAN_AFTERIMAGE);
+        boolean hasTheatreNpc = maidenNpc != null || vasiliasNpc != null
+                || !theatreMeleeNylocas.isEmpty() || !theatreRangedNylocas.isEmpty() || !theatreMagicNylocas.isEmpty();
+        boolean hasSiege = hasBridgeDrakan || !bridgePortals.isEmpty() || hasEntryHallNpc
+                || !damagedPillars.isEmpty() || !damagedWindows.isEmpty();
+        boolean hasIvanFight = ivanDefenceNpc != null || !acidicBloodvelds.isEmpty()
+                || containsAnyId(prioritySentinels, BloodMoonRisesIds.DEFENDING_IVAN_SENTINEL_IDS)
+                || containsAnyId(vyrewatchNpcs, BloodMoonRisesIds.DEFENDING_IVAN_VYREWATCH_IDS);
+        boolean hasRefinery = containsAnyId(prioritySentinels, BloodMoonRisesIds.REFINERY_SENTINEL_IDS)
+                || !refineryBloodOrbs.isEmpty();
+        boolean inSotfa = client.getVarbitValue(BloodMoonRisesIds.VARBIT_IN_SOTFA_FOREST_INSTANCE) == 1
+                || !feralVyres.isEmpty() || !maxillaBeasts.isEmpty()
+                || !forestMeleeNylocas.isEmpty() || !forestRangedNylocas.isEmpty()
+                || !bloodSerpents.isEmpty() || hasDarkwoodTick;
+        boolean inSangvestiPursuit = sangvestiPursuer != null
+                || client.getVarbitValue(BloodMoonRisesIds.VARBIT_SANGVESTI_BEING_PURSUED) == 1;
+        boolean hasCastleHazards = !venatorNpcs.isEmpty() || !sanguidaeNpcs.isEmpty() || !crowNpcs.isEmpty();
+        boolean hasCrombwick = containsAnyId(vyrewatchNpcs, BloodMoonRisesIds.CROMBWICK_VYREWATCH_IDS);
+        boolean hasMonks = !zamorakMonks.isEmpty();
+
+        activeEncounter = resolveActiveEncounter(
+                drakanNpc != null || hasDrakanInterludeNpc,
+                wyrdNpc != null,
+                hasTheatreNpc,
+                hasSiege,
+                hasIvanFight,
+                hasRefinery,
+                inSotfa,
+                inSangvestiPursuit,
+                hasCastleHazards,
+                hasCrombwick,
+                hasMonks
+        );
+
+        if (hasBridgeDrakan || !bridgePortals.isEmpty())
+        {
+            siegeSubMode = SiegeSubMode.BRIDGE_PORTALS;
+        }
+        else if (hasEntryHallNpc || !damagedPillars.isEmpty() || !damagedWindows.isEmpty())
+        {
+            siegeSubMode = SiegeSubMode.PALACE_HALL;
+        }
+        else
+        {
+            siegeSubMode = SiegeSubMode.NONE;
+        }
+    }
+
+    public static BloodMoonRisesEncounter resolveActiveEncounter(
+            boolean hasDrakan,
+            boolean hasWyrd,
+            boolean hasTheatre,
+            boolean hasSiege,
+            boolean hasIvanFight,
+            boolean hasRefinery,
+            boolean inSotfa,
+            boolean inSangvestiPursuit,
+            boolean hasCastleHazards,
+            boolean hasCrombwick,
+            boolean hasMonks)
+    {
+        if (hasDrakan)
+        {
+            return BloodMoonRisesEncounter.DRAKAN_FIGHT;
+        }
+        if (hasWyrd)
+        {
+            return BloodMoonRisesEncounter.WYRD_FIGHT;
+        }
+        if (hasTheatre)
+        {
+            return BloodMoonRisesEncounter.THEATRE_GAUNTLET;
+        }
+        if (hasSiege)
+        {
+            return BloodMoonRisesEncounter.DRAKANS_SIEGE;
+        }
+        if (hasIvanFight)
+        {
+            return BloodMoonRisesEncounter.DEFENDING_IVAN;
+        }
+        if (hasRefinery)
+        {
+            return BloodMoonRisesEncounter.DAEYALT_REFINERY;
+        }
+        if (inSotfa)
+        {
+            return BloodMoonRisesEncounter.SOTFA_FOREST;
+        }
+        if (inSangvestiPursuit)
+        {
+            return BloodMoonRisesEncounter.SANGVESTI_PURSUIT;
+        }
+        if (hasCastleHazards)
+        {
+            return BloodMoonRisesEncounter.CASTLE_DRAKAN_HAZARDS;
+        }
+        if (hasCrombwick)
+        {
+            return BloodMoonRisesEncounter.CROMBWICK_MANOR;
+        }
+        if (hasMonks)
+        {
+            return BloodMoonRisesEncounter.PATERDOMUS_MONKS;
+        }
+        return BloodMoonRisesEncounter.NONE;
+    }
+
+    private void scanGraphicsObjects(WorldView wv)
+    {
+        drakanSparkleTiles.clear();
+        boolean sawWyrdPool = false;
+
+        for (GraphicsObject gfx : wv.getGraphicsObjects())
+        {
+            if (gfx == null || gfx.finished())
+            {
+                continue;
+            }
+            int id = gfx.getId();
+            LocalPoint lp = gfx.getLocation();
+            if (lp == null)
+            {
+                continue;
+            }
+            WorldPoint wp = WorldPoint.fromLocal(client, lp);
+            if (wp == null)
+            {
+                continue;
+            }
+
+            if (BloodMoonRisesIds.DRAKAN_SPARKLE_SPOTANIMS.contains(id))
+            {
+                drakanSparkleTiles.add(wp);
+            }
+            else if (BloodMoonRisesIds.WYRD_BLOOD_POOL_ACTIVE_SPOTANIMS.contains(id))
+            {
+                drakanBloodPools.add(wp);
+                wyrdBloodPools.add(wp);
+                sawWyrdPool = true;
+            }
+        }
+
+        if (wyrdNpc != null)
+        {
+            if (wyrdNpc.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_WYRD_MAGIC_SHIELD) || sawWyrdPool)
+            {
+                wyrdCycleStep = WyrdCycleStep.BLOODY_SCREECH;
+                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, 2);
+            }
+            else if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH && wyrdBloodyScreechTicks <= 0 && wyrdBloodPools.isEmpty())
+            {
+                wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
+                wyrdPunchCountInSet = 0;
+                wyrdEscapeTiles.clear();
+            }
+        }
+    }
+
+    private void scanSceneObjects(WorldView wv)
+    {
+        refineryBloodOrbs.clear();
+        maidenBloodPools.clear();
+        damagedPillars.clear();
+        damagedWindows.clear();
+        siegeSupplyCrates.clear();
+
+        if (wv.getScene() == null)
+        {
+            return;
+        }
+        Tile[][][] tiles = wv.getScene().getTiles();
+        int plane = wv.getPlane();
+        if (tiles == null || plane < 0 || plane >= tiles.length)
+        {
+            return;
+        }
+
+        for (int x = 0; x < Constants.SCENE_SIZE; x++)
+        {
+            for (int y = 0; y < Constants.SCENE_SIZE; y++)
+            {
+                Tile tile = tiles[plane][x][y];
+                if (tile == null)
+                {
+                    continue;
+                }
+                GroundObject groundObj = tile.getGroundObject();
+                if (groundObj != null && BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(groundObj.getId()))
+                {
+                    WorldPoint wp = groundObj.getWorldLocation();
+                    if (wp != null)
+                    {
+                        maidenBloodPools.add(wp);
+                    }
+                }
+
+                GameObject[] gameObjects = tile.getGameObjects();
+                if (gameObjects == null)
+                {
+                    continue;
+                }
+                for (GameObject go : gameObjects)
+                {
+                    if (go == null)
+                    {
+                        continue;
+                    }
+                    int id = go.getId();
+                    WorldPoint wp = go.getWorldLocation();
+                    if (wp == null)
+                    {
+                        continue;
+                    }
+                    if (id == BloodMoonRisesIds.OBJ_BLOOD_ORB)
+                    {
+                        refineryBloodOrbs.add(wp);
+                    }
+                    else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(id))
+                    {
+                        maidenBloodPools.add(wp);
+                    }
+                    else if (id == BloodMoonRisesIds.OBJ_DAMAGED_PILLAR)
+                    {
+                        damagedPillars.add(wp);
+                    }
+                    else if (id == BloodMoonRisesIds.OBJ_DAMAGED_WINDOW)
+                    {
+                        damagedWindows.add(wp);
+                    }
+                    else if (id == BloodMoonRisesIds.OBJ_HAMMER_CRATE || id == BloodMoonRisesIds.OBJ_POTION_CRATE)
+                    {
+                        siegeSupplyCrates.add(wp);
+                    }
+                }
+            }
+        }
+    }
+
+    private void updateEncounterLogic()
+    {
+        Player local = client.getLocalPlayer();
+        WorldPoint playerTile = local != null ? local.getWorldLocation() : null;
+
+        if (activeEncounter == BloodMoonRisesEncounter.DRAKAN_FIGHT)
+        {
+            updateDrakanState(playerTile);
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.WYRD_FIGHT)
+        {
+            updateWyrdState(local, playerTile);
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.THEATRE_GAUNTLET)
+        {
+            updateTheatreWave();
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.CASTLE_DRAKAN_HAZARDS)
+        {
+            updateVenatorState(playerTile);
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.SOTFA_FOREST)
+        {
+            updateSotfaState(local, playerTile);
+        }
+    }
+
+    private void updateDrakanState(WorldPoint playerTile)
+    {
+        if (drakanNpc != null)
+        {
+            double pct = computeHpPercent(drakanNpc);
+            if (pct > 0)
+            {
+                drakanHpPercent = pct;
+                drakanEstimatedHp = (int) Math.round(3000.0 * (pct / 100.0));
+            }
+            scanActorSpotanimsForDrakan(drakanNpc);
+
+            if (drakanRound == DrakanFightRound.ROUND_4_FINAL_ROOFTOP)
+            {
+                if (drakanEstimatedHp <= 900 && !drakanBloodWaves.isEmpty())
+                {
+                    drakanPhase = DrakanPhase.PHASE_3_SPEAR_DASH;
+                }
+                else if (!drakanBloodWaves.isEmpty())
+                {
+                    drakanPhase = DrakanPhase.PHASE_2_BLOOD_WAVES;
+                }
+                else if (drakanMagicThreatTicks > 0)
+                {
+                    drakanPhase = drakanEstimatedHp <= 900
+                            ? DrakanPhase.PHASE_3_BLOOD_STRIKES
+                            : DrakanPhase.PHASE_2_BLOOD_STRIKES;
+                }
+                else if (drakanEstimatedHp <= 900)
+                {
+                    drakanPhase = drakanAfterimageCount > 0
+                            ? DrakanPhase.PHASE_3_SPEAR_DASH
+                            : DrakanPhase.PHASE_3_FINAL_COMBAT;
+                }
+                else if (drakanEstimatedHp <= 2100)
+                {
+                    drakanPhase = DrakanPhase.PHASE_2_COMBAT;
+                }
+                else
+                {
+                    drakanPhase = DrakanPhase.PHASE_1;
+                }
+            }
+
+            int bossSize = Math.max(2, drakanNpc.getComposition() != null ? drakanNpc.getComposition().getSize() : 2);
+            Direction bossToPlayer = BloodMoonRisesCombatSolver.cardinalDirectionFromBossToPlayer(
+                    drakanNpc.getWorldLocation(), bossSize, playerTile);
+            drakanBackingSpace = BloodMoonRisesCombatSolver.computeDrakanBackingSpace(
+                    playerTile, bossToPlayer, 5, this::isTileWalkable);
+
+            drakanDodgeSafeTiles.clear();
+            DrakanComboStep nextStep = drakanComboQueue.peekFirst();
+            if (nextStep != null && playerTile != null)
+            {
+                drakanDodgeSafeTiles.addAll(
+                        BloodMoonRisesCombatSolver.computeDrakanSafeDodgeTiles(playerTile, bossToPlayer, nextStep));
+            }
+
+            if (drakanCleaveType != DrakanCleaveType.NONE)
+            {
+                Direction facing = BloodMoonRisesCombatSolver.directionFromOrientation(drakanNpc.getOrientation());
+                BloodMoonRisesCombatSolver.CleaveZones zones = BloodMoonRisesCombatSolver.computeDrakanCleaveZones(
+                        drakanNpc.getWorldLocation(), bossSize, facing, drakanCleaveType);
+                drakanCleaveDangerTiles.clear();
+                drakanCleaveDangerTiles.addAll(zones.getDangerTiles());
+                drakanCleaveSafeTiles.clear();
+                drakanCleaveSafeTiles.addAll(zones.getSafeTiles());
+            }
+        }
+        else if (!drakanBloodWaves.isEmpty())
+        {
+            drakanPhase = DrakanPhase.PHASE_2_BLOOD_WAVES;
+        }
+        else if (drakanAfterimageCount > 0)
+        {
+            drakanPhase = DrakanPhase.PHASE_3_SPEAR_DASH;
+        }
+
+        // Refresh dash dodge tiles relative to current player tile
+        if (drakanAfterimageInitialDir != null && playerTile != null && drakanDashResetTicks > 0)
+        {
+            drakanDashSafeTiles.clear();
+            drakanDashSafeTiles.addAll(
+                    BloodMoonRisesCombatSolver.computeDrakanPhase3DashDodgeTiles(playerTile, drakanAfterimageInitialDir));
+        }
+
+        // Check airborne projectiles on the player for blood bolts
+        if (client.getProjectiles() != null)
+        {
+            for (Projectile proj : client.getProjectiles())
+            {
+                if (proj != null && BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(proj.getId()))
+                {
+                    drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 3);
+                }
+            }
+        }
+    }
+
+    private void updateWyrdState(Player local, WorldPoint playerTile)
+    {
+        if (wyrdNpc == null)
+        {
+            return;
+        }
+        double pct = computeHpPercent(wyrdNpc);
+        if (pct > 0)
+        {
+            wyrdHpPercent = pct;
+        }
+
+        int wyrdSize = Math.max(3, wyrdNpc.getComposition() != null ? wyrdNpc.getComposition().getSize() : 3);
+        int dist = BloodMoonRisesCombatSolver.chebyshevDistanceToFootprint(playerTile, wyrdNpc.getWorldLocation(), wyrdSize);
+        CombatStyle weaponStyle = BloodMoonRisesCombatSolver.classifyWeaponStyle(equippedWeaponName);
+        wyrdRangedStrategy = weaponStyle == CombatStyle.RANGED && dist > 1;
+
+        if (wyrdCycleStep == WyrdCycleStep.SCREECH_2 || wyrdCycleStep == WyrdCycleStep.DOUBLE_SLAM)
+        {
+            WyrdArm currentArm = wyrdSlamIndex < wyrdRecordedSet2Arms.size()
+                    ? wyrdRecordedSet2Arms.get(wyrdSlamIndex)
+                    : null;
+            if (currentArm != null && playerTile != null)
+            {
+                Direction wyrdFacing = BloodMoonRisesCombatSolver.directionFromOrientation(wyrdNpc.getOrientation());
+                wyrdSlamSafeTile = BloodMoonRisesCombatSolver.computeWyrdDoubleSlamSafeTile(
+                        playerTile, wyrdFacing, currentArm);
+            }
+        }
+        else
+        {
+            wyrdSlamSafeTile = null;
+        }
+
+        if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH && playerTile != null)
+        {
+            wyrdEscapeTiles.clear();
+            wyrdEscapeTiles.addAll(BloodMoonRisesCombatSolver.computeWyrdBloodyScreechEscapeTiles(
+                    playerTile, wyrdNpc.getWorldLocation(), wyrdSize, wyrdBloodPools, this::isTileWalkable));
+        }
+        else
+        {
+            wyrdEscapeTiles.clear();
+        }
+    }
+
+    private void updateTheatreWave()
+    {
+        if (maidenNpc != null)
+        {
+            tobWave = ToBWave.MAIDEN;
+        }
+        else if (vasiliasNpc != null)
+        {
+            tobWave = ToBWave.VASILIAS;
+        }
+        else if (!theatreMeleeNylocas.isEmpty() || !theatreRangedNylocas.isEmpty() || !theatreMagicNylocas.isEmpty())
+        {
+            tobWave = ToBWave.NYLOCAS_WAVE;
+        }
+        else
+        {
+            tobWave = ToBWave.NONE;
+        }
+    }
+
+    private void updateVenatorState(WorldPoint playerTile)
+    {
+        venatorInMeleeRange = false;
+        if (playerTile == null)
+        {
+            return;
+        }
+        for (NPC venator : venatorNpcs)
+        {
+            if (venator == null)
+            {
+                continue;
+            }
+            int size = Math.max(2, venator.getComposition() != null ? venator.getComposition().getSize() : 2);
+            if (BloodMoonRisesCombatSolver.chebyshevDistanceToFootprint(playerTile, venator.getWorldLocation(), size) <= 1)
+            {
+                venatorInMeleeRange = true;
+                break;
+            }
+        }
+    }
+
+    private void updateSotfaState(Player local, WorldPoint playerTile)
+    {
+        healingFeralVyreIndices.clear();
+        Actor playerTarget = local != null ? local.getInteracting() : null;
+        for (NPC vyre : feralVyres)
+        {
+            if (vyre == null)
+            {
+                continue;
+            }
+            int idx = vyre.getIndex();
+            int curRatio = vyre.getHealthRatio();
+            Integer prevRatio = lastFeralVyreHealth.get(idx);
+            boolean healed = prevRatio != null && curRatio > prevRatio;
+            boolean hasSwapSpot = vyre.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_FERAL_VYRE)
+                    || vyre.getAnimation() == BloodMoonRisesIds.ANIM_FERAL_VYRE_SPAWN;
+            if (healed || (hasSwapSpot && playerTarget != vyre))
+            {
+                healingFeralVyreIndices.add(idx);
+            }
+            if (curRatio >= 0)
+            {
+                lastFeralVyreHealth.put(idx, curRatio);
+            }
+        }
+
+        maxillaThreatLevel = MaxillaThreatLevel.SAFE;
+        if (!maxillaBeasts.isEmpty() && playerTile != null)
+        {
+            for (NPC beast : maxillaBeasts)
+            {
+                if (beast == null)
+                {
+                    continue;
+                }
+                int size = Math.max(2, beast.getComposition() != null ? beast.getComposition().getSize() : 2);
+                MaxillaThreatLevel level = BloodMoonRisesCombatSolver.classifyMaxillaThreat(
+                        playerTile, beast.getWorldLocation(), size, runEnabled);
+                if (level.ordinal() > maxillaThreatLevel.ordinal())
+                {
+                    maxillaThreatLevel = level;
+                }
+            }
+        }
+
+        if (!feralVyres.isEmpty())
+        {
+            sotfaSubMode = SotfaSubMode.FERAL_VYRES;
+        }
+        else if (!maxillaBeasts.isEmpty())
+        {
+            sotfaSubMode = SotfaSubMode.MAXILLA_BEASTS;
+        }
+        else if (!forestMeleeNylocas.isEmpty() || !forestRangedNylocas.isEmpty())
+        {
+            sotfaSubMode = SotfaSubMode.FOREST_NYLOCAS;
+        }
+        else if (!bloodSerpents.isEmpty())
+        {
+            sotfaSubMode = SotfaSubMode.BLOOD_SERPENTS;
+        }
+        else if (hasDarkwoodTick || !oddTrees.isEmpty())
+        {
+            sotfaSubMode = SotfaSubMode.DARKWOOD_TICKS;
+        }
+        else
+        {
+            sotfaSubMode = SotfaSubMode.NONE;
+        }
+    }
+
+    @Subscribe
+    public void onNpcSpawned(NpcSpawned event)
+    {
+        NPC npc = event.getNpc();
+        if (npc == null)
+        {
+            return;
+        }
+        int id = npc.getId();
+
+        if (id == BloodMoonRisesIds.NPC_DRAKAN_BLOOD_WAVE)
+        {
+            if (totalTicks - lastBloodWaveBurstTick >= 2)
+            {
+                drakanWaveIndex++;
+            }
+            lastBloodWaveBurstTick = totalTicks;
+        }
+        else if (id == BloodMoonRisesIds.NPC_DRAKAN_AFTERIMAGE)
+        {
+            Player local = client.getLocalPlayer();
+            if (local != null && local.getWorldLocation() != null && npc.getWorldLocation() != null)
+            {
+                if (drakanDashResetTicks <= 0 || drakanAfterimageCount >= 3)
+                {
+                    drakanAfterimageCount = 0;
+                    drakanAfterimageInitialDir = BloodMoonRisesCombatSolver.cardinalDirectionFromBossToPlayer(
+                            local.getWorldLocation(), 1, npc.getWorldLocation());
+                }
+                drakanAfterimageCount++;
+                drakanDashResetTicks = 8;
+                drakanDashSafeTiles.clear();
+                if (drakanAfterimageInitialDir != null)
+                {
+                    drakanDashSafeTiles.addAll(BloodMoonRisesCombatSolver.computeDrakanPhase3DashDodgeTiles(
+                            local.getWorldLocation(), drakanAfterimageInitialDir));
+                }
+            }
+        }
+        else if (id == BloodMoonRisesIds.NPC_MAIDEN_HEALER && config.soundAlerts())
+        {
+            triggerMechanicSound();
+        }
+        else if (id == BloodMoonRisesIds.NPC_ACIDIC_BLOODVELD && config.soundAlerts())
+        {
+            triggerMechanicSound();
+        }
+    }
+
+    @Subscribe
+    public void onNpcDespawned(NpcDespawned event)
+    {
+        NPC npc = event.getNpc();
+        if (npc == null)
+        {
+            return;
+        }
+        int id = npc.getId();
+
+        if (id == BloodMoonRisesIds.NPC_CROW)
+        {
+            long remaining = crowNpcs.stream().filter(c -> c != npc && !c.isDead()).count();
+            if (remaining > 0)
+            {
+                crowEnraged = true;
+            }
+            else
+            {
+                crowEnraged = false;
+            }
+        }
+        else if (BloodMoonRisesIds.FERAL_VYRE_IDS.contains(id))
+        {
+            lastFeralVyreHealth.remove(npc.getIndex());
+            healingFeralVyreIndices.remove(npc.getIndex());
+        }
+        else if (BloodMoonRisesIds.DRAKAN_BOSS_IDS.contains(id))
+        {
+            drakanComboQueue.clear();
+            drakanDodgeSafeTiles.clear();
+            drakanCleaveType = DrakanCleaveType.NONE;
+            drakanCleaveTicks = 0;
+        }
+    }
+
+    @Subscribe
+    public void onNpcChanged(NpcChanged event)
+    {
+        NPC npc = event.getNpc();
+        if (npc == null)
+        {
+            return;
+        }
+        int id = npc.getId();
+        if (id == BloodMoonRisesIds.NPC_VASILIAS_MAGIC)
+        {
+            vasiliasStyle = CombatStyle.MAGIC;
+        }
+        else if (id == BloodMoonRisesIds.NPC_VASILIAS_RANGED)
+        {
+            vasiliasStyle = CombatStyle.RANGED;
+        }
+        else if (id == BloodMoonRisesIds.NPC_VASILIAS_MELEE)
+        {
+            vasiliasStyle = CombatStyle.MELEE;
+        }
+    }
+
+    @Subscribe
+    public void onAnimationChanged(AnimationChanged event)
+    {
+        Actor actor = event.getActor();
+        if (actor == null)
+        {
+            return;
+        }
+        int anim = actor.getAnimation();
+        if (anim == -1)
+        {
+            return;
+        }
+
+        Player local = client.getLocalPlayer();
+        if (actor == local)
+        {
+            if (BloodMoonRisesIds.PLAYER_DODGE_ANIMS.contains(anim) && !drakanComboQueue.isEmpty())
+            {
+                advanceDrakanComboStep();
+            }
+            return;
+        }
+
+        if (!(actor instanceof NPC))
+        {
+            return;
+        }
+        NPC npc = (NPC) actor;
+        int npcId = npc.getId();
+
+        if (BloodMoonRisesIds.DRAKAN_BOSS_IDS.contains(npcId))
+        {
+            handleDrakanAnimation(anim);
+        }
+        else if (npcId == BloodMoonRisesIds.NPC_WYRD)
+        {
+            handleWyrdAnimation(anim);
+        }
+        else if (BloodMoonRisesIds.ALL_VENATOR_IDS.contains(npcId))
+        {
+            if (anim == BloodMoonRisesIds.ANIM_VENATOR_SCREECH)
+            {
+                venatorScreechTicks = 5;
+            }
+        }
+    }
+
+    private void handleDrakanAnimation(int anim)
+    {
+        if (BloodMoonRisesIds.DRAKAN_DEATH_ANIMS.contains(anim))
+        {
+            drakanComboQueue.clear();
+            drakanDodgeSafeTiles.clear();
+            drakanMagicThreatTicks = 0;
+            return;
+        }
+        if (BloodMoonRisesIds.DRAKAN_MAGIC_ANIMS.contains(anim))
+        {
+            drakanMagicThreatTicks = 6;
+            triggerMechanicSound();
+        }
+        else if (BloodMoonRisesIds.DRAKAN_COMBO_READY_ANIMS.contains(anim))
+        {
+            drakanRedGlowTicks = 3;
+            drakanComboResetTicks = 12;
+        }
+        else if (BloodMoonRisesIds.DRAKAN_LEFT_JAB_ANIMS.contains(anim)
+                || BloodMoonRisesIds.DRAKAN_RIGHT_JAB_ANIMS.contains(anim)
+                || BloodMoonRisesIds.DRAKAN_SPIN_ANIMS.contains(anim))
+        {
+            advanceDrakanComboStep();
+        }
+        else if (BloodMoonRisesIds.DRAKAN_STAB_TELEGRAPH_ANIMS.contains(anim))
+        {
+            drakanCleaveType = DrakanCleaveType.FRONT_BACK_STAB;
+            drakanCleaveTicks = 6;
+        }
+        else if (BloodMoonRisesIds.DRAKAN_SWIPE_TELEGRAPH_ANIMS.contains(anim))
+        {
+            drakanCleaveType = DrakanCleaveType.SEMICIRCLE_SWIPE;
+            drakanCleaveTicks = 7;
+        }
+        else if (BloodMoonRisesIds.DRAKAN_STAB_HIT_ANIMS.contains(anim)
+                || BloodMoonRisesIds.DRAKAN_SWIPE_HIT_ANIMS.contains(anim))
+        {
+            drakanCleaveType = DrakanCleaveType.NONE;
+            drakanCleaveTicks = 0;
+            drakanCleaveDangerTiles.clear();
+            drakanCleaveSafeTiles.clear();
+        }
+        else if (BloodMoonRisesIds.DRAKAN_PHASE_OUT_ANIMS.contains(anim))
+        {
+            drakanComboQueue.clear();
+            drakanDodgeSafeTiles.clear();
+        }
+    }
+
+    private void advanceDrakanComboStep()
+    {
+        if (!drakanComboQueue.isEmpty())
+        {
+            DrakanComboStep popped = drakanComboQueue.pollFirst();
+            if (popped == DrakanComboStep.LEFT || popped == DrakanComboStep.RIGHT)
+            {
+                lastDrakanSideStep = popped;
+            }
+        }
+    }
+
+    private void handleWyrdAnimation(int anim)
+    {
+        if (anim == BloodMoonRisesIds.ANIM_WYRD_PUNCH_RIGHT || anim == BloodMoonRisesIds.ANIM_WYRD_PUNCH_LEFT)
+        {
+            WyrdArm arm = anim == BloodMoonRisesIds.ANIM_WYRD_PUNCH_RIGHT ? WyrdArm.RIGHT : WyrdArm.LEFT;
+            if (wyrdCycleStep == WyrdCycleStep.DOUBLE_SLAM || wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH)
+            {
+                wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
+                wyrdPunchCountInSet = 0;
+                wyrdRecordedSet2Arms.clear();
+                wyrdSlamIndex = 0;
+            }
+
+            if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_1)
+            {
+                wyrdPunchCountInSet++;
+                if (wyrdPunchCountInSet >= 2)
+                {
+                    wyrdPunchCountInSet = 0;
+                }
+            }
+            else if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_2)
+            {
+                if (wyrdRecordedSet2Arms.size() < 2)
+                {
+                    wyrdRecordedSet2Arms.add(arm);
+                }
+            }
+        }
+        else if (BloodMoonRisesIds.WYRD_SCREECH_ANIMS.contains(anim))
+        {
+            wyrdScreechTicks = 6;
+            if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_1)
+            {
+                wyrdCycleStep = WyrdCycleStep.SCREECH_1;
+            }
+            else if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_2)
+            {
+                wyrdCycleStep = WyrdCycleStep.SCREECH_2;
+                wyrdSlamIndex = 0;
+            }
+            triggerMechanicSound();
+        }
+        else if (BloodMoonRisesIds.WYRD_TANTRUM_ANIMS.contains(anim))
+        {
+            wyrdCycleStep = WyrdCycleStep.DOUBLE_SLAM;
+            wyrdSlamHighlightTicks = 4;
+            if (wyrdSlamIndex < wyrdRecordedSet2Arms.size() - 1)
+            {
+                wyrdSlamIndex++;
+            }
+        }
+    }
+
+    @Subscribe
+    public void onGraphicChanged(GraphicChanged event)
+    {
+        Actor actor = event.getActor();
+        if (!(actor instanceof NPC))
+        {
+            return;
+        }
+        NPC npc = (NPC) actor;
+        int npcId = npc.getId();
+
+        if (BloodMoonRisesIds.DRAKAN_BOSS_IDS.contains(npcId))
+        {
+            scanActorSpotanimsForDrakan(npc);
+        }
+        else if (npcId == BloodMoonRisesIds.NPC_WYRD)
+        {
+            if (npc.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_WYRD_ROAR))
+            {
+                wyrdScreechTicks = Math.max(wyrdScreechTicks, 6);
+            }
+            if (npc.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_WYRD_MAGIC_SHIELD))
+            {
+                wyrdCycleStep = WyrdCycleStep.BLOODY_SCREECH;
+                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, 8);
+                triggerMechanicSound();
+            }
+            for (int id : BloodMoonRisesIds.WYRD_TANTRUM_SPOTANIMS)
+            {
+                if (npc.hasSpotAnim(id))
+                {
+                    wyrdCycleStep = WyrdCycleStep.DOUBLE_SLAM;
+                    wyrdSlamHighlightTicks = 4;
+                    break;
+                }
+            }
+        }
+        else if (BloodMoonRisesIds.ALL_VENATOR_IDS.contains(npcId))
+        {
+            for (int id : BloodMoonRisesIds.VENATOR_ROAR_SPOTANIMS)
+            {
+                if (npc.hasSpotAnim(id))
+                {
+                    venatorScreechTicks = Math.max(venatorScreechTicks, 5);
+                    break;
+                }
+            }
+        }
+        else if (actor == client.getLocalPlayer())
+        {
+            if (actor.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_BLOOD_BOLT_IMPACT))
+            {
+                drakanMagicThreatTicks = 0;
+            }
+        }
+    }
+
+    private void scanActorSpotanimsForDrakan(NPC drakan)
+    {
+        for (int id : BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id))
+            {
+                drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 6);
+                break;
+            }
+        }
+        for (int id : BloodMoonRisesIds.DRAKAN_RED_GLOW_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id))
+            {
+                drakanRedGlowTicks = 3;
+                drakanComboResetTicks = 12;
+                break;
+            }
+        }
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_LEFT_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id) && seenDrakanSpotanimsThisTick.add(id))
+            {
+                enqueueDrakanComboStep(DrakanComboStep.LEFT);
+                break;
+            }
+        }
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_RIGHT_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id) && seenDrakanSpotanimsThisTick.add(id))
+            {
+                enqueueDrakanComboStep(DrakanComboStep.RIGHT);
+                break;
+            }
+        }
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_SPIN_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id) && seenDrakanSpotanimsThisTick.add(id))
+            {
+                enqueueDrakanComboStep(DrakanComboStep.SPIN_SLAM);
+                break;
+            }
+        }
+    }
+
+    public void enqueueDrakanComboStep(DrakanComboStep step)
+    {
+        if (step == null)
+        {
+            return;
+        }
+        if (drakanComboQueue.size() < 4)
+        {
+            drakanComboQueue.addLast(step);
+        }
+        drakanComboResetTicks = 14;
+    }
+
+    @Subscribe
+    public void onGraphicsObjectCreated(GraphicsObjectCreated event)
+    {
+        GraphicsObject gfx = event.getGraphicsObject();
+        if (gfx == null || client == null)
+        {
+            return;
+        }
+        int id = gfx.getId();
+        LocalPoint lp = gfx.getLocation();
+        if (lp == null)
+        {
+            return;
+        }
+        WorldPoint wp = WorldPoint.fromLocal(client, lp);
+        if (wp == null)
+        {
+            return;
+        }
+
+        if (BloodMoonRisesIds.DRAKAN_LIGHTNING_SHADOW_SPOTANIMS.contains(id))
+        {
+            lightningShadowTiles.put(wp, 5);
+        }
+        else if (BloodMoonRisesIds.WYRD_BLOOD_POOL_CLEAR_SPOTANIMS.contains(id))
+        {
+            wyrdBloodPools.remove(wp);
+            drakanBloodPools.remove(wp);
+        }
+        else if (BloodMoonRisesIds.WYRD_BLOOD_POOL_ACTIVE_SPOTANIMS.contains(id))
+        {
+            wyrdBloodPools.add(wp);
+            drakanBloodPools.add(wp);
+        }
+        else if (BloodMoonRisesIds.MAIDEN_BLOOD_SPOTANIMS.contains(id))
+        {
+            maidenBloodPools.add(wp);
+        }
+    }
+
+    @Subscribe
+    public void onProjectileMoved(ProjectileMoved event)
+    {
+        Projectile proj = event.getProjectile();
+        if (proj == null)
+        {
+            return;
+        }
+        int id = proj.getId();
+        if (BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(id))
+        {
+            drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 4);
+        }
+    }
+
+    @Subscribe
+    public void onGameObjectSpawned(GameObjectSpawned event)
+    {
+        GameObject go = event.getGameObject();
+        if (go == null)
+        {
+            return;
+        }
+        int id = go.getId();
+        WorldPoint wp = go.getWorldLocation();
+        if (wp == null)
+        {
+            return;
+        }
+        if (id == BloodMoonRisesIds.OBJ_BLOOD_ORB)
+        {
+            refineryBloodOrbs.add(wp);
+        }
+        else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(id))
+        {
+            maidenBloodPools.add(wp);
+        }
+    }
+
+    @Subscribe
+    public void onGameObjectDespawned(GameObjectDespawned event)
+    {
+        GameObject go = event.getGameObject();
+        if (go == null || go.getWorldLocation() == null)
+        {
+            return;
+        }
+        if (go.getId() == BloodMoonRisesIds.OBJ_BLOOD_ORB)
+        {
+            refineryBloodOrbs.remove(go.getWorldLocation());
+        }
+        else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(go.getId()))
+        {
+            maidenBloodPools.remove(go.getWorldLocation());
+        }
+    }
+
+    @Subscribe
+    public void onGroundObjectSpawned(GroundObjectSpawned event)
+    {
+        GroundObject go = event.getGroundObject();
+        if (go != null && BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(go.getId()) && go.getWorldLocation() != null)
+        {
+            maidenBloodPools.add(go.getWorldLocation());
+        }
+    }
+
+    @Subscribe
+    public void onGroundObjectDespawned(GroundObjectDespawned event)
+    {
+        GroundObject go = event.getGroundObject();
+        if (go != null && BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(go.getId()) && go.getWorldLocation() != null)
+        {
+            maidenBloodPools.remove(go.getWorldLocation());
+        }
+    }
+
+    @Subscribe
+    public void onChatMessage(ChatMessage event)
+    {
+        if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM)
+        {
+            return;
+        }
+        String msg = event.getMessage();
+        if (msg == null)
+        {
+            return;
+        }
+        if (msg.contains("You hit the wall behind you painfully"))
+        {
+            wyrdWallHitTicks = 6;
+        }
+        else if (msg.contains("hear") && msg.contains("maxilla beast"))
+        {
+            triggerMechanicSound();
+        }
+    }
+
+    // =========================================================================
+    // Wyrd Screech Transition Helper on Tick
+    // =========================================================================
+
+    private void advanceWyrdPostScreechIfNeeded()
+    {
+        if (wyrdCycleStep == WyrdCycleStep.SCREECH_1 && wyrdScreechTicks <= 0)
+        {
+            wyrdCycleStep = WyrdCycleStep.PUNCH_SET_2;
+            wyrdRecordedSet2Arms.clear();
+            wyrdPunchCountInSet = 0;
+        }
+    }
+
+    // =========================================================================
+    // Auto-Prayers, Transition Cleanup & Sound Alerts
+    // =========================================================================
+
+    private void handleEncounterTransitions()
+    {
+        advanceWyrdPostScreechIfNeeded();
+
+        boolean currentlyInCombat = isActiveCombatEncounter(activeEncounter);
+        boolean previouslyInCombat = isActiveCombatEncounter(previousCombatEncounter);
+
+        if (previouslyInCombat && !currentlyInCombat)
+        {
+            if (config.autoDisablePrayersOnKill())
+            {
+                disableAllActivePrayers();
+            }
+            else if (hasAnyPrayerActive())
+            {
+                postKillPrayerReminder = true;
+            }
+        }
+        else if (currentlyInCombat)
+        {
+            postKillPrayerReminder = false;
+        }
+
+        previousCombatEncounter = activeEncounter;
+    }
+
+    public static boolean isActiveCombatEncounter(BloodMoonRisesEncounter encounter)
+    {
+        return encounter != null
+                && encounter != BloodMoonRisesEncounter.NONE
+                && encounter != BloodMoonRisesEncounter.SANGVESTI_PURSUIT;
+    }
+
+    public OverheadDirective getRequiredOverheadDirective()
+    {
+        boolean screechActive = wyrdScreechTicks > 0
+                || wyrdBloodyScreechTicks > 0
+                || venatorScreechTicks > 0
+                || wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH;
+        boolean drakanInterludeNoMelee = activeEncounter == BloodMoonRisesEncounter.DRAKAN_FIGHT
+                && (drakanPhase == DrakanPhase.PHASE_2_BLOOD_WAVES || drakanPhase == DrakanPhase.PHASE_3_SPEAR_DASH);
+
+        return BloodMoonRisesCombatSolver.resolveOverheadDirective(
+                activeEncounter,
+                screechActive,
+                drakanMagicThreatTicks > 0,
+                drakanInterludeNoMelee,
+                wyrdRangedStrategy,
+                tobWave,
+                vasiliasStyle,
+                !theatreMagicNylocas.isEmpty(),
+                !theatreRangedNylocas.isEmpty(),
+                venatorInMeleeRange
+        );
+    }
+
+    private void handleAutoPrayers()
+    {
+        if (config == null || client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.NONE || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        {
+            return;
+        }
+
+        OverheadDirective directive = getRequiredOverheadDirective();
+
+        if (config.autoSwitchPrayers()
+                && BloodMoonRisesCombatSolver.canTogglePrayerThisTick(totalTicks, lastOverheadToggleTick))
+        {
+            if (directive == OverheadDirective.FORCE_OFF_SCREECH)
+            {
+                if (disableActiveOverheadPrayers())
+                {
+                    lastOverheadToggleTick = totalTicks;
+                }
+            }
+            else
+            {
+                Prayer targetPrayer = BloodMoonRisesCombatSolver.directiveToPrayer(directive);
+                Rs2PrayerEnum targetEnum = BloodMoonRisesCombatSolver.toRs2PrayerEnum(targetPrayer);
+                if (targetEnum != null
+                        && client.getRealSkillLevel(Skill.PRAYER) >= targetEnum.getLevel()
+                        && !client.isPrayerActive(targetPrayer))
+                {
+                    Rs2Prayer.toggle(targetEnum);
+                    lastOverheadToggleTick = totalTicks;
+                }
+            }
+        }
+
+        if (config.autoOffensivePrayer()
+                && isEligibleForOffensivePrayer()
+                && BloodMoonRisesCombatSolver.canTogglePrayerThisTick(totalTicks, lastOffensiveToggleTick))
+        {
+            CombatStyle style = BloodMoonRisesCombatSolver.resolveOffensiveStyle(
+                    config.offensivePrayerStyle(),
+                    activeEncounter,
+                    tobWave,
+                    vasiliasStyle,
+                    equippedWeaponName
+            );
+            Rs2PrayerEnum offensivePrayer = getBestOffensivePrayer(style);
+            if (offensivePrayer != null
+                    && client.getRealSkillLevel(Skill.PRAYER) >= offensivePrayer.getLevel()
+                    && !Rs2Prayer.isPrayerActive(offensivePrayer))
+            {
+                Rs2Prayer.toggle(offensivePrayer);
+                lastOffensiveToggleTick = totalTicks;
+            }
+        }
+    }
+
+    private boolean isEligibleForOffensivePrayer()
+    {
+        if (!isActiveCombatEncounter(activeEncounter))
+        {
+            return false;
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.SOTFA_FOREST)
+        {
+            return sotfaSubMode == SotfaSubMode.FERAL_VYRES || sotfaSubMode == SotfaSubMode.FOREST_NYLOCAS;
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.DRAKAN_FIGHT)
+        {
+            return drakanNpc != null
+                    && drakanPhase != DrakanPhase.PHASE_2_BLOOD_WAVES
+                    && drakanPhase != DrakanPhase.PHASE_3_SPEAR_DASH;
+        }
+        return true;
+    }
+
+    private boolean disableActiveOverheadPrayers()
+    {
+        boolean toggled = false;
+        Rs2PrayerEnum[] overheads = {
+                Rs2PrayerEnum.PROTECT_MAGIC,
+                Rs2PrayerEnum.PROTECT_RANGE,
+                Rs2PrayerEnum.PROTECT_MELEE,
+                Rs2PrayerEnum.SMITE,
+                Rs2PrayerEnum.REDEMPTION,
+                Rs2PrayerEnum.RETRIBUTION
+        };
+        for (Rs2PrayerEnum p : overheads)
+        {
+            if (Rs2Prayer.isPrayerActive(p))
+            {
+                Rs2Prayer.toggle(p);
+                toggled = true;
+            }
+        }
+        return toggled;
+    }
+
+    private void disableAllActivePrayers()
+    {
+        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
+        {
+            if (Rs2Prayer.isPrayerActive(prayer))
+            {
+                Rs2Prayer.toggle(prayer);
+            }
+        }
+        postKillPrayerReminder = false;
+    }
+
+    public boolean hasAnyOverheadPrayerActive()
+    {
+        return client != null && (client.isPrayerActive(Prayer.PROTECT_FROM_MELEE)
+                || client.isPrayerActive(Prayer.PROTECT_FROM_MISSILES)
+                || client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC)
+                || client.isPrayerActive(Prayer.SMITE)
+                || client.isPrayerActive(Prayer.REDEMPTION)
+                || client.isPrayerActive(Prayer.RETRIBUTION));
+    }
+
+    private boolean hasAnyPrayerActive()
+    {
+        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
+        {
+            if (Rs2Prayer.isPrayerActive(prayer))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Rs2PrayerEnum getBestOffensivePrayer(CombatStyle style)
+    {
+        if (style == null)
+        {
+            return null;
+        }
+        switch (style)
+        {
+            case MAGIC:
+                return Rs2Prayer.getBestMagePrayer();
+            case RANGED:
+                return Rs2Prayer.getBestRangePrayer();
+            case MELEE:
+                return Rs2Prayer.getBestMeleePrayer();
+            default:
+                return null;
+        }
+    }
+
+    private void handleAudioAlerts()
+    {
+        if (!config.soundAlerts() || activeEncounter == BloodMoonRisesEncounter.NONE)
+        {
+            return;
+        }
+        int prayer = client.getBoostedSkillLevel(Skill.PRAYER);
+        if (isActiveCombatEncounter(activeEncounter)
+                && prayer <= config.lowPrayerThreshold()
+                && totalTicks - lastLowPrayerAlertTick >= LOW_PRAYER_ALERT_COOLDOWN_TICKS)
+        {
+            Rs2SoundAlert.triggerAlert("", config.soundVolume());
+            lastLowPrayerAlertTick = totalTicks;
+        }
+
+        if (isUrgentFlashActive())
+        {
+            triggerMechanicSound();
+        }
+    }
+
+    private void triggerMechanicSound()
+    {
+        if (config != null && config.soundAlerts() && totalTicks - lastMechanicAlertTick >= MECHANIC_ALERT_COOLDOWN_TICKS)
+        {
+            Rs2SoundAlert.triggerAlert("", config.soundVolume());
+            lastMechanicAlertTick = totalTicks;
+        }
+    }
+
+    public boolean isUrgentFlashActive()
+    {
+        if (activeEncounter == BloodMoonRisesEncounter.NONE || client == null)
+        {
+            return false;
+        }
+        OverheadDirective dir = getRequiredOverheadDirective();
+        if (dir == OverheadDirective.FORCE_OFF_SCREECH && hasAnyOverheadPrayerActive())
+        {
+            return true;
+        }
+        if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH && wyrdBloodyScreechTicks > 0)
+        {
+            return true;
+        }
+        if (drakanMagicThreatTicks > 0 && !client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC))
+        {
+            return true;
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.DRAKAN_FIGHT
+                && drakanPhase == DrakanPhase.PHASE_3_FINAL_COMBAT
+                && drakanNpc != null
+                && !client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
+        {
+            return true;
+        }
+        if (drakanRedGlowTicks > 0 && !drakanComboQueue.isEmpty())
+        {
+            return true;
+        }
+        if (maxillaThreatLevel == MaxillaThreatLevel.RUN_HEARD
+                || maxillaThreatLevel == MaxillaThreatLevel.IMMEDIATE_KNOCKDOWN)
+        {
+            return true;
+        }
+        Player local = client.getLocalPlayer();
+        WorldPoint playerTile = local != null ? local.getWorldLocation() : null;
+        if (playerTile != null)
+        {
+            if (maidenBloodPools.contains(playerTile))
+            {
+                return true;
+            }
+            for (WorldPoint orb : refineryBloodOrbs)
+            {
+                if (BloodMoonRisesCombatSolver.chebyshevDistanceToFootprint(playerTile, orb, 1) <= 1)
+                {
+                    return true;
+                }
+            }
+        }
+        return !acidicBloodvelds.isEmpty();
+    }
+
+    // =========================================================================
+    // Client-Thread Inventory & Equipment Cache
+    // =========================================================================
+
+    private void refreshEquipmentAndInventoryCache()
+    {
+        if (client == null)
+        {
+            return;
+        }
+        ItemContainer worn = client.getItemContainer(InventoryID.WORN);
+        int weaponSlot = EquipmentInventorySlot.WEAPON.getSlotIdx();
+        if (worn != null && worn.getItems() != null && weaponSlot < worn.getItems().length)
+        {
+            Item weapon = worn.getItems()[weaponSlot];
+            if (weapon != null && weapon.getId() > 0)
+            {
+                equippedWeaponId = weapon.getId();
+                ItemComposition comp = client.getItemDefinition(weapon.getId());
+                equippedWeaponName = comp != null && comp.getName() != null ? comp.getName() : "";
+            }
+            else
+            {
+                equippedWeaponId = -1;
+                equippedWeaponName = "";
+            }
+        }
+
+        hasDarkwoodTick = false;
+        hasCongealedBlood = false;
+        hasBallistaInInv = false;
+        hasEntryHallPotion = false;
+        blisterwoodStakeCount = 0;
+        inventoryWeaponStyles.clear();
+
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        if (inv == null || inv.getItems() == null)
+        {
+            return;
+        }
+        for (Item item : inv.getItems())
+        {
+            if (item == null || item.getId() <= 0)
+            {
+                continue;
+            }
+            int id = item.getId();
+            if (id == BloodMoonRisesIds.ITEM_DARKWOOD_TICK)
+            {
+                hasDarkwoodTick = true;
+            }
+            else if (id == BloodMoonRisesIds.ITEM_CONGEALED_BLOOD)
+            {
+                hasCongealedBlood = true;
+            }
+            else if (id == BloodMoonRisesIds.ITEM_BALLISTA)
+            {
+                hasBallistaInInv = true;
+            }
+            else if (id == BloodMoonRisesIds.ITEM_ENTRY_HALL_POTION)
+            {
+                hasEntryHallPotion = true;
+            }
+            else if (id == BloodMoonRisesIds.ITEM_BLISTERWOOD_STAKE)
+            {
+                blisterwoodStakeCount += item.getQuantity();
+            }
+
+            if (!inventoryWeaponStyles.containsKey(id))
+            {
+                ItemComposition comp = client.getItemDefinition(id);
+                if (comp != null && comp.getName() != null)
+                {
+                    CombatStyle style = BloodMoonRisesCombatSolver.classifyWeaponStyle(comp.getName());
+                    if (style != null)
+                    {
+                        inventoryWeaponStyles.put(id, style);
+                    }
+                }
+            }
+        }
+    }
+
+    public CombatStyle getCachedWeaponStyle(int itemId)
+    {
+        return inventoryWeaponStyles.get(itemId);
+    }
+
+    // =========================================================================
+    // Helpers & Accessors for Overlays
+    // =========================================================================
+
+    public List<DrakanComboStep> getDrakanComboQueueSnapshot()
+    {
+        return new ArrayList<>(drakanComboQueue);
+    }
+
+    public String getDrakanCurrentWaveCallout()
+    {
+        return BloodMoonRisesCombatSolver.getDrakanPhase2WaveCallout(drakanWaveIndex);
+    }
+
+    public boolean isPostKillPrayerReminder()
+    {
+        return postKillPrayerReminder;
+    }
+
+    private static DrakanFightRound roundForNpcId(int npcId)
+    {
+        if (npcId == BloodMoonRisesIds.NPC_DRAKAN_1)
+        {
+            return DrakanFightRound.ROUND_1_RUINED_VILLAGE;
+        }
+        if (npcId == BloodMoonRisesIds.NPC_DRAKAN_2)
+        {
+            return DrakanFightRound.ROUND_2_PALACE;
+        }
+        if (npcId == BloodMoonRisesIds.NPC_DRAKAN_3)
+        {
+            return DrakanFightRound.ROUND_3_COURTYARD;
+        }
+        return DrakanFightRound.ROUND_4_FINAL_ROOFTOP;
+    }
+
+    private static double computeHpPercent(NPC npc)
+    {
+        if (npc == null)
+        {
+            return -1.0;
+        }
+        int ratio = npc.getHealthRatio();
+        int scale = npc.getHealthScale();
+        if (ratio < 0 || scale <= 0)
+        {
+            return -1.0;
+        }
+        return (ratio * 100.0) / scale;
+    }
+
+    private static boolean hasNpcInView(WorldView wv, int npcId)
+    {
+        for (NPC npc : wv.npcs())
+        {
+            if (npc != null && npc.getId() == npcId && !npc.isDead())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsAnyId(List<NPC> npcs, Set<Integer> ids)
+    {
+        for (NPC npc : npcs)
+        {
+            if (npc != null && ids.contains(npc.getId()))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isTileWalkable(WorldPoint wp)
+    {
+        if (client == null || client.getTopLevelWorldView() == null || wp == null)
+        {
+            return false;
+        }
+        WorldView wv = client.getTopLevelWorldView();
+        LocalPoint lp = LocalPoint.fromWorld(wv, wp);
+        if (lp == null)
+        {
+            return false;
+        }
+        int sceneX = lp.getSceneX();
+        int sceneY = lp.getSceneY();
+        if (sceneX < 0 || sceneY < 0 || sceneX >= Constants.SCENE_SIZE || sceneY >= Constants.SCENE_SIZE)
+        {
+            return false;
+        }
+        if (wv.getCollisionMaps() == null)
+        {
+            return true;
+        }
+        int plane = wv.getPlane();
+        int[][] flags = wv.getCollisionMaps()[plane].getFlags();
+        return (flags[sceneX][sceneY] & BLOCKED_TILE_MASK) == 0;
+    }
+}
