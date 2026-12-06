@@ -38,6 +38,7 @@ import net.runelite.api.events.GraphicChanged;
 import net.runelite.api.events.GraphicsObjectCreated;
 import net.runelite.api.events.GroundObjectDespawned;
 import net.runelite.api.events.GroundObjectSpawned;
+import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
@@ -81,6 +82,8 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -249,8 +252,28 @@ public class BloodMoonRisesPlugin extends Plugin
     private final Set<WorldPoint> drakanSparkleTiles = new LinkedHashSet<>();
     @Getter
     private int drakanBackingSpace = 5;
+    private static final class TrackedDrakanMagicProjectile
+    {
+        private final Projectile projectile;
+        private final int spawnTick;
+
+        private TrackedDrakanMagicProjectile(Projectile projectile, int spawnTick)
+        {
+            this.projectile = projectile;
+            this.spawnTick = spawnTick;
+        }
+    }
+
     @Getter
     private int drakanMagicThreatTicks = 0;
+    private int drakanMagicPreLaunchTicks = 0;
+    private int drakanMagicArmedTick = -10;
+    private int lastDrakanMagicResolveCycle = -1;
+    private boolean drakanMagicImpactResolvedThisPacketBatch = false;
+    private final List<TrackedDrakanMagicProjectile> activeDrakanMagicProjectiles = new ArrayList<>();
+    private final Set<Projectile> resolvedDrakanMagicProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Long> consumedDrakanMagicSpawnKeys = new HashSet<>();
+    private final Set<Integer> consumedDrakanMagicImpactCycles = new HashSet<>();
     @Getter
     private int drakanWaveIndex = -1;
     private int lastBloodWaveBurstTick = -20;
@@ -450,7 +473,7 @@ public class BloodMoonRisesPlugin extends Plugin
         drakanCleaveSafeTiles.clear();
         drakanSparkleTiles.clear();
         drakanBackingSpace = 5;
-        drakanMagicThreatTicks = 0;
+        clearDrakanMagicThreat();
         drakanWaveIndex = -1;
         lastBloodWaveBurstTick = -20;
         drakanBloodWaves.clear();
@@ -604,6 +627,7 @@ public class BloodMoonRisesPlugin extends Plugin
         handleAutoPrayers();
         handleAudioAlerts();
         drakanComboAdvancedThisPacketBatch = false;
+        drakanMagicImpactResolvedThisPacketBatch = false;
     }
 
     private void decrementTimers()
@@ -636,10 +660,11 @@ public class BloodMoonRisesPlugin extends Plugin
                 drakanCleaveSafeTiles.clear();
             }
         }
-        if (drakanMagicThreatTicks > 0)
+        if (drakanMagicPreLaunchTicks > 0)
         {
-            drakanMagicThreatTicks--;
+            drakanMagicPreLaunchTicks--;
         }
+        syncDrakanMagicThreatTicks();
         if (drakanDashResetTicks > 0)
         {
             drakanDashResetTicks--;
@@ -1217,6 +1242,7 @@ public class BloodMoonRisesPlugin extends Plugin
 
     private void updateDrakanState(WorldPoint playerTile)
     {
+        pruneAndSyncDrakanMagicProjectiles();
         if (drakanNpc != null)
         {
             double pct = computeHpPercent(drakanNpc);
@@ -1293,18 +1319,6 @@ public class BloodMoonRisesPlugin extends Plugin
             drakanDashSafeTiles.clear();
             drakanDashSafeTiles.addAll(
                     BloodMoonRisesCombatSolver.computeDrakanPhase3DashDodgeTiles(playerTile, drakanAfterimageInitialDir));
-        }
-
-        // Check airborne projectiles on the player for blood bolts
-        if (client.getProjectiles() != null)
-        {
-            for (Projectile proj : client.getProjectiles())
-            {
-                if (proj != null && BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(proj.getId()))
-                {
-                    drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 3);
-                }
-            }
         }
     }
 
@@ -1576,6 +1590,7 @@ public class BloodMoonRisesPlugin extends Plugin
         else if (BloodMoonRisesIds.DRAKAN_BOSS_IDS.contains(id))
         {
             clearDrakanComboState();
+            clearDrakanMagicThreat();
             drakanCleaveType = DrakanCleaveType.NONE;
             drakanCleaveTicks = 0;
         }
@@ -1657,22 +1672,25 @@ public class BloodMoonRisesPlugin extends Plugin
         if (BloodMoonRisesIds.DRAKAN_DEATH_ANIMS.contains(anim))
         {
             clearDrakanComboState();
-            drakanMagicThreatTicks = 0;
+            clearDrakanMagicThreat();
             return;
         }
         if (BloodMoonRisesIds.DRAKAN_MELEE_ANIMS.contains(anim))
         {
             clearDrakanComboState();
+            clearDrakanPreLaunchMagicAndSwitchIfIdle();
             return;
         }
         if (BloodMoonRisesIds.DRAKAN_MAGIC_ANIMS.contains(anim))
         {
             clearDrakanComboState();
-            drakanMagicThreatTicks = 6;
+            armDrakanPreLaunchMagic();
             triggerMechanicSound();
+            handleAutoPrayers();
         }
         else if (BloodMoonRisesIds.DRAKAN_COMBO_TELEGRAPH_ANIMS.contains(anim))
         {
+            clearDrakanPreLaunchMagicAndSwitchIfIdle();
             if (drakanComboPhase != DrakanComboPhase.TELEGRAPHING)
             {
                 clearDrakanComboState();
@@ -1694,12 +1712,14 @@ public class BloodMoonRisesPlugin extends Plugin
         else if (BloodMoonRisesIds.DRAKAN_STAB_TELEGRAPH_ANIMS.contains(anim))
         {
             clearDrakanComboState();
+            clearDrakanPreLaunchMagicAndSwitchIfIdle();
             drakanCleaveType = DrakanCleaveType.FRONT_BACK_STAB;
             drakanCleaveTicks = 6;
         }
         else if (BloodMoonRisesIds.DRAKAN_SWIPE_TELEGRAPH_ANIMS.contains(anim))
         {
             clearDrakanComboState();
+            clearDrakanPreLaunchMagicAndSwitchIfIdle();
             drakanCleaveType = DrakanCleaveType.SEMICIRCLE_SWIPE;
             drakanCleaveTicks = 7;
         }
@@ -1826,6 +1846,16 @@ public class BloodMoonRisesPlugin extends Plugin
     public void onGraphicChanged(GraphicChanged event)
     {
         Actor actor = event.getActor();
+        if (actor == null)
+        {
+            return;
+        }
+        Player local = client != null ? client.getLocalPlayer() : null;
+        if (actor == local)
+        {
+            handleLocalPlayerGraphicChanged(local);
+            return;
+        }
         if (!(actor instanceof NPC))
         {
             return;
@@ -1866,12 +1896,36 @@ public class BloodMoonRisesPlugin extends Plugin
                 }
             }
         }
-        else if (actor == client.getLocalPlayer())
+    }
+
+    private void handleLocalPlayerGraphicChanged(Player local)
+    {
+        if (local == null)
         {
-            if (actor.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_BLOOD_BOLT_IMPACT))
+            return;
+        }
+        IterableHashTable<ActorSpotAnim> spotAnims = local.getSpotAnims();
+        if (spotAnims != null)
+        {
+            int fallbackCycle = client != null ? client.getGameCycle() : totalTicks * 30;
+            for (ActorSpotAnim sa : spotAnims)
             {
-                drakanMagicThreatTicks = 0;
+                if (sa != null && sa.getId() == BloodMoonRisesIds.SPOTANIM_BLOOD_BOLT_IMPACT)
+                {
+                    int cycle = sa.getStartCycle() > 0 ? sa.getStartCycle() : fallbackCycle;
+                    if (consumedDrakanMagicImpactCycles.add(cycle))
+                    {
+                        resolveDrakanMagicImpact(true);
+                    }
+                    break;
+                }
             }
+            return;
+        }
+
+        if (local.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_BLOOD_BOLT_IMPACT))
+        {
+            resolveDrakanMagicImpact(true);
         }
     }
 
@@ -1970,7 +2024,16 @@ public class BloodMoonRisesPlugin extends Plugin
     {
         if (BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(id))
         {
-            drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 6);
+            long spawnKey = (((long) id) << 32) | (startCycle & 0xFFFFFFFFL);
+            if (consumedDrakanMagicSpawnKeys.add(spawnKey))
+            {
+                if (startCycle > 0 && lastDrakanMagicResolveCycle > 0 && startCycle <= lastDrakanMagicResolveCycle)
+                {
+                    return;
+                }
+                armDrakanPreLaunchMagic();
+                handleAutoPrayers();
+            }
         }
         else if (BloodMoonRisesIds.DRAKAN_COMBO_LEFT_SPOTANIMS.contains(id))
         {
@@ -2239,15 +2302,290 @@ public class BloodMoonRisesPlugin extends Plugin
     @Subscribe
     public void onProjectileMoved(ProjectileMoved event)
     {
+        if (event == null)
+        {
+            return;
+        }
         Projectile proj = event.getProjectile();
         if (proj == null)
         {
             return;
         }
         int id = proj.getId();
-        if (BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(id))
+        if (!BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(id))
         {
-            drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 4);
+            return;
+        }
+        Player local = client != null ? client.getLocalPlayer() : null;
+        Actor target = proj.getTargetActor();
+        if (target != null && local != null && target != local)
+        {
+            return;
+        }
+        if (resolvedDrakanMagicProjectiles.contains(proj))
+        {
+            return;
+        }
+
+        if (proj.getRemainingCycles() <= 0)
+        {
+            boolean removed = activeDrakanMagicProjectiles.removeIf(t -> t.projectile == proj);
+            resolvedDrakanMagicProjectiles.add(proj);
+            if (removed && activeDrakanMagicProjectiles.isEmpty())
+            {
+                drakanMagicPreLaunchTicks = 0;
+            }
+            if (client != null && client.getGameCycle() > 0)
+            {
+                lastDrakanMagicResolveCycle = Math.max(lastDrakanMagicResolveCycle, client.getGameCycle());
+            }
+            syncDrakanMagicThreatTicks();
+            if (drakanMagicThreatTicks == 0)
+            {
+                handleAutoPrayers();
+            }
+            return;
+        }
+
+        boolean alreadyTracked = false;
+        for (TrackedDrakanMagicProjectile tracked : activeDrakanMagicProjectiles)
+        {
+            if (tracked.projectile == proj)
+            {
+                alreadyTracked = true;
+                break;
+            }
+        }
+        if (!alreadyTracked)
+        {
+            activeDrakanMagicProjectiles.add(new TrackedDrakanMagicProjectile(proj, totalTicks));
+            drakanMagicPreLaunchTicks = 0;
+            drakanMagicArmedTick = totalTicks;
+            updateDrakanPhaseForMagicStrike();
+            syncDrakanMagicThreatTicks();
+            handleAutoPrayers();
+        }
+    }
+
+    @Subscribe
+    public void onHitsplatApplied(HitsplatApplied event)
+    {
+        if (client == null || event == null || event.getHitsplat() == null)
+        {
+            return;
+        }
+        if (event.getActor() != client.getLocalPlayer())
+        {
+            return;
+        }
+        if (activeEncounter != BloodMoonRisesEncounter.DRAKAN_FIGHT && drakanNpc == null)
+        {
+            return;
+        }
+        if (!event.getHitsplat().isMine())
+        {
+            return;
+        }
+        if (activeDrakanMagicProjectiles.isEmpty() && drakanMagicPreLaunchTicks <= 0 && drakanMagicThreatTicks <= 0)
+        {
+            return;
+        }
+        resolveDrakanMagicImpact(false);
+    }
+
+    private void clearDrakanMagicThreat()
+    {
+        drakanMagicThreatTicks = 0;
+        drakanMagicPreLaunchTicks = 0;
+        drakanMagicArmedTick = -10;
+        lastDrakanMagicResolveCycle = -1;
+        drakanMagicImpactResolvedThisPacketBatch = false;
+        activeDrakanMagicProjectiles.clear();
+        resolvedDrakanMagicProjectiles.clear();
+        consumedDrakanMagicSpawnKeys.clear();
+        consumedDrakanMagicImpactCycles.clear();
+    }
+
+    private void updateDrakanPhaseForMagicStrike()
+    {
+        if (drakanPhase == DrakanPhase.PHASE_2_BLOOD_WAVES && drakanBloodWaves.isEmpty())
+        {
+            drakanPhase = drakanEstimatedHp <= 900
+                    ? DrakanPhase.PHASE_3_BLOOD_STRIKES
+                    : DrakanPhase.PHASE_2_BLOOD_STRIKES;
+        }
+    }
+
+    private void armDrakanPreLaunchMagic()
+    {
+        drakanMagicPreLaunchTicks = Math.max(drakanMagicPreLaunchTicks, 3);
+        drakanMagicArmedTick = totalTicks;
+        updateDrakanPhaseForMagicStrike();
+        syncDrakanMagicThreatTicks();
+    }
+
+    private void clearDrakanPreLaunchMagicAndSwitchIfIdle()
+    {
+        drakanMagicPreLaunchTicks = 0;
+        activeDrakanMagicProjectiles.removeIf(t -> t.projectile == null || t.projectile.getRemainingCycles() <= 0);
+        if (activeDrakanMagicProjectiles.isEmpty() && client != null && client.getGameCycle() > 0)
+        {
+            lastDrakanMagicResolveCycle = Math.max(lastDrakanMagicResolveCycle, client.getGameCycle());
+        }
+        syncDrakanMagicThreatTicks();
+        if (drakanMagicThreatTicks == 0)
+        {
+            handleAutoPrayers();
+        }
+    }
+
+    private void syncDrakanMagicThreatTicks()
+    {
+        int maxRemainingCycles = 0;
+        for (TrackedDrakanMagicProjectile tracked : activeDrakanMagicProjectiles)
+        {
+            if (tracked.projectile != null && tracked.projectile.getRemainingCycles() > 0)
+            {
+                maxRemainingCycles = Math.max(maxRemainingCycles, tracked.projectile.getRemainingCycles());
+            }
+        }
+        int projTicks = maxRemainingCycles > 0 ? Math.max(1, (maxRemainingCycles + 29) / 30) : 0;
+        drakanMagicThreatTicks = Math.max(projTicks, drakanMagicPreLaunchTicks);
+    }
+
+    private void pruneAndSyncDrakanMagicProjectiles()
+    {
+        if (client == null)
+        {
+            syncDrakanMagicThreatTicks();
+            return;
+        }
+        Set<Projectile> liveProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (client.getProjectiles() != null)
+        {
+            for (Projectile proj : client.getProjectiles())
+            {
+                if (proj != null)
+                {
+                    liveProjectiles.add(proj);
+                }
+            }
+        }
+
+        resolvedDrakanMagicProjectiles.removeIf(p -> p == null || !liveProjectiles.contains(p));
+
+        boolean hadTracked = !activeDrakanMagicProjectiles.isEmpty();
+        Iterator<TrackedDrakanMagicProjectile> it = activeDrakanMagicProjectiles.iterator();
+        while (it.hasNext())
+        {
+            TrackedDrakanMagicProjectile tracked = it.next();
+            Projectile p = tracked.projectile;
+            if (p == null || !liveProjectiles.contains(p) || resolvedDrakanMagicProjectiles.contains(p)
+                    || p.getRemainingCycles() <= 0)
+            {
+                it.remove();
+            }
+        }
+        if (hadTracked && activeDrakanMagicProjectiles.isEmpty())
+        {
+            drakanMagicPreLaunchTicks = 0;
+        }
+
+        Player local = client.getLocalPlayer();
+        for (Projectile proj : liveProjectiles)
+        {
+            if (proj == null || !BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(proj.getId()))
+            {
+                continue;
+            }
+            Actor target = proj.getTargetActor();
+            if (target != null && local != null && target != local)
+            {
+                continue;
+            }
+            if (proj.getRemainingCycles() <= 0 || resolvedDrakanMagicProjectiles.contains(proj))
+            {
+                continue;
+            }
+            boolean alreadyTracked = false;
+            for (TrackedDrakanMagicProjectile tracked : activeDrakanMagicProjectiles)
+            {
+                if (tracked.projectile == proj)
+                {
+                    alreadyTracked = true;
+                    break;
+                }
+            }
+            if (!alreadyTracked)
+            {
+                activeDrakanMagicProjectiles.add(new TrackedDrakanMagicProjectile(proj, totalTicks));
+                drakanMagicPreLaunchTicks = 0;
+                drakanMagicArmedTick = totalTicks;
+            }
+        }
+        syncDrakanMagicThreatTicks();
+    }
+
+    private void resolveDrakanMagicImpact(boolean exactImpactGraphic)
+    {
+        if (drakanMagicImpactResolvedThisPacketBatch)
+        {
+            return;
+        }
+        boolean resolved = false;
+        if (!activeDrakanMagicProjectiles.isEmpty())
+        {
+            TrackedDrakanMagicProjectile earliest = null;
+            for (TrackedDrakanMagicProjectile tracked : activeDrakanMagicProjectiles)
+            {
+                if (tracked.projectile == null)
+                {
+                    continue;
+                }
+                if (earliest == null || tracked.projectile.getRemainingCycles() < earliest.projectile.getRemainingCycles())
+                {
+                    earliest = tracked;
+                }
+            }
+            if (earliest != null)
+            {
+                int rem = earliest.projectile.getRemainingCycles();
+                boolean eligible = exactImpactGraphic
+                        ? (rem <= 45 || totalTicks > earliest.spawnTick)
+                        : (rem <= 15 || (rem <= 45 && totalTicks > earliest.spawnTick));
+                if (eligible)
+                {
+                    activeDrakanMagicProjectiles.remove(earliest);
+                    resolvedDrakanMagicProjectiles.add(earliest.projectile);
+                    resolved = true;
+                }
+            }
+        }
+        else if (drakanMagicPreLaunchTicks > 0 || drakanMagicThreatTicks > 0)
+        {
+            if (exactImpactGraphic || totalTicks > drakanMagicArmedTick)
+            {
+                drakanMagicPreLaunchTicks = 0;
+                resolved = true;
+            }
+        }
+
+        if (resolved)
+        {
+            drakanMagicImpactResolvedThisPacketBatch = true;
+            if (client != null && client.getGameCycle() > 0)
+            {
+                lastDrakanMagicResolveCycle = Math.max(lastDrakanMagicResolveCycle, client.getGameCycle());
+            }
+            if (activeDrakanMagicProjectiles.isEmpty())
+            {
+                drakanMagicPreLaunchTicks = 0;
+            }
+            syncDrakanMagicThreatTicks();
+            if (drakanMagicThreatTicks == 0)
+            {
+                handleAutoPrayers();
+            }
         }
     }
 

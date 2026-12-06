@@ -5,10 +5,13 @@ import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
 import net.runelite.api.GraphicsObject;
 import net.runelite.api.GroundObject;
+import net.runelite.api.Hitsplat;
+import net.runelite.api.HitsplatID;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
 import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
 import net.runelite.api.Skill;
 import net.runelite.api.Tile;
 import net.runelite.api.WorldView;
@@ -19,10 +22,13 @@ import net.runelite.api.events.AreaSoundEffectPlayed;
 import net.runelite.api.events.GameObjectDespawned;
 import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.GraphicChanged;
 import net.runelite.api.events.GraphicsObjectCreated;
 import net.runelite.api.events.GroundObjectDespawned;
 import net.runelite.api.events.GroundObjectSpawned;
+import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID1;
@@ -655,6 +661,281 @@ public class BloodMoonRisesPluginStateTest
         assertEquals(2, plugin.getDrakanComboCompletedSteps());
         assertEquals(Arrays.asList(DrakanComboStep.SPIN_SLAM, DrakanComboStep.RIGHT),
                 plugin.getDrakanComboQueueSnapshot());
+    }
+
+    @Test
+    public void testDrakanPhase2MagicProjectileImmediateReturnToMelee() throws Exception
+    {
+        BloodMoonRisesPlugin plugin = new BloodMoonRisesPlugin();
+        Client client = mock(Client.class);
+        BloodMoonRisesConfig config = new BloodMoonRisesConfig() {};
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", config);
+        injectField(plugin, "activeEncounter", BloodMoonRisesEncounter.DRAKAN_FIGHT);
+
+        Set<Rs2PrayerEnum> activePrayers = EnumSet.of(Rs2PrayerEnum.PROTECT_MELEE);
+        List<Rs2PrayerEnum> toggleLog = new ArrayList<>();
+        plugin.prayerToggleAction = p -> {
+            toggleLog.add(p);
+            if (p == Rs2PrayerEnum.PROTECT_MAGIC)
+            {
+                activePrayers.clear();
+                activePrayers.add(Rs2PrayerEnum.PROTECT_MAGIC);
+            }
+            else if (p == Rs2PrayerEnum.PROTECT_MELEE)
+            {
+                activePrayers.clear();
+                activePrayers.add(Rs2PrayerEnum.PROTECT_MELEE);
+            }
+            else if (!activePrayers.add(p))
+            {
+                activePrayers.remove(p);
+            }
+        };
+
+        AtomicInteger serverTick = new AtomicInteger(200);
+        AtomicInteger gameCycle = new AtomicInteger(1000);
+        AtomicLong nowMs = new AtomicLong(20_000L);
+        plugin.clockMillis = nowMs::get;
+
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
+        when(client.getGameCycle()).thenAnswer(inv -> gameCycle.get());
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
+                .thenAnswer(inv -> activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE));
+        when(client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC))
+                .thenAnswer(inv -> activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MELEE.getVarbit()))
+                .thenAnswer(inv -> activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE) ? 1 : 0);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MAGIC.getVarbit()))
+                .thenAnswer(inv -> activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC) ? 1 : 0);
+
+        Player local = mock(Player.class);
+        when(local.getWorldLocation()).thenReturn(new WorldPoint(2999, 3005, 0));
+        when(local.getAnimation()).thenReturn(-1);
+        List<net.runelite.api.ActorSpotAnim> localSpotAnims = new ArrayList<>();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IterableHashTable<net.runelite.api.ActorSpotAnim> localSpotAnimTable =
+                mock(net.runelite.api.IterableHashTable.class);
+        when(localSpotAnimTable.iterator()).thenAnswer(inv -> localSpotAnims.iterator());
+        when(local.getSpotAnims()).thenReturn(localSpotAnimTable);
+        when(client.getLocalPlayer()).thenReturn(local);
+
+        NPC drakan = mock(NPC.class);
+        NPCComposition drakanComp = mock(NPCComposition.class);
+        when(drakanComp.getSize()).thenReturn(2);
+        when(drakan.getId()).thenReturn(NpcID.MYQ6_LOWERNIEL_FINAL_COMBAT);
+        when(drakan.getWorldLocation()).thenReturn(new WorldPoint(3000, 3005, 0));
+        when(drakan.getOrientation()).thenReturn(512);
+        when(drakan.getComposition()).thenReturn(drakanComp);
+        when(drakan.getAnimation()).thenReturn(-1);
+        List<net.runelite.api.ActorSpotAnim> drakanSpotAnims = new ArrayList<>();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IterableHashTable<net.runelite.api.ActorSpotAnim> drakanSpotAnimTable =
+                mock(net.runelite.api.IterableHashTable.class);
+        when(drakanSpotAnimTable.iterator()).thenAnswer(inv -> drakanSpotAnims.iterator());
+        when(drakan.getSpotAnims()).thenReturn(drakanSpotAnimTable);
+        injectField(plugin, "drakanNpc", drakan);
+
+        WorldView wv = mock(WorldView.class);
+        Scene scene = mock(Scene.class);
+        Tile[][][] tiles = new Tile[1][104][104];
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+        when(client.getWorldView(anyInt())).thenReturn(wv);
+        when(wv.getScene()).thenReturn(scene);
+        when(wv.getPlane()).thenReturn(0);
+        when(scene.getTiles()).thenReturn(tiles);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<GraphicsObject> emptyGfx = mock(net.runelite.api.Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        List<NPC> worldNpcs = new ArrayList<>();
+        worldNpcs.add(drakan);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IndexedObjectSet<NPC> npcSet = mock(net.runelite.api.IndexedObjectSet.class);
+        when(npcSet.iterator()).thenAnswer(inv -> worldNpcs.iterator());
+        doReturn(npcSet).when(wv).npcs();
+
+        List<Projectile> liveProjectiles = new ArrayList<>();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> projDeque = mock(net.runelite.api.Deque.class);
+        when(projDeque.iterator()).thenAnswer(inv -> liveProjectiles.iterator());
+        when(client.getProjectiles()).thenReturn(projDeque);
+
+        // 1. Magic attack animation immediately toggles PROTECT_MAGIC ON before onGameTick
+        when(drakan.getAnimation()).thenReturn(AnimationID.NPC_LOWERNIEL_DRAKAN_MAGIC_ATTACK01);
+        AnimationChanged magicAnim = new AnimationChanged();
+        magicAnim.setActor(drakan);
+        plugin.onAnimationChanged(magicAnim);
+        assertTrue(plugin.getDrakanMagicThreatTicks() > 0);
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+        assertEquals(Arrays.asList(Rs2PrayerEnum.PROTECT_MAGIC), toggleLog);
+
+        // 2. Overhead blood bolt projectile spawns with 45 cycles; stray same-tick 0 hitsplat does NOT cancel PROTECT_MAGIC
+        Projectile bolt1 = mock(Projectile.class);
+        AtomicInteger bolt1Rem = new AtomicInteger(45);
+        when(bolt1.getId()).thenReturn(SpotanimID.VFX_BLOOD_MAGIC_BOLT_PROJECTILE_OVERHEAD01);
+        when(bolt1.getTargetActor()).thenReturn(local);
+        when(bolt1.getRemainingCycles()).thenAnswer(inv -> bolt1Rem.get());
+        liveProjectiles.add(bolt1);
+
+        ProjectileMoved pm1 = new ProjectileMoved();
+        pm1.setProjectile(bolt1);
+        plugin.onProjectileMoved(pm1);
+        assertTrue(plugin.getDrakanMagicThreatTicks() > 0);
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+
+        Hitsplat zeroSplat = mock(Hitsplat.class);
+        when(zeroSplat.isMine()).thenReturn(true);
+        when(zeroSplat.getHitsplatType()).thenReturn(HitsplatID.BLOCK_ME);
+        when(zeroSplat.getAmount()).thenReturn(0);
+        HitsplatApplied straySplat = new HitsplatApplied();
+        straySplat.setActor(local);
+        straySplat.setHitsplat(zeroSplat);
+        plugin.onHitsplatApplied(straySplat);
+        assertTrue("Stray same-tick 0 hitsplat on spawn tick must NOT drop Protect from Magic",
+                activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+
+        // 3. Advance 1 tick -> on impact tick (remainingCycles = 15), 0 hitsplat immediately snaps back to PROTECT_MELEE
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        bolt1Rem.set(15);
+        plugin.onGameTick(new GameTick());
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+
+        HitsplatApplied blockSplat = new HitsplatApplied();
+        blockSplat.setActor(local);
+        blockSplat.setHitsplat(zeroSplat);
+        plugin.onHitsplatApplied(blockSplat);
+        assertEquals(0, plugin.getDrakanMagicThreatTicks());
+        assertTrue("Expected immediate snap back to Protect from Melee on hitsplat",
+                activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE));
+        int togglesAfterSnapBack = toggleLog.size();
+
+        // 4. Subsequent projectile movement, lingering spawn spotanim (same startCycle), and same-tick onGameTick do NOT re-arm magic
+        bolt1Rem.set(5);
+        plugin.onProjectileMoved(pm1);
+        net.runelite.api.ActorSpotAnim spawnSpot = mock(net.runelite.api.ActorSpotAnim.class);
+        when(spawnSpot.getId()).thenReturn(SpotanimID.VFX_BLOOD_BOLT_SPAWN_OVERHEAD01);
+        when(spawnSpot.getStartCycle()).thenReturn(1000);
+        drakanSpotAnims.add(spawnSpot);
+        GraphicChanged bossGfx = new GraphicChanged();
+        bossGfx.setActor(drakan);
+        plugin.onGraphicChanged(bossGfx);
+        plugin.onGameTick(new GameTick());
+        assertEquals(0, plugin.getDrakanMagicThreatTicks());
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE));
+        assertEquals(togglesAfterSnapBack, toggleLog.size());
+        liveProjectiles.remove(bolt1);
+        drakanSpotAnims.clear();
+
+        // 5. Local player SPOTANIM_BLOOD_BOLT_IMPACT (3881) fires onGraphicChanged cleanly and snaps back to PROTECT_MELEE
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        Projectile boltGraphic = mock(Projectile.class);
+        AtomicInteger boltGraphicRem = new AtomicInteger(40);
+        when(boltGraphic.getId()).thenReturn(SpotanimID.VFX_BLOOD_BOLT_PROJECTILE_LEFT01);
+        when(boltGraphic.getTargetActor()).thenReturn(local);
+        when(boltGraphic.getRemainingCycles()).thenAnswer(inv -> boltGraphicRem.get());
+        liveProjectiles.add(boltGraphic);
+        ProjectileMoved pmGraphic = new ProjectileMoved();
+        pmGraphic.setProjectile(boltGraphic);
+        plugin.onProjectileMoved(pmGraphic);
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        boltGraphicRem.set(10);
+        net.runelite.api.ActorSpotAnim impactSpot = mock(net.runelite.api.ActorSpotAnim.class);
+        when(impactSpot.getId()).thenReturn(BloodMoonRisesIds.SPOTANIM_BLOOD_BOLT_IMPACT);
+        when(impactSpot.getStartCycle()).thenReturn(gameCycle.get());
+        localSpotAnims.add(impactSpot);
+        GraphicChanged localImpactGfx = new GraphicChanged();
+        localImpactGfx.setActor(local);
+        plugin.onGraphicChanged(localImpactGfx);
+        assertEquals(0, plugin.getDrakanMagicThreatTicks());
+        assertTrue("Expected immediate Protect from Melee snap back on SPOTANIM_BLOOD_BOLT_IMPACT",
+                activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE));
+        liveProjectiles.remove(boltGraphic);
+        localSpotAnims.clear();
+
+        // 6. Multi-bolt volley: Bolt 1 impact graphic + hitsplat on same tick resolve ONLY Bolt 1, keeping PROTECT_MAGIC for Bolt 2
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+        Projectile volley1 = mock(Projectile.class);
+        AtomicInteger volley1Rem = new AtomicInteger(35);
+        when(volley1.getId()).thenReturn(SpotanimID.VFX_BLOOD_BOLT_PROJECTILE_LEFT02);
+        when(volley1.getTargetActor()).thenReturn(local);
+        when(volley1.getRemainingCycles()).thenAnswer(inv -> volley1Rem.get());
+        Projectile volley2 = mock(Projectile.class);
+        AtomicInteger volley2Rem = new AtomicInteger(65);
+        when(volley2.getId()).thenReturn(SpotanimID.VFX_BLOOD_BOLT_PROJECTILE_RIGHT02);
+        when(volley2.getTargetActor()).thenReturn(local);
+        when(volley2.getRemainingCycles()).thenAnswer(inv -> volley2Rem.get());
+        liveProjectiles.add(volley1);
+        liveProjectiles.add(volley2);
+        ProjectileMoved pv1 = new ProjectileMoved();
+        pv1.setProjectile(volley1);
+        plugin.onProjectileMoved(pv1);
+        ProjectileMoved pv2 = new ProjectileMoved();
+        pv2.setProjectile(volley2);
+        plugin.onProjectileMoved(pv2);
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        volley1Rem.set(5);
+        volley2Rem.set(35);
+        plugin.onGameTick(new GameTick());
+        net.runelite.api.ActorSpotAnim volley1Impact = mock(net.runelite.api.ActorSpotAnim.class);
+        when(volley1Impact.getId()).thenReturn(BloodMoonRisesIds.SPOTANIM_BLOOD_BOLT_IMPACT);
+        when(volley1Impact.getStartCycle()).thenReturn(gameCycle.get());
+        localSpotAnims.add(volley1Impact);
+        plugin.onGraphicChanged(localImpactGfx);
+        plugin.onHitsplatApplied(blockSplat); // same tick packet batch -> must NOT resolve Bolt 2
+        assertTrue("Bolt 2 still in flight -> must keep Protect from Magic active",
+                plugin.getDrakanMagicThreatTicks() > 0);
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+
+        // When Bolt 2 finishes flying (remainingCycles <= 0), onProjectileMoved snaps back to PROTECT_MELEE
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+        volley2Rem.set(0);
+        plugin.onProjectileMoved(pv2);
+        assertEquals(0, plugin.getDrakanMagicThreatTicks());
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE));
+        liveProjectiles.clear();
+        localSpotAnims.clear();
+
+        // 7. Normal Drakan melee attack cancels any leftover pre-launch magic timer and immediately enables PROTECT_MELEE
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+        when(drakan.getAnimation()).thenReturn(AnimationID.NPC_LOWERNIEL_DRAKAN_MAGIC_ATTACK01);
+        plugin.onAnimationChanged(magicAnim);
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MAGIC));
+
+        serverTick.incrementAndGet();
+        gameCycle.addAndGet(30);
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+        when(drakan.getAnimation()).thenReturn(AnimationID.NPC_LOWERNIEL_DRAKAN_MELEE_ATTACK01);
+        AnimationChanged meleeAnim = new AnimationChanged();
+        meleeAnim.setActor(drakan);
+        plugin.onAnimationChanged(meleeAnim);
+        assertEquals(0, plugin.getDrakanMagicThreatTicks());
+        assertTrue(activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE));
     }
 
     @FunctionalInterface

@@ -185,7 +185,7 @@ public class BloodMoonRisesSceneOverlay extends Overlay
             }
             else if (plugin.getDrakanMagicThreatTicks() > 0)
             {
-                renderNpcLabel(graphics, drakan, "4x BLOOD BOLT - PRAY MAGIC!", Color.MAGENTA);
+                renderNpcLabel(graphics, drakan, "BLOOD BOLT - PRAY MAGIC!", Color.MAGENTA);
             }
         }
 

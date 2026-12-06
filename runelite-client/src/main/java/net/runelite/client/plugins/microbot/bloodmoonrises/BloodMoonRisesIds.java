@@ -225,14 +225,17 @@ public final class BloodMoonRisesIds
             AnimationID.MYQ6_STRAFE
     );
 
-    public static final Set<Integer> DRAKAN_BLOOD_BOLT_SPOTANIMS = ImmutableSet.of(
+    public static final Set<Integer> DRAKAN_BLOOD_BOLT_SPAWN_SPOTANIMS = ImmutableSet.of(
             SpotanimID.VFX_BLOOD_BOLT_SPAWN_LEFT01,
             SpotanimID.VFX_BLOOD_BOLT_SPAWN_LEFT02,
             SpotanimID.VFX_BLOOD_BOLT_SPAWN_LEFT03,
             SpotanimID.VFX_BLOOD_BOLT_SPAWN_RIGHT01,
             SpotanimID.VFX_BLOOD_BOLT_SPAWN_RIGHT02,
             SpotanimID.VFX_BLOOD_BOLT_SPAWN_RIGHT03,
-            SpotanimID.VFX_BLOOD_BOLT_SPAWN_OVERHEAD01,
+            SpotanimID.VFX_BLOOD_BOLT_SPAWN_OVERHEAD01
+    );
+
+    public static final Set<Integer> DRAKAN_BLOOD_BOLT_PROJECTILE_IDS = ImmutableSet.of(
             SpotanimID.VFX_BLOOD_BOLT_PROJECTILE_LEFT01,
             SpotanimID.VFX_BLOOD_BOLT_PROJECTILE_LEFT02,
             SpotanimID.VFX_BLOOD_BOLT_PROJECTILE_LEFT03,
@@ -241,6 +244,11 @@ public final class BloodMoonRisesIds
             SpotanimID.VFX_BLOOD_BOLT_PROJECTILE_RIGHT03,
             SpotanimID.VFX_BLOOD_MAGIC_BOLT_PROJECTILE_OVERHEAD01
     );
+
+    public static final Set<Integer> DRAKAN_BLOOD_BOLT_SPOTANIMS = ImmutableSet.<Integer>builder()
+            .addAll(DRAKAN_BLOOD_BOLT_SPAWN_SPOTANIMS)
+            .addAll(DRAKAN_BLOOD_BOLT_PROJECTILE_IDS)
+            .build();
 
     public static final int SPOTANIM_BLOOD_BOLT_IMPACT = SpotanimID.VFX_BLOOD_MAGIC_BOLT_IMPACT01;
 
