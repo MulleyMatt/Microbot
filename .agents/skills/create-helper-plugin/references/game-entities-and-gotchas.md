@@ -302,5 +302,27 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Phase 2 (<2100 HP): 19-wave fixed Blood Wave pattern (`DRAKAN_BLOOD_WAVE = 16205`: `L, R, T, L, R, L, T, Pincer, L, R, T, L, R, L, T, Pincer, L, T, R`), run straight through waves, then pray `Protect from Magic` on 4 Blood Bolts (`VFX_BLOOD_BOLT_* = 3867..3880`) and woven single Blood Magic projectiles. Wait: deduplicate `VFX_BLOOD_BOLT_SPAWN_*` on Drakan by `(id, startCycle)`, track live `Projectile` objects only while `getRemainingCycles() > 0`, handle `VFX_BLOOD_MAGIC_BOLT_IMPACT01 = 3881` on `client.getLocalPlayer()` BEFORE checking `actor instanceof NPC` in `onGraphicChanged`, snap back to `Protect from Melee` immediately via `handleAutoPrayers()` when `HitsplatApplied` (`isMine()`), `3881` impact, or `remainingCycles <= 0` resolves the last airborne bolt (guarded per packet batch so same-tick stray hitsplats or double-resolution in multi-bolt volleys cannot drop prayer early).
   - Phase 3 (<900 HP): `LOWERNIEL_DRAKAN_AFTERIMAGE_HOLDER = 16208` appears 3 times rotating 90 deg; move 2-5 tiles toward the first spawn direction. Lightning shadows (`GARGBOSS_DEBRIS_SHADOW_*_DARK = 3996..4003`) and blood pools (`SAFALAAN_BLOOD_RAIN = 16207`) disable overhead prayers.
 
+---
+
+## 15. Ardy Knight Thieving (`ardyknight`)
+
+- **Knight of Ardougne NPC IDs (`net.runelite.api.gameval.NpcID`)**:
+  - East Ardougne: `KNIGHT_OF_ARDOUGNE = 3297`, `KNIGHT_OF_ARDOUGNE2 = 3300`, `KNIGHT_OF_ARDOUGNE_F = 11936`.
+  - West Ardougne: `KNIGHT_OF_ARDOUGNE_WEST_VIS = 8854`, `KNIGHT_OF_ARDOUGNE_F_WEST_VIS = 11902`.
+- **Coin Pouches, Dodgy Necklace & Thieving Gear (`ItemID` / `VarbitID` / `SpotanimID`)**:
+  - Coin pouch: `ItemID.PICKPOCKET_COIN_POUCH_KNIGHT = 22531` (`Open-all` is `MenuAction.CC_OP` with `identifier = 2` on `InterfaceID.Inventory.ITEMS`).
+  - Pouch capacity varbits: `28` base, `56` with `VarbitID.ARDOUGNE_DIARY_MEDIUM_COMPLETE = 4459`, `84` with `HARD = 4460`, `140` with `ELITE = 4461`.
+  - Dodgy necklace: `ItemID.DODGY_NECKLACE = 21143`; equipped slot `EquipmentInventorySlot.AMULET.getSlotIdx()`.
+  - Stun graphic: `SpotanimID.STUNNED_THIEVING = 245` (check via `localPlayer.hasSpotAnim(245)`).
+  - Rogue outfit (`ItemID`): `ROGUESDEN_HELM = 5554`, `ROGUESDEN_BODY = 5553`, `ROGUESDEN_LEGS = 5555`, `ROGUESDEN_GLOVES = 5556`, `ROGUESDEN_BOOTS = 5557`.
+  - Ardougne cloaks / Thieving capes (`ItemID`): `ARDY_CAPE_EASY..ELITE = 13121..13124`, `SKILLCAPE_THIEVING = 9777`, `SKILLCAPE_THIEVING_TRIMMED = 9778`.
+- **Shadow Veil (`VarbitID` / `InterfaceID`)**:
+  - Requires level `47` Magic, Arceuus spellbook (`VarbitID.SPELLBOOK == Rs2Spellbook.ARCEUUS.getValue()`), and `5` Earth + `5` Fire + `5` Cosmic runes.
+  - Active buff varbit: `VarbitID.ARCEUUS_SHADOW_VEIL_ACTIVE = 12414`; 30-second cast cooldown varbit: `VarbitID.ARCEUUS_SHADOW_VEIL_COOLDOWN = 12291`.
+  - Spellbook widget: `InterfaceID.MagicSpellbook.SHADOW_VEIL = 0x00da_00b9`.
+- **Real-Mouse Hover Tracking Gotcha (`BotEventGuard.isSynthetic()` + `StretchMapper.toCanvas()`)**:
+  - Never read `client.getMouseCanvasPosition()` for hover-to-click triggers: synthetic `Microbot.doInvokeQuick` clicks overwrite the client's tracked mouse position. Attach AWT `MouseListener` / `MouseMotionListener` / `FocusListener` directly on `client.getCanvas()`, drop events whenever `BotEventGuard.isSynthetic()` is true, and convert coordinates via `StretchMapper.toCanvas(e.getX(), e.getY())`.
+
+
 
 
