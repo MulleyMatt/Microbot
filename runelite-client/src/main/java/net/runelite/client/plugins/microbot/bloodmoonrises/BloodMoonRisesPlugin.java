@@ -70,6 +70,7 @@ import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRis
 import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesPrayerHelperOverlay;
 import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesSceneOverlay;
 import net.runelite.client.plugins.microbot.bloodmoonrises.overlays.BloodMoonRisesWidgetOverlay;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
@@ -107,7 +108,6 @@ public class BloodMoonRisesPlugin extends Plugin
     private static final int MECHANIC_ALERT_COOLDOWN_TICKS = 4;
     private static final int WYRD_BLOODY_SCREECH_INITIAL_TICKS = 10;
     private static final int WYRD_BLOODY_SCREECH_HOLD_TICKS = 6;
-    private static final long SAME_PRAYER_TOGGLE_MIN_MS = 300L;
     private static final int BLOCKED_TILE_MASK = 0x240100;
 
     private static final Rs2PrayerEnum[] OVERHEAD_PRAYER_ENUMS = {
@@ -118,18 +118,6 @@ public class BloodMoonRisesPlugin extends Plugin
             Rs2PrayerEnum.REDEMPTION,
             Rs2PrayerEnum.RETRIBUTION
     };
-
-    private static final Map<Integer, Prayer> VARBIT_TO_PRAYER;
-
-    static
-    {
-        Map<Integer, Prayer> map = new HashMap<>();
-        for (Prayer p : Prayer.values())
-        {
-            map.put(p.getVarbit(), p);
-        }
-        VARBIT_TO_PRAYER = Collections.unmodifiableMap(map);
-    }
 
     @Inject
     private Client client;
@@ -180,14 +168,23 @@ public class BloodMoonRisesPlugin extends Plugin
     private final Map<Integer, CombatStyle> inventoryWeaponStyles = new HashMap<>();
 
     // Prayer assist debounce
-    private final Map<Rs2PrayerEnum, Integer> lastPrayerToggleTick = new HashMap<>();
-    private final Map<Rs2PrayerEnum, Long> lastPrayerToggleMillis = new HashMap<>();
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
     private int lastLowPrayerAlertTick = -20;
     private int lastMechanicAlertTick = -20;
     private boolean postKillPrayerReminder = false;
     Consumer<Rs2PrayerEnum> prayerToggleAction = Rs2Prayer::toggle;
     Function<CombatStyle, Rs2PrayerEnum> offensivePrayerSelector = BloodMoonRisesPlugin::getBestOffensivePrayer;
     LongSupplier clockMillis = System::currentTimeMillis;
+
+    {
+        prayerDebouncer.setToggleActionForTest(p -> prayerToggleAction.accept(p));
+        prayerDebouncer.setClockForTest(() -> clockMillis.getAsLong());
+    }
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
 
     // Lowerniel Drakan state (Rounds 1-4)
     private static final class TimedComboStep
@@ -444,8 +441,7 @@ public class BloodMoonRisesPlugin extends Plugin
         activeEncounter = BloodMoonRisesEncounter.NONE;
         previousCombatEncounter = BloodMoonRisesEncounter.NONE;
         postKillPrayerReminder = false;
-        lastPrayerToggleTick.clear();
-        lastPrayerToggleMillis.clear();
+        prayerDebouncer.reset();
 
         resetDrakanState();
         resetWyrdState();
@@ -2836,24 +2832,25 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
         if (disableAllPrayers)
         {
             if (config.autoSwitchPrayers())
             {
-                disableAllActivePrayersDebounced();
+                prayerDebouncer.disableActivePrayers(client, tick);
             }
             else if (config.autoOffensivePrayer())
             {
-                disableNonOverheadActivePrayersDebounced();
+                disableNonOverheadActivePrayersDebounced(tick);
             }
         }
         else if (config.autoSwitchPrayers())
         {
-            disableActiveOverheadPrayersDebounced();
+            prayerDebouncer.disableActiveOverheadPrayers(client, tick);
         }
     }
 
@@ -2933,7 +2930,9 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             return;
         }
-        if (activeEncounter == BloodMoonRisesEncounter.NONE || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (activeEncounter == BloodMoonRisesEncounter.NONE
+                || !HelperPrayerDebouncer.isPlayerAlive(client)
+                || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
@@ -2944,23 +2943,24 @@ public class BloodMoonRisesPlugin extends Plugin
             return;
         }
 
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
         OverheadDirective directive = getRequiredOverheadDirective();
 
         if (config.autoSwitchPrayers())
         {
             if (directive == OverheadDirective.FORCE_OFF_SCREECH)
             {
-                disableActiveOverheadPrayersDebounced();
+                prayerDebouncer.disableActiveOverheadPrayers(client, tick);
             }
             else
             {
                 Prayer targetPrayer = BloodMoonRisesCombatSolver.directiveToPrayer(directive);
                 Rs2PrayerEnum targetEnum = BloodMoonRisesCombatSolver.toRs2PrayerEnum(targetPrayer);
                 if (targetEnum != null
-                        && client.getRealSkillLevel(Skill.PRAYER) >= targetEnum.getLevel()
-                        && !isPrayerActive(targetEnum))
+                        && client.getRealSkillLevel(Skill.PRAYER) >= targetEnum.getLevel())
                 {
-                    togglePrayerDebounced(targetEnum);
+                    boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetPrayer, targetEnum);
+                    prayerDebouncer.tryToggle(targetEnum, true, active, tick);
                 }
             }
         }
@@ -2976,10 +2976,10 @@ public class BloodMoonRisesPlugin extends Plugin
             );
             Rs2PrayerEnum offensivePrayer = offensivePrayerSelector.apply(style);
             if (offensivePrayer != null
-                    && client.getRealSkillLevel(Skill.PRAYER) >= offensivePrayer.getLevel()
-                    && !isPrayerActive(offensivePrayer))
+                    && client.getRealSkillLevel(Skill.PRAYER) >= offensivePrayer.getLevel())
             {
-                togglePrayerDebounced(offensivePrayer);
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, offensivePrayer);
+                prayerDebouncer.tryToggle(offensivePrayer, true, active, tick);
             }
         }
     }
@@ -3016,55 +3016,12 @@ public class BloodMoonRisesPlugin extends Plugin
         return totalTicks;
     }
 
-    private boolean togglePrayerDebounced(Rs2PrayerEnum prayer)
-    {
-        if (prayer == null)
-        {
-            return false;
-        }
-        int tick = getCurrentTick();
-        Integer lastTick = lastPrayerToggleTick.get(prayer);
-        if (lastTick != null && !BloodMoonRisesCombatSolver.canTogglePrayerThisTick(tick, lastTick))
-        {
-            return false;
-        }
-        long nowMs = clockMillis.getAsLong();
-        Long lastMs = lastPrayerToggleMillis.get(prayer);
-        if (lastMs != null && nowMs - lastMs < SAME_PRAYER_TOGGLE_MIN_MS)
-        {
-            return false;
-        }
-        prayerToggleAction.accept(prayer);
-        lastPrayerToggleTick.put(prayer, tick);
-        lastPrayerToggleMillis.put(prayer, nowMs);
-        return true;
-    }
-
     private boolean isPrayerActive(Rs2PrayerEnum prayer)
     {
-        if (client == null || prayer == null)
-        {
-            return false;
-        }
-        Prayer rlPrayer = VARBIT_TO_PRAYER.get(prayer.getVarbit());
-        return (rlPrayer != null && client.isPrayerActive(rlPrayer))
-                || client.getVarbitValue(prayer.getVarbit()) == 1;
+        return HelperPrayerDebouncer.isPrayerActive(client, prayer);
     }
 
-    private boolean disableActiveOverheadPrayersDebounced()
-    {
-        boolean toggled = false;
-        for (Rs2PrayerEnum p : OVERHEAD_PRAYER_ENUMS)
-        {
-            if (isPrayerActive(p) && togglePrayerDebounced(p))
-            {
-                toggled = true;
-            }
-        }
-        return toggled;
-    }
-
-    private void disableNonOverheadActivePrayersDebounced()
+    private void disableNonOverheadActivePrayersDebounced(int tick)
     {
         for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
         {
@@ -3074,15 +3031,9 @@ public class BloodMoonRisesPlugin extends Plugin
             }
             if (isPrayerActive(prayer))
             {
-                togglePrayerDebounced(prayer);
+                prayerDebouncer.tryToggle(prayer, false, true, tick);
             }
         }
-    }
-
-    private void disableAllActivePrayersDebounced()
-    {
-        disableActiveOverheadPrayersDebounced();
-        disableNonOverheadActivePrayersDebounced();
     }
 
     private static boolean isOverheadPrayerEnum(Rs2PrayerEnum prayer)
@@ -3099,13 +3050,7 @@ public class BloodMoonRisesPlugin extends Plugin
 
     private void disableAllActivePrayers()
     {
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (isPrayerActive(prayer))
-            {
-                prayerToggleAction.accept(prayer);
-            }
-        }
+        prayerDebouncer.disableActivePrayers(client, HelperPrayerDebouncer.resolveTick(client, totalTicks));
         postKillPrayerReminder = false;
     }
 

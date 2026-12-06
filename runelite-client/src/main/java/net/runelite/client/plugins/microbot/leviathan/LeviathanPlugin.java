@@ -62,6 +62,8 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
+import net.runelite.client.plugins.microbot.helpercommon.HelperProjectileTracker;
 import net.runelite.client.plugins.microbot.leviathan.overlays.LeviathanFlashOverlay;
 import net.runelite.client.plugins.microbot.leviathan.overlays.LeviathanHudOverlay;
 import net.runelite.client.plugins.microbot.leviathan.overlays.LeviathanPrayerHelperOverlay;
@@ -86,6 +88,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Leviathan Helper",
@@ -314,8 +317,17 @@ public class LeviathanPlugin extends Plugin
     private int lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
 
     private Prayer expectedActiveOverhead;
-    private Rs2PrayerEnum lastRequestedOffensivePrayer;
-    private int lastOffensiveToggleTick = -1;
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final HelperProjectileTracker projectileTracker = new HelperProjectileTracker();
+    Function<LeviathanConfig.OffensivePrayerMode, Rs2PrayerEnum> offensivePrayerSelector =
+            style -> style == LeviathanConfig.OffensivePrayerMode.MAGIC
+                    ? Rs2Prayer.getBestMagePrayer()
+                    : Rs2Prayer.getBestRangePrayer();
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
 
     @Provides
     LeviathanConfig provideConfig(ConfigManager configManager)
@@ -398,8 +410,8 @@ public class LeviathanPlugin extends Plugin
         lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
         lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
         expectedActiveOverhead = null;
-        lastRequestedOffensivePrayer = null;
-        lastOffensiveToggleTick = -1;
+        prayerDebouncer.reset();
+        projectileTracker.clear();
     }
 
     private void resetFightOnly()
@@ -432,8 +444,8 @@ public class LeviathanPlugin extends Plugin
         tornadoNpc = null;
         fightStartInstant = null;
         expectedActiveOverhead = null;
-        lastRequestedOffensivePrayer = null;
-        lastOffensiveToggleTick = -1;
+        prayerDebouncer.reset();
+        projectileTracker.clear();
     }
 
     @Subscribe
@@ -447,6 +459,8 @@ public class LeviathanPlugin extends Plugin
         else if (state == GameState.LOADING)
         {
             trackedOrbs.clear();
+            prayerDebouncer.reset();
+            projectileTracker.clear();
             boulderTiles.clear();
             fallingRockTiles.clear();
             lightningTiles.clear();
@@ -660,6 +674,11 @@ public class LeviathanPlugin extends Plugin
 
         activateFightIfNeeded();
 
+        if (!projectileTracker.markHandledIfNew(p))
+        {
+            return;
+        }
+
         for (TrackedOrb existing : trackedOrbs)
         {
             if (existing.getProjectile() == p)
@@ -668,12 +687,9 @@ public class LeviathanPlugin extends Plugin
             }
         }
 
-        if (p.getRemainingCycles() > 0)
-        {
-            trackedOrbs.add(new TrackedOrb(p, required, totalTicks, orbSequenceCounter++));
-            lastOrbPrayer = required;
-            handleAutoOverheadPrayer();
-        }
+        trackedOrbs.add(new TrackedOrb(p, required, totalTicks, orbSequenceCounter++));
+        lastOrbPrayer = required;
+        handleAutoOverheadPrayer();
     }
 
     @Subscribe
@@ -833,6 +849,7 @@ public class LeviathanPlugin extends Plugin
 
         syncExpectedActiveOverhead();
         refreshLeviathanState();
+        projectileTracker.pruneExpired();
         pruneExpiredOrbs();
         refreshSceneHazardsAndSafeTiles();
 
@@ -1620,15 +1637,20 @@ public class LeviathanPlugin extends Plugin
         {
             return;
         }
-        Prayer targetOverhead = getRequiredOverheadPrayer();
-        int realPrayer = client.getRealSkillLevel(Skill.PRAYER);
-        int boostedPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
-        if (shouldToggleOverhead(targetOverhead, expectedActiveOverhead, realPrayer, boostedPrayer))
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
-            Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
-            if (targetRs2Prayer != null)
+            return;
+        }
+        Prayer targetOverhead = getRequiredOverheadPrayer();
+        Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
+        if (targetOverhead != null
+                && targetRs2Prayer != null
+                && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
+        {
+            boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, targetRs2Prayer);
+            int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+            if (prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick))
             {
-                Rs2Prayer.toggle(targetRs2Prayer);
                 expectedActiveOverhead = targetOverhead;
             }
         }
@@ -1640,7 +1662,7 @@ public class LeviathanPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
@@ -1653,16 +1675,12 @@ public class LeviathanPlugin extends Plugin
                     config.offensivePrayerMode(),
                     getEquippedWeaponName()
             );
-            Rs2PrayerEnum targetOffensive = style == LeviathanConfig.OffensivePrayerMode.MAGIC
-                    ? Rs2Prayer.getBestMagePrayer()
-                    : Rs2Prayer.getBestRangePrayer();
-            if (targetOffensive != null
-                    && !Rs2Prayer.isPrayerActive(targetOffensive)
-                    && !(targetOffensive == lastRequestedOffensivePrayer && totalTicks == lastOffensiveToggleTick))
+            Rs2PrayerEnum targetOffensive = offensivePrayerSelector.apply(style);
+            if (targetOffensive != null && client.getRealSkillLevel(Skill.PRAYER) >= targetOffensive.getLevel())
             {
-                Rs2Prayer.toggle(targetOffensive);
-                lastRequestedOffensivePrayer = targetOffensive;
-                lastOffensiveToggleTick = totalTicks;
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOffensive);
+                int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+                prayerDebouncer.tryToggle(targetOffensive, true, active, tick);
             }
         }
     }
@@ -1699,13 +1717,9 @@ public class LeviathanPlugin extends Plugin
             return;
         }
 
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
+        expectedActiveOverhead = null;
         postKillPrayerReminder = false;
     }
 

@@ -71,6 +71,8 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
+import net.runelite.client.plugins.microbot.helpercommon.HelperProjectileTracker;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
@@ -106,6 +108,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 @PluginDescriptor(
@@ -442,8 +445,17 @@ public class WhispererPlugin extends Plugin
     private boolean hitZeroHp;
 
     private Prayer expectedActiveOverhead;
-    private Rs2PrayerEnum lastRequestedOffensivePrayer;
-    private int lastOffensiveToggleTick = -100;
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final HelperProjectileTracker projectileTracker = new HelperProjectileTracker();
+    Function<WhispererConfig.OffensivePrayerMode, Rs2PrayerEnum> offensivePrayerSelector =
+            style -> style == WhispererConfig.OffensivePrayerMode.RANGED
+                    ? Rs2Prayer.getBestRangePrayer()
+                    : Rs2Prayer.getBestMagePrayer();
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
     private int lastThrallCastTick = -100;
     private int lastLowPrayerAlertTick = -100;
     private int lastLowSanityAlertTick = -100;
@@ -548,7 +560,8 @@ public class WhispererPlugin extends Plugin
         bindSkipSafeTiles.clear();
 
         expectedActiveOverhead = null;
-        lastRequestedOffensivePrayer = null;
+        prayerDebouncer.reset();
+        projectileTracker.clear();
         fightStartInstant = null;
     }
 
@@ -591,6 +604,8 @@ public class WhispererPlugin extends Plugin
         else if (event.getGameState() == GameState.LOADING)
         {
             trackedProjectiles.clear();
+            prayerDebouncer.reset();
+            projectileTracker.clear();
             tentacleNpcs.clear();
             tentacleDangerTiles.clear();
             tentacleDodgeTiles.clear();
@@ -1038,6 +1053,11 @@ public class WhispererPlugin extends Plugin
             activateFightIfNeeded(whispererNpc.getId());
         }
 
+        if (!projectileTracker.markHandledIfNew(p))
+        {
+            return;
+        }
+
         for (TrackedProjectile existing : trackedProjectiles)
         {
             if (existing.getProjectile() == p)
@@ -1046,24 +1066,21 @@ public class WhispererPlugin extends Plugin
             }
         }
 
-        if (p.getRemainingCycles() > 0)
+        if (totalTicks != currentVolleyTick)
         {
-            if (totalTicks != currentVolleyTick)
-            {
-                currentVolleyTick = totalTicks;
-                projectilesInCurrentVolley = 0;
-            }
-            projectilesInCurrentVolley++;
-            if (projectilesInCurrentVolley > 3 && variant != WhispererVariant.QUEST)
-            {
-                observedAwakenedSignal = true;
-                updateEffectiveVariant();
-            }
-
-            trackedProjectiles.add(new TrackedProjectile(p, required, totalTicks, projectileSequenceCounter++));
-            lastProjectilePrayer = required;
-            handleAutoOverheadPrayer();
+            currentVolleyTick = totalTicks;
+            projectilesInCurrentVolley = 0;
         }
+        projectilesInCurrentVolley++;
+        if (projectilesInCurrentVolley > 3 && variant != WhispererVariant.QUEST)
+        {
+            observedAwakenedSignal = true;
+            updateEffectiveVariant();
+        }
+
+        trackedProjectiles.add(new TrackedProjectile(p, required, totalTicks, projectileSequenceCounter++));
+        lastProjectilePrayer = required;
+        handleAutoOverheadPrayer();
     }
 
     @Subscribe
@@ -1434,6 +1451,7 @@ public class WhispererPlugin extends Plugin
 
         syncExpectedActiveOverhead();
         refreshBossState();
+        projectileTracker.pruneExpired();
         pruneExpiredProjectiles();
 
         if (specialTicksRemaining > 0 && phase.isSpecial())
@@ -2282,15 +2300,20 @@ public class WhispererPlugin extends Plugin
         {
             return;
         }
-        Prayer targetOverhead = getRequiredOverheadPrayer();
-        int realPrayer = client.getRealSkillLevel(Skill.PRAYER);
-        int boostedPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
-        if (shouldToggleOverhead(targetOverhead, expectedActiveOverhead, realPrayer, boostedPrayer))
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
-            Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
-            if (targetRs2Prayer != null)
+            return;
+        }
+        Prayer targetOverhead = getRequiredOverheadPrayer();
+        Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
+        if (targetOverhead != null
+                && targetRs2Prayer != null
+                && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
+        {
+            boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, targetRs2Prayer);
+            int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+            if (prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick))
             {
-                Rs2Prayer.toggle(targetRs2Prayer);
                 expectedActiveOverhead = targetOverhead;
             }
         }
@@ -2302,7 +2325,7 @@ public class WhispererPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
@@ -2316,16 +2339,12 @@ public class WhispererPlugin extends Plugin
                     config.offensivePrayerMode(),
                     getEquippedWeaponName()
             );
-            Rs2PrayerEnum targetOffensive = style == WhispererConfig.OffensivePrayerMode.RANGED
-                    ? Rs2Prayer.getBestRangePrayer()
-                    : Rs2Prayer.getBestMagePrayer();
-            if (targetOffensive != null
-                    && !Rs2Prayer.isPrayerActive(targetOffensive)
-                    && !(targetOffensive == lastRequestedOffensivePrayer && totalTicks == lastOffensiveToggleTick))
+            Rs2PrayerEnum targetOffensive = offensivePrayerSelector.apply(style);
+            if (targetOffensive != null && client.getRealSkillLevel(Skill.PRAYER) >= targetOffensive.getLevel())
             {
-                Rs2Prayer.toggle(targetOffensive);
-                lastRequestedOffensivePrayer = targetOffensive;
-                lastOffensiveToggleTick = totalTicks;
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOffensive);
+                int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+                prayerDebouncer.tryToggle(targetOffensive, true, active, tick);
             }
         }
     }
@@ -2362,13 +2381,9 @@ public class WhispererPlugin extends Plugin
             return;
         }
 
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
+        expectedActiveOverhead = null;
         postKillPrayerReminder = false;
     }
 

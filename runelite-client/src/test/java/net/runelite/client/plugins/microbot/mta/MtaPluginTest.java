@@ -25,10 +25,12 @@ import net.runelite.client.ui.overlay.outline.ModelOutlineRenderer;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import javax.inject.Inject;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Set;
 
@@ -38,6 +40,9 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @RunWith(MockitoJUnitRunner.Silent.class)
@@ -274,5 +279,59 @@ public class MtaPluginTest
 		assertTrue(bankIds.contains(ItemID.STAFF_OF_FIRE));
 		assertTrue(bankIds.contains(ItemID.MUD_BATTLESTAFF));
 		assertTrue(bankIds.contains(ItemID.SHARK));
+	}
+
+	@Test
+	public void testStartUpAndShutDownDeferWidgetAndHintArrowCallsToClientThread() throws Exception
+	{
+		MtaPlugin isolatedPlugin = new MtaPlugin();
+		Client isolatedClient = mock(Client.class);
+		ClientThread isolatedClientThread = mock(ClientThread.class);
+		OverlayManager isolatedOverlayManager = mock(OverlayManager.class);
+		MtaBankInterface isolatedBank = mock(MtaBankInterface.class);
+		when(isolatedBank.isBankOpen()).thenReturn(true);
+		MtaGrandExchangeInterface isolatedGe = mock(MtaGrandExchangeInterface.class);
+		when(isolatedGe.isAtGrandExchange()).thenReturn(true);
+
+		setField(isolatedPlugin, "client", isolatedClient);
+		setField(isolatedPlugin, "clientThread", isolatedClientThread);
+		setField(isolatedPlugin, "overlayManager", isolatedOverlayManager);
+		setField(isolatedPlugin, "config", new MtaConfig() {});
+		setField(isolatedPlugin, "supplyCalculator", mock(MtaSupplyCalculator.class));
+		setField(isolatedPlugin, "bankInterface", isolatedBank);
+		setField(isolatedPlugin, "geInterface", isolatedGe);
+		setField(isolatedPlugin, "hudOverlay", mock(MtaOverlay.class));
+		setField(isolatedPlugin, "sceneOverlay", mock(MtaSceneOverlay.class));
+		setField(isolatedPlugin, "inventoryOverlay", mock(MtaInventoryOverlay.class));
+		setField(isolatedPlugin, "flashOverlay", mock(MtaFlashOverlay.class));
+
+		isolatedPlugin.startUp();
+		verify(isolatedBank, never()).init();
+		verify(isolatedGe, never()).init();
+
+		ArgumentCaptor<Runnable> startCaptor = ArgumentCaptor.forClass(Runnable.class);
+		verify(isolatedClientThread).invokeLater(startCaptor.capture());
+		startCaptor.getValue().run();
+		verify(isolatedBank).init();
+		verify(isolatedGe).init();
+
+		isolatedPlugin.shutDown();
+		verify(isolatedBank, never()).destroy();
+		verify(isolatedGe, never()).destroy();
+		verify(isolatedClient, never()).clearHintArrow();
+
+		ArgumentCaptor<Runnable> stopCaptor = ArgumentCaptor.forClass(Runnable.class);
+		verify(isolatedClientThread, times(2)).invokeLater(stopCaptor.capture());
+		stopCaptor.getValue().run();
+		verify(isolatedBank).destroy();
+		verify(isolatedGe).destroy();
+		verify(isolatedClient).clearHintArrow();
+	}
+
+	private static void setField(Object target, String name, Object value) throws Exception
+	{
+		Field field = target.getClass().getDeclaredField(name);
+		field.setAccessible(true);
+		field.set(target, value);
 	}
 }

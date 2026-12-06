@@ -1,9 +1,19 @@
 package net.runelite.client.plugins.microbot.vardorvis;
 
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.NPC;
+import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
+import net.runelite.api.Skill;
 import net.runelite.api.SpriteID;
+import net.runelite.api.WorldView;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
+import net.runelite.api.gameval.SpotanimID;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
@@ -13,14 +23,21 @@ import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisPrayerHe
 import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisWidgetOverlay;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class VardorvisPluginTest
 {
@@ -153,5 +170,100 @@ public class VardorvisPluginTest
                 InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON,
                 VardorvisPlugin.thrallToComponentId(Rs2Thrall.GREATER_SKELETON)
         );
+    }
+
+    @Test
+    public void testAutoPrayerDebouncesHeadProjectileAndSkipsDeadPlayer() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(700);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", new VardorvisConfig() {
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return true;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return true;
+            }
+        });
+        setField(plugin, "inVardorvisArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        NPC vardorvis = mock(NPC.class);
+        when(vardorvis.getId()).thenReturn(NpcID.VARDORVIS);
+        when(vardorvis.getAnimation()).thenReturn(-1);
+        setField(plugin, "vardorvisNpc", vardorvis);
+
+        WorldView wv = mock(WorldView.class);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IndexedObjectSet<NPC> emptyNpcs = mock(net.runelite.api.IndexedObjectSet.class);
+        when(emptyNpcs.iterator()).thenReturn(Collections.emptyIterator());
+        doReturn(emptyNpcs).when(wv).npcs();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<net.runelite.api.GraphicsObject> emptyGfx = mock(net.runelite.api.Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> emptyProjectiles = mock(net.runelite.api.Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+        plugin.offensivePrayerSelector = () -> Rs2PrayerEnum.PIETY;
+
+        Projectile headProj = mock(Projectile.class);
+        when(headProj.getId()).thenReturn(SpotanimID.VFX_VARDORVIS_HEAD_PROJECTILE_RANGED_01);
+        when(headProj.getRemainingCycles()).thenReturn(35);
+
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> liveProjectiles = mock(net.runelite.api.Deque.class);
+        when(liveProjectiles.iterator()).thenAnswer(inv -> Collections.singletonList(headProj).iterator());
+        when(client.getProjectiles()).thenReturn(liveProjectiles);
+
+        ProjectileMoved pm = new ProjectileMoved();
+        pm.setProjectile(headProj);
+
+        plugin.onProjectileMoved(pm);
+        plugin.onProjectileMoved(pm);
+        assertEquals(Arrays.asList(Rs2PrayerEnum.PROTECT_RANGE, Rs2PrayerEnum.PIETY), toggles);
+
+        // Next tick within 650ms while projectile is still in flight does not spam duplicate toggle
+        nowMs.addAndGet(50L);
+        when(client.getTickCount()).thenReturn(701);
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, toggles.size());
+
+        // Dead player suppresses prayer toggles
+        toggles.clear();
+        when(local.isDead()).thenReturn(true);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        plugin.onGameTick(new GameTick());
+        assertTrue(toggles.isEmpty());
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception
+    {
+        Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(target, value);
     }
 }

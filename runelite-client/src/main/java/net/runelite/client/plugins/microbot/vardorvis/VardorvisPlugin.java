@@ -57,6 +57,7 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
@@ -94,6 +95,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Vardorvis Helper",
@@ -364,10 +366,13 @@ public class VardorvisPlugin extends Plugin
     private int lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
     private int lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
 
-    private Prayer lastRequestedOverheadPrayer;
-    private int lastOverheadToggleTick = -1;
-    private Rs2PrayerEnum lastRequestedOffensivePrayer;
-    private int lastOffensiveToggleTick = -1;
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    Supplier<Rs2PrayerEnum> offensivePrayerSelector = Rs2Prayer::getBestMeleePrayer;
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
 
     @Provides
     VardorvisConfig provideConfig(ConfigManager configManager)
@@ -443,10 +448,7 @@ public class VardorvisPlugin extends Plugin
         lastThrallCastTick = -THRALL_RECAST_DEBOUNCE_TICKS;
         lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
         lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
-        lastRequestedOverheadPrayer = null;
-        lastOverheadToggleTick = -1;
-        lastRequestedOffensivePrayer = null;
-        lastOffensiveToggleTick = -1;
+        prayerDebouncer.reset();
     }
 
     private void resetFightOnly()
@@ -471,6 +473,7 @@ public class VardorvisPlugin extends Plugin
         headGazeTelegraphPrayer = null;
         headGazeTelegraphTicks = 0;
         fightStartInstant = null;
+        prayerDebouncer.reset();
     }
 
     @Subscribe
@@ -483,6 +486,7 @@ public class VardorvisPlugin extends Plugin
         }
         else if (state == GameState.LOADING)
         {
+            prayerDebouncer.reset();
             headProjectiles.clear();
             headNpcs.clear();
             trackedAxes.clear();
@@ -1288,36 +1292,32 @@ public class VardorvisPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
+
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
 
         if (config.autoSwitchPrayers())
         {
             Prayer targetOverhead = getRequiredOverheadPrayer();
             Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
             if (targetRs2Prayer != null
-                    && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()
-                    && !client.isPrayerActive(targetOverhead)
-                    && !(targetOverhead == lastRequestedOverheadPrayer && totalTicks == lastOverheadToggleTick))
+                    && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
             {
-                Rs2Prayer.toggle(targetRs2Prayer);
-                lastRequestedOverheadPrayer = targetOverhead;
-                lastOverheadToggleTick = totalTicks;
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, targetRs2Prayer);
+                prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
             }
         }
 
         if (config.autoOffensivePrayer())
         {
-            Rs2PrayerEnum bestMelee = Rs2Prayer.getBestMeleePrayer();
-            if (bestMelee != null
-                    && !Rs2Prayer.isPrayerActive(bestMelee)
-                    && !(bestMelee == lastRequestedOffensivePrayer && totalTicks == lastOffensiveToggleTick))
+            Rs2PrayerEnum bestMelee = offensivePrayerSelector.get();
+            if (bestMelee != null && client.getRealSkillLevel(Skill.PRAYER) >= bestMelee.getLevel())
             {
-                Rs2Prayer.toggle(bestMelee);
-                lastRequestedOffensivePrayer = bestMelee;
-                lastOffensiveToggleTick = totalTicks;
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, bestMelee);
+                prayerDebouncer.tryToggle(bestMelee, true, active, tick);
             }
         }
     }
@@ -1407,13 +1407,8 @@ public class VardorvisPlugin extends Plugin
             return;
         }
 
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
         postKillPrayerReminder = false;
     }
 

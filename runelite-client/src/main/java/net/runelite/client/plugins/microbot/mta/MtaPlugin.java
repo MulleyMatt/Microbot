@@ -275,6 +275,20 @@ public class MtaPlugin extends Plugin
 		overlayManager.add(sceneOverlay);
 		overlayManager.add(inventoryOverlay);
 		overlayManager.add(flashOverlay);
+
+		if (clientThread != null)
+		{
+			clientThread.invokeLater(() -> {
+				if (bankInterface != null && bankInterface.isBankOpen())
+				{
+					bankInterface.init();
+				}
+				if (geInterface != null && geInterface.isAtGrandExchange())
+				{
+					geInterface.init();
+				}
+			});
+		}
 	}
 
 	@Override
@@ -285,11 +299,22 @@ public class MtaPlugin extends Plugin
 		overlayManager.remove(inventoryOverlay);
 		overlayManager.remove(flashOverlay);
 
-		bankInterface.destroy();
-		geInterface.destroy();
-		if (client != null)
+		if (clientThread != null)
 		{
-			client.clearHintArrow();
+			clientThread.invokeLater(() -> {
+				if (bankInterface != null)
+				{
+					bankInterface.destroy();
+				}
+				if (geInterface != null)
+				{
+					geInterface.destroy();
+				}
+				if (client != null)
+				{
+					client.clearHintArrow();
+				}
+			});
 		}
 	}
 

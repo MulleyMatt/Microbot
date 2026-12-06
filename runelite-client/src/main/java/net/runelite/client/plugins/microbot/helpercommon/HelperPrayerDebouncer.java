@@ -22,6 +22,15 @@ public final class HelperPrayerDebouncer
 {
     public static final long DEFAULT_SAME_PRAYER_COOLDOWN_MS = 650L;
 
+    private static final Rs2PrayerEnum[] OVERHEAD_PRAYER_ENUMS = {
+            Rs2PrayerEnum.PROTECT_MELEE,
+            Rs2PrayerEnum.PROTECT_MAGIC,
+            Rs2PrayerEnum.PROTECT_RANGE,
+            Rs2PrayerEnum.SMITE,
+            Rs2PrayerEnum.REDEMPTION,
+            Rs2PrayerEnum.RETRIBUTION
+    };
+
     private static final Map<Integer, Prayer> VARBIT_TO_PRAYER;
 
     static
@@ -145,6 +154,27 @@ public final class HelperPrayerDebouncer
         lastToggleMillis.put(prayer, nowMs);
         lastToggleTargetState.put(prayer, desiredActive);
         return true;
+    }
+
+    /**
+     * Disables all currently active overhead prayers once per debounce window while leaving
+     * offensive prayers untouched.
+     */
+    public int disableActiveOverheadPrayers(Client client, int currentTick)
+    {
+        if (client == null)
+        {
+            return 0;
+        }
+        int toggled = 0;
+        for (Rs2PrayerEnum prayer : OVERHEAD_PRAYER_ENUMS)
+        {
+            if (isPrayerActive(client, prayer) && tryToggle(prayer, false, true, currentTick))
+            {
+                toggled++;
+            }
+        }
+        return toggled;
     }
 
     /**

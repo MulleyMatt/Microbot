@@ -4,10 +4,11 @@ Fast reference to prevent repeated shell-tool errors, vague web queries, and com
 
 ---
 
-## 1. Windows Workspace Search Commands
+## 1. Windows Workspace Search Commands (PowerShell 5.1)
 
 - **`rg` (ripgrep) is NOT installed** on this machine. Never call `rg` — it always exits with code 1.
-- **Use `git grep`** for fast, cross-platform code and GameVal lookups:
+- **PowerShell 5.1 Command Chaining**: Never use `&&` or `||` — PowerShell 5.1 throws a parser error. Separate commands with `;` and check `$LASTEXITCODE`.
+- **Use `git grep` with Flags Before Pattern & Paths**: Always place all flags (`-n`, `-E`, `-A 5`, `-B 2`) **before** the pattern and path arguments, and use `-E` for alternation (`foo|bar`, not `foo\|bar`). Never guess nonexistent resource paths such as `runelite-client/src/main/resources/npc/npcs_stats.json`:
   ```powershell
   git grep -n -E "VARDORVIS|STRANGLE" runelite-api/src/main/java/net/runelite/api/gameval/
   ```
@@ -18,7 +19,7 @@ Fast reference to prevent repeated shell-tool errors, vague web queries, and com
 
 ## 2. Microbot-Hub Community Prior Art Lookup
 
-Before building a new plugin from scratch, search `chsami/Microbot-Hub` using the [`search-microbot-hub`](file:///c:/DEV/Microbot/.agents/skills/search-microbot-hub/SKILL.md) skill for verified mechanics, entity/projectile/animation IDs, tick timings, and event hooks:
+Before building a new plugin from scratch—or when adding a **new boss mechanic or micro-assist pattern** to an existing plugin—search `chsami/Microbot-Hub` using the [`search-microbot-hub`](file:///c:/DEV/Microbot/.agents/skills/search-microbot-hub/SKILL.md) skill for verified mechanics, entity/projectile/animation IDs, tick timings, and event hooks:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .agents/skills/search-microbot-hub/scripts/search-hub.ps1 -Action search -Query "<boss or skill keywords>"
@@ -33,7 +34,7 @@ powershell -ExecutionPolicy Bypass -File .agents/skills/search-microbot-hub/scri
 
 ## 3. OSRS Wiki Structured Research
 
-General web searches often return vague summaries that omit tick timings, tile dimensions, or variant HP caps. Query the OSRS Wiki MediaWiki Parse API directly with a custom `User-Agent`:
+General web searches often return vague summaries that omit tick timings, tile dimensions, or variant HP caps. **ALWAYS** send a custom `User-Agent` header on every request to `oldschool.runescape.wiki` (both MediaWiki API queries and wiki image/file downloads — requests without a custom `User-Agent`, such as default `WebClient`, return HTTP `403 Forbidden`):
 
 ```powershell
 Invoke-RestMethod -Headers @{"User-Agent"="MicrobotHelperResearch/1.0"} "https://oldschool.runescape.wiki/api.php?action=parse&page=Vardorvis/Strategies&prop=wikitext&format=json"
@@ -60,3 +61,17 @@ Always cross-verify every NPC, Object, Item, Animation, Spotanim, Varbit, and In
 | Offensive prayers | Hardcoding `PIETY` / `RIGOUR` / `AUGURY` | `Rs2Prayer.getBestMeleePrayer()`, `Rs2Prayer.getBestRangePrayer()`, `Rs2Prayer.getBestMagePrayer()` |
 | Bank / GE filter lifecycle | Calling `bankInterface.init()/destroy()` or `geInterface.init()/destroy()` directly inside `startUp()`/`shutDown()` (runs on Swing EDT and throws `IllegalStateException: must be called on client thread`) | Defer inside `clientThread.invokeLater(() -> { ... })` and guard `init()` with `bankInterface.isBankOpen()` / `geInterface.isAtGrandExchange()` |
 | Overlay item lookups | Calling `client.getItemDefinition(itemId)` inside `Overlay.render(...)` | Cache weapon names and inventory item IDs on the client thread (`onItemContainerChanged` / `onGameTick`) and read cached sets/strings in overlays |
+
+---
+
+## 5. Live-Game Bug Triage & Media Analysis (Video & Screenshots)
+
+When the user uploads gameplay `.mp4` clips, gear/inventory screenshots, or click-timing logs:
+
+- **Direct Video Frame Extraction**: Local `python` has `cv2` (OpenCV) and `PIL` (Pillow) installed (no need to probe for `imageio`). Extract frames and zoomed UI crops directly into `<Artifact Directory Path>/scratch/` (never write scratch images inside `c:\DEV\Microbot`), then inspect them with `read_file`:
+  ```powershell
+  python -c "import cv2, os; from PIL import Image; cap = cv2.VideoCapture(r'PATH_TO_MP4'); out = r'ARTIFACT_DIR\scratch'; os.makedirs(out, exist_ok=True); [Image.fromarray(cv2.cvtColor(cap.read()[1], cv2.COLOR_BGR2RGB)).save(f'{out}/f_{i:04d}.png') for i in range(0, int(cap.get(cv2.CAP_PROP_FRAME_COUNT))) if cap.set(cv2.CAP_PROP_POS_FRAMES, i) and i % 10 == 0]"
+  ```
+- **Check Compass Orientation on Tile/Directional Bugs**: Always crop and inspect the minimap compass alongside the arena tiles when diagnosing safe-tile or directional dodge bugs — camera rotation easily hides inverted East/West or Left/Right boss-relative assumptions.
+- **Crop HUD, Prayer Tab, and Config Panels**: Crop the helper HUD box and prayer tab across consecutive frames (`0.3-0.4s` spacing) to catch rapid prayer flicker, stuck phases, or stale target indicators.
+- **Inspect Uploaded Screenshots Carefully**: Check gear screenshots for secondary switch items (capes, offhands/defenders, Ava's assembler) and check click-recorder screenshots for mean, standard deviation, min/max bounds, and outlier hesitation pauses.

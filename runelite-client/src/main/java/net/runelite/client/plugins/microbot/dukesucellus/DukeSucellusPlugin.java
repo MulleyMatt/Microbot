@@ -74,6 +74,7 @@ import net.runelite.client.plugins.microbot.dukesucellus.overlays.DukeSucellusHu
 import net.runelite.client.plugins.microbot.dukesucellus.overlays.DukeSucellusPrayerHelperOverlay;
 import net.runelite.client.plugins.microbot.dukesucellus.overlays.DukeSucellusSceneOverlay;
 import net.runelite.client.plugins.microbot.dukesucellus.overlays.DukeSucellusWidgetOverlay;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
@@ -106,6 +107,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Duke Sucellus Helper",
@@ -471,8 +473,13 @@ public class DukeSucellusPlugin extends Plugin
     private int lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
 
     private Prayer expectedActiveOverhead;
-    private Rs2PrayerEnum lastRequestedOffensivePrayer;
-    private int lastOffensiveToggleTick = -1;
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    Supplier<Rs2PrayerEnum> offensivePrayerSelector = Rs2Prayer::getBestMeleePrayer;
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
 
     @Provides
     DukeSucellusConfig provideConfig(ConfigManager configManager)
@@ -581,8 +588,7 @@ public class DukeSucellusPlugin extends Plugin
         lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
         lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
         expectedActiveOverhead = null;
-        lastRequestedOffensivePrayer = null;
-        lastOffensiveToggleTick = -1;
+        prayerDebouncer.reset();
     }
 
     private void resetFightOnly()
@@ -611,8 +617,7 @@ public class DukeSucellusPlugin extends Plugin
         spitVolleyCount = 0;
         fightStartInstant = null;
         expectedActiveOverhead = null;
-        lastRequestedOffensivePrayer = null;
-        lastOffensiveToggleTick = -1;
+        prayerDebouncer.reset();
     }
 
     private void clearSceneObjectCaches()
@@ -642,6 +647,7 @@ public class DukeSucellusPlugin extends Plugin
         }
         else if (state == GameState.LOADING)
         {
+            prayerDebouncer.reset();
             activeMagicProjectiles.clear();
             incomingSpitTargets.clear();
             ventNpcs.clear();
@@ -1889,15 +1895,20 @@ public class DukeSucellusPlugin extends Plugin
         {
             return;
         }
-        Prayer targetOverhead = getRequiredOverheadPrayer();
-        int realPrayer = client.getRealSkillLevel(Skill.PRAYER);
-        int boostedPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
-        if (shouldToggleOverhead(targetOverhead, expectedActiveOverhead, realPrayer, boostedPrayer))
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
-            Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
-            if (targetRs2Prayer != null)
+            return;
+        }
+        Prayer targetOverhead = getRequiredOverheadPrayer();
+        Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
+        if (targetOverhead != null
+                && targetRs2Prayer != null
+                && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
+        {
+            boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, targetRs2Prayer);
+            int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+            if (prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick))
             {
-                Rs2Prayer.toggle(targetRs2Prayer);
                 expectedActiveOverhead = targetOverhead;
             }
         }
@@ -1909,7 +1920,7 @@ public class DukeSucellusPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
@@ -1918,14 +1929,12 @@ public class DukeSucellusPlugin extends Plugin
 
         if (config.autoOffensivePrayer())
         {
-            Rs2PrayerEnum bestMelee = Rs2Prayer.getBestMeleePrayer();
-            if (bestMelee != null
-                    && !Rs2Prayer.isPrayerActive(bestMelee)
-                    && !(bestMelee == lastRequestedOffensivePrayer && totalTicks == lastOffensiveToggleTick))
+            Rs2PrayerEnum bestMelee = offensivePrayerSelector.get();
+            if (bestMelee != null && client.getRealSkillLevel(Skill.PRAYER) >= bestMelee.getLevel())
             {
-                Rs2Prayer.toggle(bestMelee);
-                lastRequestedOffensivePrayer = bestMelee;
-                lastOffensiveToggleTick = totalTicks;
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, bestMelee);
+                int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+                prayerDebouncer.tryToggle(bestMelee, true, active, tick);
             }
         }
     }
@@ -2014,13 +2023,9 @@ public class DukeSucellusPlugin extends Plugin
             return;
         }
 
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
+        expectedActiveOverhead = null;
         postKillPrayerReminder = false;
     }
 

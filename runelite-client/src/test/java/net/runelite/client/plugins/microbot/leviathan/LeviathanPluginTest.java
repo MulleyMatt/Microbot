@@ -1,11 +1,18 @@
 package net.runelite.client.plugins.microbot.leviathan;
 
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
+import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
+import net.runelite.api.Skill;
 import net.runelite.api.SpriteID;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.SpotanimID;
@@ -15,9 +22,12 @@ import net.runelite.client.plugins.microbot.leviathan.overlays.LeviathanWidgetOv
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -189,5 +199,80 @@ public class LeviathanPluginTest
         assertEquals(InterfaceID.Prayerbook.PRAYER13, LeviathanWidgetOverlay.prayerToComponentId(Prayer.PROTECT_FROM_MAGIC));
         assertEquals(InterfaceID.Prayerbook.PRAYER14, LeviathanWidgetOverlay.prayerToComponentId(Prayer.PROTECT_FROM_MISSILES));
         assertEquals(InterfaceID.Prayerbook.PRAYER15, LeviathanWidgetOverlay.prayerToComponentId(Prayer.PROTECT_FROM_MELEE));
+    }
+
+    @Test
+    public void testOrbDebouncerSwitchesDistinctOrbsImmediatelyAndSkipsDeadPlayer() throws Exception
+    {
+        LeviathanPlugin plugin = new LeviathanPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(500);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", new LeviathanConfig() {});
+        setField(plugin, "inLeviathanArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        NPC leviathan = mock(NPC.class);
+        when(leviathan.getId()).thenReturn(NpcID.LEVIATHAN);
+        when(leviathan.getAnimation()).thenReturn(-1);
+        setField(plugin, "leviathanNpc", leviathan);
+        net.runelite.api.WorldView wv = mock(net.runelite.api.WorldView.class);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<net.runelite.api.GraphicsObject> emptyGfx = mock(net.runelite.api.Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> emptyProjectiles = mock(net.runelite.api.Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+        plugin.offensivePrayerSelector = mode -> Rs2PrayerEnum.RIGOUR;
+
+        Projectile rangedOrb = mock(Projectile.class);
+        when(rangedOrb.getId()).thenReturn(SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_RANGED_01);
+        when(rangedOrb.getRemainingCycles()).thenReturn(45);
+        ProjectileMoved pmRange = new ProjectileMoved();
+        pmRange.setProjectile(rangedOrb);
+
+        // Duplicate client-cycle ProjectileMoved for the same orb toggles only once
+        plugin.onProjectileMoved(pmRange);
+        plugin.onProjectileMoved(pmRange);
+        assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_RANGE), toggles);
+
+        // Closer magic orb on the same tick switches immediately to PROTECT_MAGIC
+        Projectile magicOrb = mock(Projectile.class);
+        when(magicOrb.getId()).thenReturn(SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_MAGIC_01);
+        when(magicOrb.getRemainingCycles()).thenReturn(15);
+        ProjectileMoved pmMagic = new ProjectileMoved();
+        pmMagic.setProjectile(magicOrb);
+        plugin.onProjectileMoved(pmMagic);
+        assertEquals(Arrays.asList(Rs2PrayerEnum.PROTECT_RANGE, Rs2PrayerEnum.PROTECT_MAGIC), toggles);
+
+        // Dead player suppresses toggles
+        toggles.clear();
+        when(local.isDead()).thenReturn(true);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        plugin.onGameTick(new GameTick());
+        assertTrue(toggles.isEmpty());
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception
+    {
+        Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(target, value);
     }
 }

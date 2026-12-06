@@ -9,18 +9,19 @@ Helper plugins keep movement, positioning, target selection, eating, and banking
 Helper plugins react instantaneously inside `@Subscribe onGameTick`, `onPlayerSpawned`, or `onAnimationChanged` callbacks—all of which execute on RuneLite's **Client Thread**.
 
 - **NEVER** call `Rs2Inventory.interact(...)` or `Rs2Magic.cast(...)` on the client thread: they call `Rs2Tab.switchTo(...)` which invokes `Global.sleepUntil(...)`, causing client-thread blocking errors or freezing the client.
-- **Instead**, either invoke the target widget directly via `Microbot.doInvoke(new NewMenuEntry()..., bounds)` with `MenuAction.CC_OP` (which works regardless of which side-panel tab is currently open), or call the non-blocking single-argument `Rs2Prayer.toggle(Rs2PrayerEnum)`.
+- **Instead**, either invoke the target widget directly via `Microbot.doInvokeQuick(new NewMenuEntry()..., bounds)` with `MenuAction.CC_OP` (which works regardless of which side-panel tab is currently open), or route prayer toggles through [`HelperPrayerDebouncer`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/helpercommon/HelperPrayerDebouncer.java) (which invokes single-argument `Rs2Prayer.toggle(Rs2PrayerEnum)` with per-tick and 650ms cooldown guards).
+- **`Microbot.doInvokeQuick(...)` vs. `Microbot.doInvoke(...)`**: `Microbot.doInvoke(...)` calls `VirtualMouse.click(..., quick=false)`, which triggers `VirtualMouse.shouldMoveNaturally(...)` and hijacks the player's real cursor toward the target widget. Always use `Microbot.doInvokeQuick(...)` in helper micro-assists so the player's mouse cursor is never stolen mid-fight.
 
 ---
 
 ## Pattern 1: Client-Thread-Safe Auto-Prayer Switching
 
-Used in [`BloodMoonRisesPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/bloodmoonrises/BloodMoonRisesPlugin.java#L3019-L3041), [`TormentedDemonPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/tormenteddemons/TormentedDemonPlugin.java), [`SpindelPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/spindel/SpindelPlugin.java), and [`WgsPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/wgs/WgsPlugin.java):
+All combat helper plugins route overhead and offensive prayer toggles through [`HelperPrayerDebouncer`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/helpercommon/HelperPrayerDebouncer.java) (including [`BloodMoonRisesPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/bloodmoonrises/BloodMoonRisesPlugin.java), [`TormentedDemonPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/tormenteddemons/TormentedDemonPlugin.java), [`SpindelPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/spindel/SpindelPlugin.java), [`WgsPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/wgs/WgsPlugin.java), [`VardorvisPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/vardorvis/VardorvisPlugin.java), [`LeviathanPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/leviathan/LeviathanPlugin.java), [`DukeSucellusPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/dukesucellus/DukeSucellusPlugin.java), [`WhispererPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/whisperer/WhispererPlugin.java), and [`MuspahPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/muspah/MuspahPlugin.java)):
 
 - **NEVER** call raw `Rs2Prayer.toggle(...)` directly from `onProjectileMoved`, `onAnimationChanged`, or `onGameTick` without debouncing. `ProjectileMoved` fires every client cycle while an actor-targeted projectile is in flight, and `Rs2Prayer.toggle` is an asynchronous blind toggle that cancels itself out and hijacks `Microbot.targetMenu` if queued multiple times before the next server tick.
 - Always route prayer toggles (and post-kill `disableActivePrayers`) through [`HelperPrayerDebouncer`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/helpercommon/HelperPrayerDebouncer.java), which enforces per-prayer tick + 650ms cooldowns (`DEFAULT_SAME_PRAYER_COOLDOWN_MS = 650L`) while allowing immediate switches to a *different* prayer or direction (`on` vs `off`).
 - Always guard with `HelperPrayerDebouncer.isPlayerAlive(client)` (local player non-null, `!isDead()`, and `Skill.HITPOINTS > 0`), `client.getBoostedSkillLevel(Skill.PRAYER) > 0`, and `client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()`.
-- Deduplicate `onProjectileMoved` with an `IdentityHashMap`-backed `handledProjectiles` set: remove/ignore projectiles with `getRemainingCycles() <= 0`, return early if `!handledProjectiles.add(projectile)`, clear on `reset()` / `GameState.LOADING`, and prune `p == null || p.getRemainingCycles() <= 0` in `onGameTick()`.
+- Deduplicate `onProjectileMoved` with [`HelperProjectileTracker`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/helpercommon/HelperProjectileTracker.java) (`IdentityHashMap`-backed): call `projectileTracker.markHandledIfNew(projectile)` (which ignores/removes `remainingCycles <= 0`), call `projectileTracker.clear()` on `reset()` / `GameState.LOADING`, and call `projectileTracker.pruneExpired()` in `onGameTick()`.
 - Provide clear config toggles:
   - `autoSwitchPrayers()` (overhead protection)
   - `autoOffensivePrayer()` (e.g., `Rs2Prayer.getBestRangePrayer()`)
@@ -41,6 +42,12 @@ if (targetRs2Prayer != null
 }
 ```
 
+### Pray-Off / Prayer-Punishing Phase Pattern
+
+Some boss phases punish active prayers with heavy damage or healing (e.g., Wyrd screech / blood pools, Venator roar, Drakan Phase 3 lightning/blood pools):
+- **Immediate Shutoff on Trigger**: Call `prayerDebouncer.disableActivePrayers(client, tick)` (or `disableActiveOverheadPrayers(client, tick)` when offensive prayers remain allowed) immediately inside the `onAnimationChanged`, `onGraphicChanged`, `onGameObjectSpawned`, or `onSoundEffectPlayed` handler—do not wait for the next `GameTick`.
+- **Suppress Until Live Hazards Clear**: Never release pray-off suppression on a fixed tick timer alone. Keep `isPrayOffPhaseActive()` true as long as any punishing floor `GameObject`, hazard `NPC`, or active spotanim remains in the scene, so prayers stay off for the entire hazard window and re-enable on the first safe tick afterward.
+
 ---
 
 ## Pattern 2: Client-Thread-Safe Arceuus Thrall Summoning
@@ -54,7 +61,7 @@ Used in [`MuspahPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/n
    - `Rs2Inventory.hasItem(ItemID.BOOK_OF_THE_DEAD) || Rs2Equipment.isWearing(ItemID.BOOK_OF_THE_DEAD)`
    - Enforce a 3-tick recast debounce (`THRALL_RECAST_DEBOUNCE_TICKS = 3`) and skip untargetable boss phases (e.g., `MuspahForm.TELEPORTING`).
 2. Resolve the highest unlocked tier (`GREATER` -> `SUPERIOR` -> `LESSER`) checking boosted Magic level, Prayer cost (`6` / `4` / `2`), and `Rs2Magic::hasRequiredRunes`.
-3. Cast via `Microbot.doInvoke` with `MenuAction.CC_OP` (no tab switch):
+3. Cast via `HelperClientInvoker.invokeSpellWidget(client, componentId, targetThrall.getName())` (or `Microbot.doInvokeQuick` with `MenuAction.CC_OP` — no tab switch, no cursor hijack):
 
 ```java
 int componentId = thrallToComponentId(targetThrall); // e.g., InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON
@@ -65,7 +72,7 @@ if (spellWidget != null && spellWidget.getBounds() != null
     bounds = spellWidget.getBounds();
 }
 
-Microbot.doInvoke(
+Microbot.doInvokeQuick(
         new NewMenuEntry()
                 .option("Cast")
                 .target("<col=00ff00>" + targetThrall.getName() + "</col>")
@@ -87,14 +94,14 @@ Used in `SpindelPlugin` and [`WildySlayerPlugin`](file:///c:/DEV/Microbot/runeli
 1. Subscribe to **both** `@Subscribe onPlayerSpawned(PlayerSpawned)` (same-tick reaction) and `@Subscribe onGameTick(GameTick)`.
 2. Check Wilderness status & level (`InterfaceID.PvpIcons.WILDERNESSLEVEL` text with `Rs2Pvp.getWildernessLevelFrom(worldPoint)` fallback) and ensure `!isTeleblocked()` (`client.getVarbitValue(VarbitID.TELEBLOCK_CYCLES) == 0`).
 3. Evaluate threat players via combat bracket math (accounting for `localWildernessLevel`, `otherWildernessLevel`, PvP worlds `+15`, and `ignoreFriendsAndClan`).
-4. Locate `ItemID.MM2_ROYAL_SEED_POD` in `InventoryID.INVENTORY` and invoke `"Commune"` directly on `InterfaceID.Inventory.ITEMS` with a 3-tick cooldown:
+4. Locate `ItemID.MM2_ROYAL_SEED_POD` in `InventoryID.INV` and invoke `"Commune"` directly on `InterfaceID.Inventory.ITEMS` with a 3-tick cooldown via `HelperClientInvoker.invokeInventoryAction(client, podSlot, ItemID.MM2_ROYAL_SEED_POD, "Commune", "<col=ff9040>Royal seed pod</col>", 2)` (or `Microbot.doInvokeQuick`):
 
 ```java
 int identifier = 2; // Standard CC_OP identifier for iop1 ("Commune") on InterfaceID.Inventory.ITEMS
 Widget invWidget = client.getWidget(InterfaceID.Inventory.ITEMS);
 // Optionally scan podWidget.getActions() for "Commune" -> identifier = idx + 1;
 
-Microbot.doInvoke(
+Microbot.doInvokeQuick(
         new NewMenuEntry()
                 .option("Commune")
                 .target("<col=ff9040>Royal seed pod</col>")
@@ -139,7 +146,18 @@ Used in [`WgsPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/
   - `MELEE` -> `Rs2Prayer.getBestMeleePrayer()` (Piety -> Chivalry -> Ultimate Strength)
   - `RANGED` -> `Rs2Prayer.getBestRangePrayer()` (Rigour -> Eagle Eye)
   - `MAGIC` -> `Rs2Prayer.getBestMagePrayer()` (Augury -> Mystic Might)
-- Toggle using single-argument `Rs2Prayer.toggle(targetRs2Prayer)` only while in active combat, guarding `client.getBoostedSkillLevel(Skill.PRAYER) > 0`, `client.getRealSkillLevel(Skill.PRAYER) >= target.getLevel()`, and `!client.isPrayerActive(prayer)`.
+- Route offensive prayer toggles through `HelperPrayerDebouncer` only while in active combat, guarding `HelperPrayerDebouncer.isPlayerAlive(client)`, `client.getBoostedSkillLevel(Skill.PRAYER) > 0`, and `client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()`:
+
+```java
+if (HelperPrayerDebouncer.isPlayerAlive(client)
+        && client.getBoostedSkillLevel(Skill.PRAYER) > 0
+        && targetOffensive != null
+        && client.getRealSkillLevel(Skill.PRAYER) >= targetOffensive.getLevel()) {
+    boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOffensive);
+    int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+    prayerDebouncer.tryToggle(targetOffensive, true, active, tick);
+}
+```
 
 ---
 
@@ -185,3 +203,14 @@ Used in [`TormentedDemonPlugin`](file:///c:/DEV/Microbot/runelite-client/src/mai
 - Derive the equip verb (`"Wear"`, `"Wield"`, `"Equip"`) and `identifier` dynamically from `widgetActions` (`idx + 1`) or `ItemComposition.getInventoryActions()` (`idx + 2`) rather than hardcoding `"Wear"` or `"Wield"`.
 - Sort offhand items (defenders/shields/wards) **after** main-hand weapons so 1H + offhand switches cleanly out of 2H weapons, and block 2H equips with a HUD warning when `wearingWeapon && wearingOffhand && emptyInventorySlots == 0`.
 - Debounce same-style retries (`>= 2` ticks and `>= 1000ms`) while allowing immediate dispatches when the boss switches to a different style, and defer switching when holding an active Punish or Special Attack weapon during Shield-Down / 100% accuracy windows.
+
+---
+
+## Pattern 10: Hover-Gated Semi-Auto Skilling & Humanized Click Profiles
+
+Used in [`ArdyKnightPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/ardyknight/ArdyKnightPlugin.java) and [`ArdyKnightDecisionEngine`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/ardyknight/ArdyKnightDecisionEngine.java) when the user explicitly asks for hover-activated mass clicking and maintenance assists:
+
+- **Real Mouse Hover Tracking**: Never read `client.getMouseCanvasPosition()` for hover gating, because synthetic `Microbot.doInvokeQuick` clicks overwrite the client's tracked mouse coordinates. Attach AWT `MouseListener` / `MouseMotionListener` / `FocusListener` directly on `client.getCanvas()`, ignore any event where `BotEventGuard.isSynthetic()` is true, and convert coordinates via `StretchMapper.toCanvas(event.getX(), event.getY())`.
+- **Strict Pause Gates**: Immediately halt mass clicking when the real cursor leaves the target's clickbox/bounds, leaves the canvas, loses window focus, or when a blocking UI (Bank, Grand Exchange, Chatbox dialog, right-click menu, or spell/item target cursor) is open.
+- **Stun & Maintenance Assist Separation**: Detect stun via `localPlayer.hasSpotAnim(SpotanimID.STUNNED_THIEVING)` (`245`). Pause pickpocket/skilling clicks while stunned, while still allowing configured client-thread-safe maintenance actions (opening coin pouches, eating food, equipping a fresh Dodgy necklace, or recasting Shadow Veil) via `Microbot.doInvokeQuick(...)`.
+- **Humanized Click Timing**: Avoid fixed uniform timers. Sample inter-click delays using a bounded Gaussian around a user-calibrated target mean and standard deviation (`mean + rng.nextGaussian() * sigma`), adding subtle rhythm drift and occasional ~4% micro-hesitation pauses (e.g., `225-290ms`) derived from user click recordings when provided.

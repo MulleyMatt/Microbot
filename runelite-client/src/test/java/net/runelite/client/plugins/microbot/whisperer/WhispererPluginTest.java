@@ -6,8 +6,13 @@ import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
+import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
+import net.runelite.api.Skill;
 import net.runelite.api.SpriteID;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID1;
@@ -28,9 +33,11 @@ import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -267,6 +274,58 @@ public class WhispererPluginTest
         stopCaptor.getValue().run();
         verify(bankInterface).destroy();
         verify(geInterface).destroy();
+    }
+
+    @Test
+    public void testAutoPrayerDebouncesVolleyAndSkipsDeadPlayer() throws Exception
+    {
+        WhispererPlugin plugin = new WhispererPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(600);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", new WhispererConfig() {});
+        setField(plugin, "inWhispererArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+        plugin.offensivePrayerSelector = mode -> Rs2PrayerEnum.AUGURY;
+
+        Projectile magicOrb = mock(Projectile.class);
+        when(magicOrb.getId()).thenReturn(SpotanimID.PROJ_WHISPERER_01_MAGIC_01);
+        when(magicOrb.getRemainingCycles()).thenReturn(40);
+        ProjectileMoved pm = new ProjectileMoved();
+        pm.setProjectile(magicOrb);
+
+        plugin.onProjectileMoved(pm);
+        plugin.onProjectileMoved(pm);
+        assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_MAGIC), toggles);
+
+        // Closer ranged orb switches immediately to PROTECT_RANGE on the same tick
+        Projectile rangedOrb = mock(Projectile.class);
+        when(rangedOrb.getId()).thenReturn(SpotanimID.PROJ_WHISPERER_01_RANGED_01);
+        when(rangedOrb.getRemainingCycles()).thenReturn(15);
+        ProjectileMoved pmRange = new ProjectileMoved();
+        pmRange.setProjectile(rangedOrb);
+        plugin.onProjectileMoved(pmRange);
+        assertEquals(Arrays.asList(Rs2PrayerEnum.PROTECT_MAGIC, Rs2PrayerEnum.PROTECT_RANGE), toggles);
+
+        // Dead player suppresses prayer toggles
+        toggles.clear();
+        when(local.isDead()).thenReturn(true);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        plugin.onGameTick(new GameTick());
+        assertTrue(toggles.isEmpty());
     }
 
     private static void setField(Object target, String name, Object value) throws Exception

@@ -1,9 +1,15 @@
 package net.runelite.client.plugins.microbot.muspah;
 
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.NPC;
 import net.runelite.api.NpcID;
+import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Skill;
 import net.runelite.api.SpriteID;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.GameTick;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.client.plugins.microbot.muspah.overlays.MuspahPrayerHelperOverlay;
@@ -14,15 +20,21 @@ import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class MuspahPluginTest
 {
@@ -230,5 +242,75 @@ public class MuspahPluginTest
         assertFalse(MuspahPlugin.shouldTriggerLowPrayerAlert(false, MuspahForm.RANGED, false, 10, 10, 20, -8));
         assertFalse(MuspahPlugin.shouldTriggerLowPrayerAlert(true, null, false, 10, 10, 20, -8));
         assertFalse(MuspahPlugin.shouldTriggerLowPrayerAlert(true, MuspahForm.RANGED, true, 10, 10, 20, -8));
+    }
+
+    @Test
+    public void testAutoPrayerDebouncesDuplicatesAndSkipsDeadPlayer() throws Exception
+    {
+        MuspahPlugin plugin = new MuspahPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(local.getWorldLocation()).thenReturn(new WorldPoint(2850, 4250, 0));
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(800);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(74);
+
+        NPC muspah = mock(NPC.class);
+        when(muspah.getId()).thenReturn(NpcID.PHANTOM_MUSPAH);
+        when(muspah.isDead()).thenReturn(false);
+        when(muspah.getAnimation()).thenReturn(-1);
+        when(muspah.getWorldLocation()).thenReturn(new WorldPoint(2855, 4255, 0));
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", new MuspahConfig() {
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return true;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return true;
+            }
+        });
+        setField(plugin, "muspahNpc", muspah);
+        setField(plugin, "currentForm", MuspahForm.RANGED);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+        plugin.offensivePrayerSelector = () -> Rs2PrayerEnum.RIGOUR;
+
+        plugin.onGameTick(new GameTick());
+        assertEquals(Arrays.asList(Rs2PrayerEnum.PROTECT_RANGE, Rs2PrayerEnum.RIGOUR), toggles);
+
+        // Next tick within 650ms does not duplicate toggle
+        nowMs.addAndGet(100L);
+        when(client.getTickCount()).thenReturn(801);
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, toggles.size());
+
+        // Dead player suppresses prayer toggles
+        toggles.clear();
+        nowMs.addAndGet(1_000L);
+        when(client.getTickCount()).thenReturn(805);
+        when(local.isDead()).thenReturn(true);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        plugin.onGameTick(new GameTick());
+        assertTrue(toggles.isEmpty());
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception
+    {
+        Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(target, value);
     }
 }

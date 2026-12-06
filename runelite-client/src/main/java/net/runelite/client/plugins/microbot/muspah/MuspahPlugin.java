@@ -38,6 +38,7 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.muspah.overlays.MuspahFlashOverlay;
 import net.runelite.client.plugins.microbot.muspah.overlays.MuspahInstanceTimerOverlay;
 import net.runelite.client.plugins.microbot.muspah.overlays.MuspahPhaseOverlay;
@@ -69,6 +70,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @PluginDescriptor(
@@ -195,6 +197,14 @@ public class MuspahPlugin extends Plugin
     @Getter
     private int lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
 
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    Supplier<Rs2PrayerEnum> offensivePrayerSelector = Rs2Prayer::getBestRangePrayer;
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
+
     @Provides
     MuspahConfig provideConfig(ConfigManager configManager)
     {
@@ -243,6 +253,7 @@ public class MuspahPlugin extends Plugin
         spikeWarningTiles.clear();
         shadowOrbs.clear();
         postKillPrayerReminder = false;
+        prayerDebouncer.reset();
         if (instanceTimerOverlay != null)
         {
             instanceTimerOverlay.resetTimer();
@@ -259,6 +270,7 @@ public class MuspahPlugin extends Plugin
         }
         else if (state == GameState.LOADING)
         {
+            prayerDebouncer.reset();
             stationarySpikes.clear();
             preSpikes.clear();
             homingSpikes.clear();
@@ -864,8 +876,7 @@ public class MuspahPlugin extends Plugin
     }
 
     /**
-     * Non-blocking client-thread safe prayer switcher.
-     * Uses Rs2Prayer.toggle(Rs2PrayerEnum) (single-arg overload without sleepUntil) only when the prayer state differs.
+     * Non-blocking client-thread safe prayer switcher routed through {@link HelperPrayerDebouncer}.
      */
     private void handleAutoPrayers()
     {
@@ -877,10 +888,12 @@ public class MuspahPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
+
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
 
         if (config.autoSwitchPrayers())
         {
@@ -892,19 +905,20 @@ public class MuspahPlugin extends Plugin
             );
             Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
             if (targetRs2Prayer != null
-                    && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()
-                    && !client.isPrayerActive(targetOverhead))
+                    && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
             {
-                Rs2Prayer.toggle(targetRs2Prayer);
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, targetRs2Prayer);
+                prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
             }
         }
 
         if (config.autoOffensivePrayer())
         {
-            Rs2PrayerEnum bestRangePrayer = Rs2Prayer.getBestRangePrayer();
-            if (bestRangePrayer != null && !Rs2Prayer.isPrayerActive(bestRangePrayer))
+            Rs2PrayerEnum bestRangePrayer = offensivePrayerSelector.get();
+            if (bestRangePrayer != null && client.getRealSkillLevel(Skill.PRAYER) >= bestRangePrayer.getLevel())
             {
-                Rs2Prayer.toggle(bestRangePrayer);
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, bestRangePrayer);
+                prayerDebouncer.tryToggle(bestRangePrayer, true, active, tick);
             }
         }
     }
@@ -920,13 +934,8 @@ public class MuspahPlugin extends Plugin
             return;
         }
 
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
         postKillPrayerReminder = false;
     }
 

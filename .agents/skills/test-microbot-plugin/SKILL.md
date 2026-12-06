@@ -24,7 +24,7 @@ Use this skill to quickly verify and debug plugin logic (supply math, state tran
 
 ### Run All Custom Helper Plugins & UI Tests Together
 ```powershell
-.\gradlew.bat :client:runUnitTests --tests "net.runelite.client.plugins.microbot.ui.MicrobotPluginListPanelModeTest" --tests "net.runelite.client.plugins.microbot.herbrun.*" --tests "net.runelite.client.plugins.microbot.redwood.*" --tests "net.runelite.client.plugins.microbot.muspah.*" --tests "net.runelite.client.plugins.microbot.mta.*" --tests "net.runelite.client.plugins.microbot.spindel.*" --tests "net.runelite.client.plugins.microbot.wildyslayer.*" --tests "net.runelite.client.plugins.microbot.barbarianfishing.*" --tests "net.runelite.client.plugins.microbot.cachewarningfilter.*"
+.\gradlew.bat :client:runUnitTests --tests "net.runelite.client.plugins.microbot.ui.MicrobotPluginListPanelModeTest" --tests "net.runelite.client.plugins.microbot.ui.MicrobotPluginListPanelTest" --tests "net.runelite.client.plugins.microbot.helpercommon.*" --tests "net.runelite.client.plugins.microbot.herbrun.*" --tests "net.runelite.client.plugins.microbot.redwood.*" --tests "net.runelite.client.plugins.microbot.muspah.*" --tests "net.runelite.client.plugins.microbot.mta.*" --tests "net.runelite.client.plugins.microbot.spindel.*" --tests "net.runelite.client.plugins.microbot.wildyslayer.*" --tests "net.runelite.client.plugins.microbot.barbarianfishing.*" --tests "net.runelite.client.plugins.microbot.cachewarningfilter.*" --tests "net.runelite.client.plugins.microbot.wgs.*" --tests "net.runelite.client.plugins.microbot.tormenteddemons.*" --tests "net.runelite.client.plugins.microbot.vardorvis.*" --tests "net.runelite.client.plugins.microbot.leviathan.*" --tests "net.runelite.client.plugins.microbot.dukesucellus.*" --tests "net.runelite.client.plugins.microbot.whisperer.*" --tests "net.runelite.client.plugins.microbot.bloodmoonrises.*" --tests "net.runelite.client.plugins.microbot.ardyknight.*"
 ```
 
 ### Run a Single Test Method
@@ -54,9 +54,9 @@ Use Mockito to simulate game containers without needing a live game instance:
 
 ```java
 import net.runelite.api.Client;
-import net.runelite.api.InventoryID;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.gameval.InventoryID;
 import org.junit.Test;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
@@ -68,7 +68,7 @@ public class MyPluginSupplyTest {
         Client client = mock(Client.class);
         ItemContainer inventory = mock(ItemContainer.class);
         
-        when(client.getItemContainer(InventoryID.INVENTORY)).thenReturn(inventory);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
         when(inventory.count(1234)).thenReturn(2);
 
         // Execute supply calculator logic
@@ -117,6 +117,36 @@ assertTrue(WildySlayerPlugin.isThreatPlayer(
 assertFalse(WildySlayerPlugin.shouldTriggerSeedPod(
         true, true, 31, 30, false, true, 10, 0)); // Above wildy 30
 ```
+
+### D. Lifecycle Client-Thread Deferral Smoke Test
+Every plugin using `bankInterface`, `geInterface`, or `client.clearHintArrow()` must have a test modeled on `WhispererPluginTest.testMagicWeaponNameAndClientThreadLifecycleDeferral` verifying that `startUp()` and `shutDown()` never call `.init()`, `.destroy()`, or `.clearHintArrow()` synchronously, and execute them only when the captured `clientThread.invokeLater(Runnable)` runs:
+
+```java
+plugin.startUp();
+verify(bankInterface, never()).init();
+verify(geInterface, never()).init();
+
+ArgumentCaptor<Runnable> startCaptor = ArgumentCaptor.forClass(Runnable.class);
+verify(clientThread).invokeLater(startCaptor.capture());
+startCaptor.getValue().run();
+verify(bankInterface).init();
+verify(geInterface).init();
+
+plugin.shutDown();
+verify(bankInterface, never()).destroy();
+verify(geInterface, never()).destroy();
+
+ArgumentCaptor<Runnable> stopCaptor = ArgumentCaptor.forClass(Runnable.class);
+verify(clientThread, times(2)).invokeLater(stopCaptor.capture());
+stopCaptor.getValue().run();
+verify(bankInterface).destroy();
+verify(geInterface).destroy();
+```
+
+### E. RuneLite Mocking Pitfalls & Standard Test Seams
+- **RuneLite `Deque`, not `java.util.Deque`**: `WorldView.getProjectiles()`, `WorldView.getGraphicsObjects()`, and `Tile.getGroundItems()` return `net.runelite.api.Deque<T>`, not `java.util.Deque<T>`. Stub scene objects via `WorldView` + `Scene.getTiles()` -> `Tile.getGameObjects()` rather than guessing `IndexedObjectSet` methods.
+- **`HelperPrayerDebouncer.isPlayerAlive(client)`**: Tests exercising prayer toggles must stub `client.getLocalPlayer()` (non-null, `isDead() == false`) and `when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99)` alongside `Skill.PRAYER`.
+- **Standard Injectable Seams**: Expose package-private `getPrayerDebouncer()` (using `setToggleActionForTest(...)` and `setClockForTest(...)`) and a package-private `Function<CombatStyle, Rs2PrayerEnum> offensivePrayerSelector` (defaulting to `Rs2Prayer::getBestMeleePrayer` etc.) so unit tests run without static `Microbot.setClient(...)` state.
 
 ---
 

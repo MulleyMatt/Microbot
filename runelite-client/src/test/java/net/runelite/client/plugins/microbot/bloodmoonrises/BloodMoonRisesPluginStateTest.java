@@ -371,6 +371,7 @@ public class BloodMoonRisesPluginStateTest
 
         when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
         when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
         when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
         when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(77);
         when(client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
@@ -701,6 +702,7 @@ public class BloodMoonRisesPluginStateTest
         when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
         when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
         when(client.getGameCycle()).thenAnswer(inv -> gameCycle.get());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
         when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
         when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
         when(client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
@@ -974,7 +976,10 @@ public class BloodMoonRisesPluginStateTest
 
         when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
         when(client.getTickCount()).thenReturn(50);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
         when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        Player local = mock(Player.class);
+        when(client.getLocalPlayer()).thenReturn(local);
         when(client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
                 .thenAnswer(inv -> activePrayers.contains(Rs2PrayerEnum.PROTECT_MELEE));
         when(client.isPrayerActive(Prayer.PIETY))
@@ -1006,6 +1011,31 @@ public class BloodMoonRisesPluginStateTest
         {
             assertFalse("Blood pool tile should be tracked", plugin.getWyrdBloodPools().isEmpty());
         }
+    }
+
+    @Test
+    public void testDeadPlayerSuppressesAutoPrayerToggles() throws Exception
+    {
+        BloodMoonRisesPlugin plugin = new BloodMoonRisesPlugin();
+        Client client = mock(Client.class);
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", new BloodMoonRisesConfig() {});
+        injectField(plugin, "activeEncounter", BloodMoonRisesEncounter.WYRD_FIGHT);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        plugin.prayerToggleAction = toggles::add;
+
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(true);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(120);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(77);
+
+        plugin.onGameTick(new GameTick());
+        assertTrue("Dead player must not queue prayer toggles", toggles.isEmpty());
     }
 
     private static void injectField(Object target, String fieldName, Object value) throws Exception

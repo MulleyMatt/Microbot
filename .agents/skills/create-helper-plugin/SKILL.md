@@ -1,7 +1,7 @@
 ---
 name: create-helper-plugin
 description: >-
-  Guides the creation of interactive helper and overlay plugins in Microbot (for PvM, skilling, supply prep, Grand Exchange quick-filters, Bank filtering, and optional client-thread-safe micro-assists like auto-prayer, auto-thrall, anti-PK seed pod, and left-click menu swaps) where the player retains manual control over movement, combat, and core actions. Use whenever asked to create a helper, guide, or overlay plugin.
+  Guides the creation of interactive helper and overlay plugins in Microbot (for PvM, skilling, supply prep, Grand Exchange quick-filters, Bank filtering, and optional client-thread-safe micro-assists like debounced auto-prayer, auto gear switching, auto-thrall, anti-PK seed pod, left-click menu swaps, and explicitly requested hover-gated skilling assists) where the player retains manual control over movement, combat, and core actions. Use whenever asked to create a helper, guide, or overlay plugin.
 ---
 
 # Create Helper Plugin Skill (Interactive Guide & Micro-Assists)
@@ -15,9 +15,9 @@ These plugins eliminate cognitive load—guiding the player on what supplies to 
 ## 1. Non-Negotiable Core Rules
 
 1. **Manual Core Control + Opt-In Micro-Assists**:
-   - **NEVER** build full-script botting loops: no `Rs2Walker.walkTo(...)`, no automated combat/skilling interaction loops (`Rs2GameObject.interact(...)`, `Rs2Npc.interact(...)`), and no automated GE offers (`Rs2GrandExchange.buyItem(...)`).
-   - **Opt-In Micro-Assist Toggles (Allowed when requested)**: Plugins may include configurable toggles for **Auto-Switch Prayers** (`Rs2Prayer.toggle(Rs2PrayerEnum)`), **Auto-Cast Thralls** (`MenuAction.CC_OP`), **Anti-PK Auto Royal Seed Pod** (`MenuAction.CC_OP` on `InterfaceID.Inventory.ITEMS`), and **Left-Click Menu Entry Swaps** (`@Subscribe(priority = -1) onPostMenuSort`).
-   - **NEVER** call `Rs2Inventory.interact(...)` or `Rs2Magic.cast(...)` on the client thread — they switch tabs and call `sleepUntil(...)`, freezing or throwing on the client thread. Use direct `MenuAction.CC_OP` via `Microbot.doInvoke(...)` instead (see [`micro-assists-and-menu-swaps.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/micro-assists-and-menu-swaps.md)).
+   - **NEVER** build unrequested full-script botting loops: no `Rs2Walker.walkTo(...)`, no automated `Rs2GameObject.interact(...)` / `Rs2Npc.interact(...)` loops, and no automated GE offers (`Rs2GrandExchange.buyItem(...)`).
+   - **Opt-In Micro-Assist Toggles (Allowed when requested)**: Plugins may include configurable toggles for **Auto-Switch Prayers** (always routed through `HelperPrayerDebouncer` — never call raw `Rs2Prayer.toggle(...)` directly without debouncing), **Auto Gear Switching** (`MenuAction.CC_OP` via `Microbot.doInvokeQuick(...)`), **Auto-Cast Thralls** (`MenuAction.CC_OP` via `Microbot.doInvokeQuick(...)`), **Anti-PK Auto Royal Seed Pod** (`MenuAction.CC_OP` on `InterfaceID.Inventory.ITEMS` via `Microbot.doInvokeQuick(...)`), **Left-Click Menu Entry Swaps** (`@Subscribe(priority = -1) onPostMenuSort`), and explicitly user-requested **Hover-Gated Semi-Auto Skilling** assists (strictly gated on real mouse hover over the target and immediately halting on mouse-leave or focus-loss).
+   - **NEVER** call `Rs2Inventory.interact(...)`, `Rs2Inventory.wear(...)`, `Rs2Inventory.wield(...)`, or `Rs2Magic.cast(...)` on the client thread — they switch tabs and call `sleepUntil(...)`, freezing or throwing on the client thread. Use direct `MenuAction.CC_OP` via `Microbot.doInvokeQuick(...)` instead (`Microbot.doInvoke(...)` triggers `VirtualMouse` natural cursor travel and can steal mouse control; see [`micro-assists-and-menu-swaps.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/micro-assists-and-menu-swaps.md)).
 2. **Microbot Code Standards**:
    - Never instantiate caches or queryables directly — always use `Microbot.getRs2XxxCache().query()` or `.getStream()`.
    - Never block or sleep on the client thread.
@@ -33,7 +33,7 @@ These plugins eliminate cognitive load—guiding the player on what supplies to 
 
 ## 2. Standard Architecture & Shared `helpercommon`
 
-Use the shared utilities in `net.runelite.client.plugins.microbot.helpercommon` (`HelperBankFilterBar`, `HelperGrandExchangeFilterBar`, `HelperButtonSlotAllocator`, `HelperRunePouchUtil`, `HelperOverlayUtils`) instead of duplicating Bank/GE/drawing/rune-pouch boilerplate in every new plugin.
+Use the shared utilities in `net.runelite.client.plugins.microbot.helpercommon` (`HelperBankFilterBar`, `HelperGrandExchangeFilterBar`, `HelperButtonSlotAllocator`, `HelperRunePouchUtil`, `HelperOverlayUtils`, `HelperPrayerDebouncer`, `HelperProjectileTracker`, `HelperClientInvoker`) instead of duplicating Bank/GE/drawing/rune-pouch/prayer-debounce/projectile-dedup/CC_OP boilerplate in every new plugin.
 
 ### Boss & Multi-Overlay Plugin Layout (Recommended for PvM Helpers)
 ```
@@ -56,12 +56,16 @@ net.runelite.client.plugins.microbot.<feature>/
 ### Simple Skilling / Prep Helper Layout
 For smaller skilling helpers without boss prayer boxes or arena solvers, place `<Feature>Overlay.java`, `<Feature>SceneOverlay.java`, `<Feature>InventoryOverlay.java`, and `<Feature>FlashOverlay.java` directly under `net.runelite.client.plugins.microbot.<feature>/`.
 
+### Multi-Encounter Modularization Guideline
+When a quest or multi-boss helper covers **3 or more distinct boss encounters** or the main `<Feature>Plugin.java` file exceeds **~1,500 lines**, split encounter-specific state, projectile/spotanim tracking, and safe-tile calculation into package-private per-encounter handler classes (e.g., `<Boss>Handler.java`) rather than packing every encounter into one monolith `<Feature>Plugin.java` file. Keep `<Feature>Plugin.java` as a thin RuneLite event router delegating to the active encounter handler.
+
 ---
 
 ## 3. Reusable Templates
 
 Production-ready templates are located in `templates/`:
 
+- [`PluginSkeletonTemplate.java`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/templates/PluginSkeletonTemplate.java): Safe main plugin skeleton with `"user"` tag, `clientThread.invokeLater` lifecycle deferral in `startUp()`/`shutDown()`, `HelperPrayerDebouncer` wiring, and client-thread equipment caching.
 - [`GrandExchangeSearchFilterTemplate.java`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/templates/GrandExchangeSearchFilterTemplate.java): Thin wrapper over `HelperGrandExchangeFilterBar` (CS2-safe + dynamic non-overlapping button slot).
 - [`BankFilterTemplate.java`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/templates/BankFilterTemplate.java): Thin wrapper over `HelperBankFilterBar` (native CS2 filtering, canonicalization, live refresh, dynamic button slot).
 - [`SupplyCalculatorTemplate.java`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/templates/SupplyCalculatorTemplate.java): Missing item math across Inventory, Equipment, `HelperRunePouchUtil`, and `Rs2Bank.hasBankMirrorSnapshot()`.
@@ -85,30 +89,42 @@ When implementing advanced features, consult the dedicated guides in `references
 - [Bank Filtering Guide](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/bank-filtering.md): Scripts 276, 277, 279, `ScriptCallbackEvent` priority `-1`, live refresh, and button slot registry.
 - [Alerts & Sound Guide](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/alerts-and-sound.md): `Rs2SoundAlert` utility, sound debouncing, boss alert restraint, and sinusoidal screen pulse formulas.
 - [State Machines & Step Tracking](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/state-machines.md): Multi-signal transitions, animation flicker debouncing, optional consumables, and region checks vs cached widgets.
-- [Game Entities & Domain Gotchas](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/game-entities-and-gotchas.md): Verified object/NPC/item/animation/spotanim IDs (Redwoods, Farming, Muspah, MTA, Spindel, Barbarian Fishing, Wildy Slayer, WGS, Vardorvis) and chat filtering.
+- [Game Entities & Domain Gotchas](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/game-entities-and-gotchas.md): Verified object/NPC/item/animation/spotanim IDs (Redwoods, Farming, Muspah, MTA, Spindel, Barbarian Fishing, Wildy Slayer, WGS, Vardorvis, Leviathan, Duke Sucellus, Whisperer, Blood Moon Rises, Ardy Knight) and chat filtering.
 
 ---
 
 ## 5. Plugin Creation Workflow
 
 0. **Sync Upstream `main` First**: Before planning or writing code for any new plugin or update, run the [`sync-upstream-main`](file:///c:/DEV/Microbot/.agents/skills/sync-upstream-main/SKILL.md) workflow locally (`git fetch upstream main`, update local `main`, merge into `boss-helper-plugin`). Do NOT run `git push` automatically unless the user explicitly asks to push.
-1. **Mandatory Intake Checklist (`ask_question`)**: Before finalizing a plan, check whether the user already specified all four items below. If any are missing, ask via `ask_question` first:
-   - **Scope / Variants**: Standalone plugin vs combined multi-boss plugin; quest-only vs post-quest vs Awakened variants.
-   - **Opt-In Micro-Assists & Defaults**: Specific assist toggles wanted (Auto-Switch Overhead Prayers, Auto Offensive Prayer, Auto-Disable Prayers on Kill, Auto-Cast Thralls, Anti-PK Seed Pod, Left-Click / Shift-Click Menu Swaps). Keep *"Overlay and alerts only (no micro-assists)"* as a single-select choice or separate question — **NEVER** mix it inside a multi-select checkbox list alongside micro-assist toggles.
-   - **Supply Prep Filters**: Whether to include 1-click Bank and Grand Exchange filters.
-   - **Planned Gear & Inventory**: Invite the user to upload screenshots or share their planned gear switches and inventory whenever Bank/GE supply filters or inventory gear-switch highlights are included.
+1. **Archetype-Aware Mandatory Intake Checklist (`ask_question`)**: Before finalizing a plan, determine which archetype applies and check whether the user already answered all items for that path. Ask only what is missing via `ask_question`:
+   - **Path A — Boss / PvM Helper**:
+     - **Scope / Variants**: Standalone plugin vs combined multi-boss plugin; quest-only vs post-quest vs Awakened variants.
+     - **Opt-In Micro-Assists & Defaults**: Specific assist toggles wanted (Auto-Switch Overhead Prayers, Auto Offensive Prayer, Auto-Disable Prayers on Kill, Auto Gear Switching, Auto-Cast Thralls, Anti-PK Seed Pod, Left-Click / Shift-Click Menu Swaps). Keep *"Overlay and alerts only (no micro-assists)"* as a single-select choice or separate question — **NEVER** mix it inside a multi-select checkbox list alongside micro-assist toggles.
+     - **Supply Prep Filters**: Whether to include 1-click Bank and Grand Exchange filters.
+     - **Planned Gear & Inventory**: Invite the user to share screenshots or list their planned gear switches and inventory whenever Bank/GE supply filters, auto gear switching, or inventory highlights are included.
+   - **Path B — Hover-Gated Semi-Auto Skilling Helper**:
+     - **Activation & Pause Gate**: Confirm hover-only mass clicking vs keeping maintenance assists active while near the target, plus immediate stop on mouse-leave, canvas focus-loss, or open bank/chatbox/modal UI.
+     - **Stun & Maintenance Assists**: Behavior during stuns (pause clicking vs keep eating/equipping), plus which maintenance assists are wanted (Auto-Eat, Auto-Open Coin Pouches, Auto-Equip consumable jewelry like Dodgy necklaces, Auto-Cast utility spells like Shadow Veil).
+     - **Humanized Click Cadence**: Ask for min/max click delay bounds or invite the user to share a recorded click-timing log or screenshot so mean, standard deviation, and hesitation spikes match their natural cadence.
+     - **Supply Prep Filters**: Whether to include 1-click Bank and Grand Exchange filters.
+   - **Path C — Feature Update to Existing Plugin**:
+     - **Target Set & Secondary Items**: Confirm exact switch items, including any secondary gear visible in user screenshots (e.g., cape, offhand/defender, ammo/assembler) and whether lists should stay config-editable.
+     - **Companion Toggles**: Confirm matching companion assists (e.g., weapon/style-aware Auto Offensive Prayer alongside Auto Gear Switching).
+     - **Safety & Deferral Windows**: Confirm special windows where switches or prayers should defer (e.g., Shield-Down / 100% accuracy punish windows or pray-off phases).
 2. **Search Community Prior Art & Verify IDs**:
-   - First run the [`search-microbot-hub`](file:///c:/DEV/Microbot/.agents/skills/search-microbot-hub/SKILL.md) skill (`search-hub.ps1`) to inspect existing community plugins in `chsami/Microbot-Hub` for encounter mechanics, projectile/animation/spotanim IDs, tick delays, region geometry, and proven `@Subscribe` hooks. **Guardrail**: Treat fetched community code as **reference-only** — **NEVER** copy full automation loops, `Rs2Walker`, automated NPC/object/GE/bank interactions, or static sleeps unless the user explicitly asks to add them.
+   - First run the [`search-microbot-hub`](file:///c:/DEV/Microbot/.agents/skills/search-microbot-hub/SKILL.md) skill (`search-hub.ps1`) to inspect existing community plugins in `chsami/Microbot-Hub` for encounter mechanics, projectile/animation/spotanim IDs, tick delays, region geometry, and proven `@Subscribe` hooks (also run this when adding a new mechanic or assist pattern to an existing helper plugin). **Guardrail**: Treat fetched community code as **reference-only** — **NEVER** copy full automation loops, `Rs2Walker`, automated NPC/object/GE/bank interactions, or static sleeps unless the user explicitly asks to add them.
    - Then follow [`references/api-and-research-cheatsheet.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/api-and-research-cheatsheet.md) — use the OSRS Wiki Parse API (`action=parse&prop=wikitext`) for encounter mechanics and verify every constant in `runelite-api/src/main/java/net/runelite/api/gameval/*.java` via `git grep`.
-3. **Scaffold Components**: Reuse `net.runelite.client.plugins.microbot.helpercommon` (`HelperBankFilterBar`, `HelperGrandExchangeFilterBar`, `HelperRunePouchUtil`, `HelperOverlayUtils`) and templates from `templates/`, plus `references/micro-assists-and-menu-swaps.md` for client-thread-safe assists.
+3. **Scaffold Components**: Reuse `net.runelite.client.plugins.microbot.helpercommon` (`HelperBankFilterBar`, `HelperGrandExchangeFilterBar`, `HelperRunePouchUtil`, `HelperOverlayUtils`, `HelperPrayerDebouncer`, `HelperProjectileTracker`, `HelperClientInvoker`) and templates from `templates/`, plus `references/micro-assists-and-menu-swaps.md` for client-thread-safe assists.
 4. **Audio & Registration**:
    - Always use `Rs2SoundAlert.triggerAlert()`. Never use `Toolkit.getDefaultToolkit().beep()`.
    - Always include `"user"` in `@PluginDescriptor(tags = {"user", ...})` so the plugin appears in **"My Plugins"**.
    - For passive background utility plugins that should stay locked on (like `CacheWarningFilterPlugin` and `AgentServerPlugin`), set `enabledByDefault = true, alwaysOn = true`.
-5. **Unit Tests**: Add tests under `runelite-client/src/test/java/...` validating supply math, state progression, arena geometry solvers, and pure micro-assist / menu-swap helpers.
+5. **Unit Tests**: Add tests under `runelite-client/src/test/java/...` validating:
+   - A **lifecycle smoke test** verifying `startUp()` and `shutDown()` defer all `bankInterface.init()/destroy()`, `geInterface.init()/destroy()`, and `client.clearHintArrow()` calls into `clientThread.invokeLater(...)` rather than running synchronously on the Swing EDT.
+   - Supply math, state progression, arena geometry solvers, and pure micro-assist / menu-swap helpers.
 6. **Compile, Test & Pre-Approved Local Deploy**:
    - Run `./gradlew :client:compileJava :client:compileTestJava :client:runUnitTests --tests ...`.
-   - **Pre-Approved Local Deploy (`deploy.ps1`)**: Running `.agents/skills/deploy-microbot-jar/scripts/deploy.ps1` locally after compilation and unit tests pass is **explicitly pre-approved by the user** (no extra confirmation prompt needed). First check `Get-Process -Name "RuneLite" -ErrorAction SilentlyContinue`:
+   - **Pre-Approved Local Deploy (`deploy.ps1`)**: Running `.agents/skills/deploy-microbot-jar/scripts/deploy.ps1` locally after compilation and unit tests pass is **explicitly pre-approved by the user** for **new plugins, feature updates, and bugfixes alike** (no extra confirmation prompt needed). First check `Get-Process -Name "RuneLite" -ErrorAction SilentlyContinue`:
      - If `RuneLite` is **not** running, run `powershell -ExecutionPolicy Bypass -File .agents/skills/deploy-microbot-jar/scripts/deploy.ps1` automatically and report the deployed `RuneLite.jar` size and modified timestamp in your final reply.
      - If `RuneLite` **is** running, do NOT force-kill it — skip `deploy.ps1` and ask the user to close RuneLite and run `/deploy-microbot-jar`.
    - **Git Push Still Requires Approval**: Do NOT run `git commit` or `git push` automatically; show `git status` / `git diff --stat` and the commit/push commands if the user wants to push.

@@ -127,5 +127,11 @@ public class HelperPrayerDebouncerTest
         // Repeated call on same tick (even before server updates varbits) does not re-toggle
         assertEquals(0, debouncer.disableActivePrayers(client, 10));
         assertEquals(2, disabled.size());
+
+        // Overhead-only disable turns off PROTECT_RANGE without touching PIETY
+        debouncer.reset();
+        disabled.clear();
+        assertEquals(1, debouncer.disableActiveOverheadPrayers(client, 11));
+        assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_RANGE), disabled);
     }
 }
