@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
 import net.runelite.api.Client;
 import net.runelite.api.Constants;
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GameState;
 import net.runelite.api.GraphicsObject;
 import net.runelite.api.HeadIcon;
@@ -83,6 +84,7 @@ import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
+import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -100,11 +102,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Tormented Demons Helper",
-        description = "Interactive money-making PvM helper for Tormented Demons (auto-prayer with post-fire-bomb prediction, auto-thralls, shift-click walk-through, punish/spec/switch gear highlights, fire bomb dodge solver, profit tracker, and 1-click Bank & GE filters)",
+        description = "Interactive money-making PvM helper for Tormented Demons (auto-prayer + offensive prayer, auto gear switching, auto-thralls, shift-click walk-through, punish/spec/switch gear highlights, fire bomb dodge solver, profit tracker, and 1-click Bank & GE filters)",
         tags = {"user", "helper", "tormented", "demons", "td", "synapse", "burning claws", "pvm", "slayer", "overlay", "microbot"},
         enabledByDefault = false
 )
@@ -199,6 +202,24 @@ public class TormentedDemonPlugin extends Plugin
     private TormentedDemonGearClassifier.CombatStyle equippedWeaponStyle;
 
     @Getter
+    private int equippedWeaponId = -1;
+
+    @Getter
+    private String equippedWeaponName = "";
+
+    @Getter
+    private boolean wearingWeapon = false;
+
+    @Getter
+    private boolean wearingOffhand = false;
+
+    @Getter
+    private int emptyInventorySlots = 28;
+
+    @Getter
+    private boolean needFreeSlotForTwoHandedSwitch = false;
+
+    @Getter
     private int specEnergyPercent = 0;
 
     @Getter
@@ -240,11 +261,27 @@ public class TormentedDemonPlugin extends Plugin
     private int lastJackpotAlertTick = -ALERT_COOLDOWN_TICKS;
 
     private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final TormentedDemonGearSwitcher gearSwitcher = new TormentedDemonGearSwitcher();
     private final Set<Projectile> handledProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
+    private Function<TormentedDemonGearClassifier.CombatStyle, Rs2PrayerEnum> offensivePrayerResolver =
+            TormentedDemonPlugin::resolveBestOffensivePrayer;
 
     HelperPrayerDebouncer getPrayerDebouncer()
     {
         return prayerDebouncer;
+    }
+
+    TormentedDemonGearSwitcher getGearSwitcher()
+    {
+        return gearSwitcher;
+    }
+
+    void setOffensivePrayerResolverForTest(
+            Function<TormentedDemonGearClassifier.CombatStyle, Rs2PrayerEnum> offensivePrayerResolver)
+    {
+        this.offensivePrayerResolver = offensivePrayerResolver != null
+                ? offensivePrayerResolver
+                : TormentedDemonPlugin::resolveBestOffensivePrayer;
     }
 
     @Provides
@@ -302,6 +339,12 @@ public class TormentedDemonPlugin extends Plugin
         tdMultiwayLevel = 0;
         walkableAdjacentTileCount = 8;
         equippedWeaponStyle = null;
+        equippedWeaponId = -1;
+        equippedWeaponName = "";
+        wearingWeapon = false;
+        wearingOffhand = false;
+        emptyInventorySlots = 28;
+        needFreeSlotForTwoHandedSwitch = false;
         specEnergyPercent = 0;
         ashesCount = 0;
         hasSmoulderingConsumable = false;
@@ -312,6 +355,7 @@ public class TormentedDemonPlugin extends Plugin
         lastJackpotAlertTick = -ALERT_COOLDOWN_TICKS;
         handledProjectiles.clear();
         prayerDebouncer.reset();
+        gearSwitcher.reset();
     }
 
     public void resetSessionTracker()
@@ -656,6 +700,80 @@ public class TormentedDemonPlugin extends Plugin
                 return Prayer.PROTECT_FROM_MISSILES;
             default:
                 return null;
+        }
+    }
+
+    public static Rs2PrayerEnum resolveBestOffensivePrayer(TormentedDemonGearClassifier.CombatStyle style)
+    {
+        if (style == null)
+        {
+            return null;
+        }
+        switch (style)
+        {
+            case MELEE:
+                return Rs2Prayer.getBestMeleePrayer();
+            case RANGED:
+                return Rs2Prayer.getBestRangePrayer();
+            case MAGIC:
+                return Rs2Prayer.getBestMagePrayer();
+            default:
+                return null;
+        }
+    }
+
+    public static TormentedDemonGearClassifier.CombatStyle resolveOffensivePrayerStyle(
+            boolean autoSwitchGear,
+            TormentedDemonGearClassifier.CombatStyle equippedWeaponStyle,
+            TormentedDemonGearClassifier.CombatStyle demonTargetStyle,
+            boolean hasTargetStyleGearConfigured)
+    {
+        if (autoSwitchGear && demonTargetStyle != null && hasTargetStyleGearConfigured)
+        {
+            return demonTargetStyle;
+        }
+        if (equippedWeaponStyle != null)
+        {
+            return equippedWeaponStyle;
+        }
+        return demonTargetStyle;
+    }
+
+    public static boolean shouldDeferAutoGearSwitchForSpecialWeapon(
+            boolean shieldDown,
+            boolean defenceless,
+            int equippedWeaponId,
+            String equippedWeaponName,
+            int specEnergyPercent)
+    {
+        if (shieldDown && TormentedDemonGearClassifier.isPunishWeapon(equippedWeaponId, equippedWeaponName))
+        {
+            return true;
+        }
+        if (defenceless)
+        {
+            int specCost = TormentedDemonGearClassifier.getSpecWeaponCostPercent(equippedWeaponId, equippedWeaponName);
+            return specCost > 0 && specEnergyPercent >= specCost;
+        }
+        return false;
+    }
+
+    public List<String> getConfiguredGearEntries(TormentedDemonGearClassifier.CombatStyle style)
+    {
+        if (config == null || style == null)
+        {
+            return Collections.emptyList();
+        }
+        switch (style)
+        {
+            case MELEE:
+                return TormentedDemonGearSwitcher.parseConfiguredEntries(config.meleeGearSwitch());
+            case RANGED:
+                return TormentedDemonGearSwitcher.parseConfiguredEntries(config.rangedGearSwitch());
+            case MAGIC:
+                return TormentedDemonGearSwitcher.parseConfiguredEntries(config.magicGearSwitch());
+            default:
+                return Collections.emptyList();
         }
     }
 
@@ -1320,7 +1438,11 @@ public class TormentedDemonPlugin extends Plugin
         }
 
         handleAutoPrayers();
-        handleAutoThrall();
+        boolean switchedGear = handleAutoGearSwitch();
+        if (!switchedGear)
+        {
+            handleAutoThrall();
+        }
         handleAlerts();
     }
 
@@ -1479,22 +1601,44 @@ public class TormentedDemonPlugin extends Plugin
             walkableAdjacentTileCount = countWalkableNeighbors(local.getWorldLocation());
         }
 
-        // Equipped weapon classification
+        // Equipped weapon & offhand classification
         equippedWeaponStyle = null;
+        equippedWeaponId = -1;
+        equippedWeaponName = "";
+        wearingWeapon = false;
+        wearingOffhand = false;
         ItemContainer equip = client.getItemContainer(InventoryID.EQUIPMENT);
-        if (equip != null && equip.getItems() != null && equip.getItems().length > 3)
+        if (equip != null && equip.getItems() != null)
         {
-            Item weapon = equip.getItems()[3];
-            if (weapon != null && weapon.getId() > 0)
+            Item[] equipItems = equip.getItems();
+            int weaponIdx = EquipmentInventorySlot.WEAPON.getSlotIdx();
+            if (weaponIdx < equipItems.length)
             {
-                ItemComposition comp = client.getItemDefinition(weapon.getId());
-                String name = comp != null ? comp.getName() : "";
-                equippedWeaponStyle = TormentedDemonGearClassifier.classifyWeaponStyle(weapon.getId(), name);
+                Item weapon = equipItems[weaponIdx];
+                if (weapon != null && weapon.getId() > 0)
+                {
+                    wearingWeapon = true;
+                    equippedWeaponId = weapon.getId();
+                    ItemComposition comp = client.getItemDefinition(weapon.getId());
+                    String name = comp != null ? comp.getName() : "";
+                    equippedWeaponName = name != null ? name : "";
+                    equippedWeaponStyle = TormentedDemonGearClassifier.classifyWeaponStyle(weapon.getId(), equippedWeaponName);
+                }
+            }
+            int shieldIdx = EquipmentInventorySlot.SHIELD.getSlotIdx();
+            if (shieldIdx < equipItems.length)
+            {
+                Item offhand = equipItems[shieldIdx];
+                if (offhand != null && offhand.getId() > 0)
+                {
+                    wearingOffhand = true;
+                }
             }
         }
 
-        // Inventory ashes & Smouldering consumables
+        // Inventory ashes, Smouldering consumables, & empty slot count
         int ashes = 0;
+        int occupiedSlots = 0;
         boolean smouldering = false;
         ItemContainer inv = client.getItemContainer(InventoryID.INVENTORY);
         if (inv != null && inv.getItems() != null)
@@ -1505,6 +1649,7 @@ public class TormentedDemonPlugin extends Plugin
                 {
                     continue;
                 }
+                occupiedSlots++;
                 int id = item.getId();
                 if (!cachedItemNames.containsKey(id))
                 {
@@ -1524,8 +1669,13 @@ public class TormentedDemonPlugin extends Plugin
                 }
             }
         }
+        emptyInventorySlots = Math.max(0, 28 - occupiedSlots);
         ashesCount = ashes;
         hasSmoulderingConsumable = smouldering;
+        if (!isInActiveFight())
+        {
+            needFreeSlotForTwoHandedSwitch = false;
+        }
     }
 
     public String getCachedItemName(int itemId, String widgetName)
@@ -1540,7 +1690,8 @@ public class TormentedDemonPlugin extends Plugin
 
     private void handleAutoPrayers()
     {
-        if (config == null || !config.autoSwitchPrayers() || client == null || client.getGameState() != GameState.LOGGED_IN)
+        if (config == null || (!config.autoSwitchPrayers() && !config.autoOffensivePrayer())
+                || client == null || client.getGameState() != GameState.LOGGED_IN)
         {
             return;
         }
@@ -1551,20 +1702,216 @@ public class TormentedDemonPlugin extends Plugin
             return;
         }
 
-        Prayer requiredOverhead = getRequiredOverheadPrayer();
-        Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(requiredOverhead);
-        if (targetRs2Prayer != null
-                && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+
+        if (config.autoSwitchPrayers())
         {
-            boolean active = HelperPrayerDebouncer.isPrayerActive(client, requiredOverhead, targetRs2Prayer);
-            int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
-            prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
+            Prayer requiredOverhead = getRequiredOverheadPrayer();
+            Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(requiredOverhead);
+            if (targetRs2Prayer != null
+                    && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
+            {
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, requiredOverhead, targetRs2Prayer);
+                prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
+            }
         }
+
+        if (config.autoOffensivePrayer())
+        {
+            TormentedDemonState primary = getPrimaryDemonState();
+            TormentedDemonGearClassifier.CombatStyle demonTargetStyle = null;
+            if (primary != null && !primary.getProtectedStyles().isEmpty())
+            {
+                demonTargetStyle = TormentedDemonGearClassifier.resolveTargetStyleForDemon(
+                        primary.getProtectedStyles(),
+                        config.combatStylePair()
+                );
+            }
+            boolean hasTargetGear = demonTargetStyle != null && !getConfiguredGearEntries(demonTargetStyle).isEmpty();
+            TormentedDemonGearClassifier.CombatStyle offensiveStyle = resolveOffensivePrayerStyle(
+                    config.autoSwitchGear(),
+                    equippedWeaponStyle,
+                    demonTargetStyle,
+                    hasTargetGear
+            );
+            Rs2PrayerEnum targetOffensive = offensivePrayerResolver.apply(offensiveStyle);
+            if (targetOffensive != null
+                    && client.getRealSkillLevel(Skill.PRAYER) >= targetOffensive.getLevel())
+            {
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOffensive);
+                prayerDebouncer.tryToggle(targetOffensive, true, active, tick);
+            }
+        }
+    }
+
+    private boolean handleAutoGearSwitch()
+    {
+        if (config == null || !config.autoSwitchGear() || client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            needFreeSlotForTwoHandedSwitch = false;
+            return false;
+        }
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.isWidgetSelected())
+        {
+            return false;
+        }
+        if ((bankInterface != null && bankInterface.isBankOpen())
+                || (geInterface != null && geInterface.isAtGrandExchange()))
+        {
+            return false;
+        }
+        TormentedDemonState primary = getPrimaryDemonState();
+        if (!isInActiveFight() || primary == null || primary.getProtectedStyles().isEmpty())
+        {
+            needFreeSlotForTwoHandedSwitch = false;
+            return false;
+        }
+
+        TormentedDemonGearClassifier.CombatStyle targetStyle = TormentedDemonGearClassifier.resolveTargetStyleForDemon(
+                primary.getProtectedStyles(),
+                config.combatStylePair()
+        );
+        if (shouldDeferAutoGearSwitchForSpecialWeapon(
+                primary.isShieldDown(),
+                primary.isDefenceless(),
+                equippedWeaponId,
+                equippedWeaponName,
+                specEnergyPercent))
+        {
+            needFreeSlotForTwoHandedSwitch = false;
+            return false;
+        }
+
+        List<String> configuredEntries = getConfiguredGearEntries(targetStyle);
+        if (configuredEntries.isEmpty())
+        {
+            needFreeSlotForTwoHandedSwitch = false;
+            return false;
+        }
+
+        ItemContainer inv = client.getItemContainer(InventoryID.INVENTORY);
+        if (inv == null || inv.getItems() == null)
+        {
+            return false;
+        }
+
+        Widget invWidget = client.getWidget(InterfaceID.Inventory.ITEMS);
+        Widget[] invChildren = getInventorySlotWidgets(invWidget);
+
+        Item[] invItems = inv.getItems();
+        List<TormentedDemonGearSwitcher.InventoryItemSnapshot> snapshots = new ArrayList<>(invItems.length);
+        for (int slot = 0; slot < invItems.length; slot++)
+        {
+            Item item = invItems[slot];
+            if (item == null || item.getId() <= 0)
+            {
+                continue;
+            }
+            int itemId = item.getId();
+            Widget itemWidget = findInventorySlotWidget(invChildren, slot);
+            String[] widgetActions = itemWidget != null ? itemWidget.getActions() : null;
+            ItemComposition comp = client.getItemDefinition(itemId);
+            String itemName = comp != null && comp.getName() != null
+                    ? comp.getName()
+                    : getCachedItemName(itemId, itemWidget != null ? itemWidget.getName() : "");
+            boolean noted = comp != null && comp.getNote() == 799;
+            String[] compActions = comp != null ? comp.getInventoryActions() : null;
+            snapshots.add(new TormentedDemonGearSwitcher.InventoryItemSnapshot(
+                    slot,
+                    itemId,
+                    itemName,
+                    noted,
+                    widgetActions,
+                    compActions
+            ));
+        }
+
+        TormentedDemonGearSwitcher.SwitchPlan plan = TormentedDemonGearSwitcher.planGearSwitch(
+                configuredEntries,
+                snapshots,
+                wearingWeapon,
+                wearingOffhand,
+                emptyInventorySlots
+        );
+        needFreeSlotForTwoHandedSwitch = plan.isBlockedTwoHandedForFullInventory();
+
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        return gearSwitcher.tryDispatch(
+                targetStyle,
+                plan,
+                tick,
+                action -> invokeInventoryEquip(action, invWidget, invChildren)
+        );
+    }
+
+    private static Widget[] getInventorySlotWidgets(Widget invWidget)
+    {
+        if (invWidget == null)
+        {
+            return null;
+        }
+        Widget[] dynamic = invWidget.getDynamicChildren();
+        return (dynamic != null && dynamic.length > 0) ? dynamic : invWidget.getChildren();
+    }
+
+    private static Widget findInventorySlotWidget(Widget[] invChildren, int slot)
+    {
+        if (invChildren == null || slot < 0)
+        {
+            return null;
+        }
+        if (slot < invChildren.length && invChildren[slot] != null
+                && (invChildren[slot].getIndex() == slot || invChildren[slot].getIndex() < 0))
+        {
+            return invChildren[slot];
+        }
+        for (Widget child : invChildren)
+        {
+            if (child != null && child.getIndex() == slot)
+            {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    private void invokeInventoryEquip(
+            TormentedDemonGearSwitcher.EquipAction action,
+            Widget invContainer,
+            Widget[] invChildren)
+    {
+        Rectangle bounds = Rs2UiHelper.getDefaultRectangle();
+        if (invContainer != null && !invContainer.isHidden())
+        {
+            Widget itemWidget = findInventorySlotWidget(invChildren, action.getSlot());
+            if (itemWidget != null && !itemWidget.isHidden())
+            {
+                Rectangle widgetBounds = itemWidget.getBounds();
+                if (widgetBounds != null && widgetBounds.width > 0 && widgetBounds.height > 0)
+                {
+                    bounds = widgetBounds;
+                }
+            }
+        }
+
+        Microbot.doInvokeQuick(
+                new NewMenuEntry()
+                        .option(action.getOption())
+                        .target("<col=ff9040>" + action.getItemName() + "</col>")
+                        .identifier(action.getIdentifier())
+                        .opcode(MenuAction.CC_OP.getId())
+                        .param0(action.getSlot())
+                        .param1(InterfaceID.Inventory.ITEMS)
+                        .itemId(action.getItemId()),
+                bounds
+        );
     }
 
     private void handlePostKillPrayerDisable()
     {
-        if (config == null || !config.autoDisablePrayersOnKill() || client == null || client.getGameState() != GameState.LOGGED_IN)
+        if (config == null || !config.autoDisablePrayersOnKill()
+                || (!config.autoSwitchPrayers() && !config.autoOffensivePrayer())
+                || client == null || client.getGameState() != GameState.LOGGED_IN)
         {
             return;
         }

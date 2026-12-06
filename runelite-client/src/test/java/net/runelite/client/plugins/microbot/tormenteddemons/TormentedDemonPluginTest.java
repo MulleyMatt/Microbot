@@ -1,8 +1,13 @@
 package net.runelite.client.plugins.microbot.tormenteddemons;
 
 import net.runelite.api.Client;
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GameState;
 import net.runelite.api.HeadIcon;
+import net.runelite.api.InventoryID;
+import net.runelite.api.Item;
+import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
@@ -16,11 +21,14 @@ import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.AnimationChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.SpotanimID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDemonPrayerHelperOverlay;
 import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDemonWidgetOverlay;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
@@ -35,8 +43,10 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -261,6 +271,18 @@ public class TormentedDemonPluginTest
         TormentedDemonConfig config = new TormentedDemonConfig()
         {
             @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSwitchGear()
+            {
+                return false;
+            }
+
+            @Override
             public boolean autoCastThrall()
             {
                 return false;
@@ -391,6 +413,232 @@ public class TormentedDemonPluginTest
         plugin.onNpcDespawned(despawned);
         assertEquals(3, toggles.size());
         assertEquals(Rs2PrayerEnum.PROTECT_MAGIC, toggles.get(2));
+    }
+
+    @Test
+    public void testAutoGearSwitchAndOffensivePrayerOnDemonOverheadChanges() throws Exception
+    {
+        TormentedDemonPlugin plugin = new TormentedDemonPlugin();
+        Client client = mock(Client.class);
+        TormentedDemonConfig config = new TormentedDemonConfig()
+        {
+            @Override
+            public boolean autoCastThrall()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean soundAlerts()
+            {
+                return false;
+            }
+        };
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", config);
+
+        List<Rs2PrayerEnum> prayerToggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(20_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(prayerToggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+
+        List<TormentedDemonGearSwitcher.EquipAction> gearDispatches = new ArrayList<>();
+        plugin.getGearSwitcher().setDispatcherForTest(gearDispatches::add);
+        plugin.getGearSwitcher().setClockForTest(nowMs::get);
+
+        plugin.setOffensivePrayerResolverForTest(style -> {
+            if (style == TormentedDemonGearClassifier.CombatStyle.MELEE)
+            {
+                return Rs2PrayerEnum.PIETY;
+            }
+            if (style == TormentedDemonGearClassifier.CombatStyle.RANGED)
+            {
+                return Rs2PrayerEnum.RIGOUR;
+            }
+            return Rs2PrayerEnum.AUGURY;
+        });
+
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+
+        NPC demon = mock(NPC.class);
+        when(demon.getId()).thenReturn(NpcID.TORMENTED_DEMON_1);
+        when(demon.isDead()).thenReturn(false);
+        when(demon.getInteracting()).thenReturn(local);
+        when(demon.getHealthRatio()).thenReturn(30);
+        when(demon.getHealthScale()).thenReturn(30);
+        AtomicReference<short[]> demonOverheads = new AtomicReference<>(new short[]{(short) HeadIcon.MELEE.ordinal()});
+        when(demon.getOverheadSpriteIds()).thenAnswer(inv -> demonOverheads.get());
+
+        List<NPC> npcs = Collections.singletonList(demon);
+
+        AtomicInteger serverTick = new AtomicInteger(200);
+        AtomicInteger hp = new AtomicInteger(99);
+        AtomicBoolean widgetSelected = new AtomicBoolean(false);
+        AtomicBoolean pietyActive = new AtomicBoolean(false);
+        AtomicBoolean rigourActive = new AtomicBoolean(false);
+
+        ItemContainer equipContainer = mock(ItemContainer.class);
+        ItemContainer invContainer = mock(ItemContainer.class);
+        AtomicReference<Item[]> equipItems = new AtomicReference<>(new Item[14]);
+        AtomicReference<Item[]> invItems = new AtomicReference<>(new Item[28]);
+        when(equipContainer.getItems()).thenAnswer(inv -> equipItems.get());
+        when(invContainer.getItems()).thenAnswer(inv -> invItems.get());
+
+        // Set up initial state: wearing Melee gear, Ranged gear in inventory
+        equipItems.get()[EquipmentInventorySlot.WEAPON.getSlotIdx()] = new Item(ItemID.ARCLIGHT, 1);
+        equipItems.get()[EquipmentInventorySlot.SHIELD.getSlotIdx()] = new Item(ItemID.INFERNAL_DEFENDER, 1);
+        invItems.get()[0] = new Item(ItemID.CRYSTAL_CHESTPLATE_CRWYS, 1);
+        invItems.get()[1] = new Item(ItemID.CRYSTAL_PLATELEGS_CRWYS, 1);
+        invItems.get()[2] = new Item(ItemID.BOW_OF_FAERDHINEN_INFINITE_CRWYS, 1);
+        invItems.get()[3] = new Item(ItemID.AVAS_ASSEMBLER, 1);
+
+        mockItemDef(client, ItemID.ARCLIGHT, "Arclight", "Wield");
+        mockItemDef(client, ItemID.INFERNAL_DEFENDER, "Avernic defender", "Wield");
+        mockItemDef(client, ItemID.ECLIPSE_MOON_CHESTPLATE, "Eclipse moon chestplate", "Wear");
+        mockItemDef(client, ItemID.ECLIPSE_MOON_TASSETS, "Eclipse moon tassets", "Wear");
+        mockItemDef(client, ItemID.TZHAAR_CAPE_FIRE, "Fire cape", "Wear");
+        mockItemDef(client, ItemID.CRYSTAL_CHESTPLATE_CRWYS, "Crystal body (Crwys)", "Wear");
+        mockItemDef(client, ItemID.CRYSTAL_PLATELEGS_CRWYS, "Crystal legs (Crwys)", "Wear");
+        mockItemDef(client, ItemID.BOW_OF_FAERDHINEN_INFINITE_CRWYS, "Bow of faerdhinen (c)", "Wield");
+        mockItemDef(client, ItemID.AVAS_ASSEMBLER, "Ava's assembler", "Wear");
+        mockItemDef(client, ItemID.BARROWS_DHAROK_WEAPON, "Dharok's greataxe", "Wield");
+        mockItemDef(client, ItemID.BONE_CLAWS, "Burning claws", "Wield");
+
+        Widget invWidget = mock(Widget.class);
+        when(invWidget.isHidden()).thenReturn(false);
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invWidget);
+
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getNpcs()).thenReturn(npcs);
+        when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenAnswer(inv -> hp.get());
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(77);
+        when(client.isWidgetSelected()).thenAnswer(inv -> widgetSelected.get());
+        when(client.getItemContainer(InventoryID.EQUIPMENT)).thenReturn(equipContainer);
+        when(client.getItemContainer(InventoryID.INVENTORY)).thenReturn(invContainer);
+        when(client.getVarbitValue(Rs2PrayerEnum.PIETY.getVarbit())).thenAnswer(inv -> pietyActive.get() ? 1 : 0);
+        when(client.getVarbitValue(Rs2PrayerEnum.RIGOUR.getVarbit())).thenAnswer(inv -> rigourActive.get() ? 1 : 0);
+
+        // Engage demon (spawns with Protect from Melee)
+        plugin.onNpcSpawned(new NpcSpawned(demon));
+        plugin.onGameTick(new GameTick());
+
+        // Should equip all 4 Ranged pieces and activate Rigour
+        assertEquals(4, gearDispatches.size());
+        assertEquals(ItemID.CRYSTAL_CHESTPLATE_CRWYS, gearDispatches.get(0).getItemId());
+        assertEquals(ItemID.CRYSTAL_PLATELEGS_CRWYS, gearDispatches.get(1).getItemId());
+        assertEquals(ItemID.BOW_OF_FAERDHINEN_INFINITE_CRWYS, gearDispatches.get(2).getItemId());
+        assertEquals(ItemID.AVAS_ASSEMBLER, gearDispatches.get(3).getItemId());
+        assertTrue(prayerToggles.contains(Rs2PrayerEnum.RIGOUR));
+        rigourActive.set(true);
+
+        // 2. Next tick (T+1) with unchanged inventory -> 0 duplicate gear clicks
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, gearDispatches.size());
+
+        // Simulate Ranged gear now equipped and Melee gear moved to inventory (with Avernic before Arclight!)
+        equipItems.set(new Item[14]);
+        equipItems.get()[EquipmentInventorySlot.WEAPON.getSlotIdx()] = new Item(ItemID.BOW_OF_FAERDHINEN_INFINITE_CRWYS, 1);
+        invItems.set(new Item[28]);
+        invItems.get()[0] = new Item(ItemID.INFERNAL_DEFENDER, 1);
+        invItems.get()[1] = new Item(ItemID.ECLIPSE_MOON_CHESTPLATE, 1);
+        invItems.get()[2] = new Item(ItemID.ECLIPSE_MOON_TASSETS, 1);
+        invItems.get()[3] = new Item(ItemID.TZHAAR_CAPE_FIRE, 1);
+        invItems.get()[4] = new Item(ItemID.ARCLIGHT, 1);
+
+        // 3. Demon switches overhead to Protect from Missiles -> immediate Melee switch (Arclight before Avernic!) + Piety
+        demonOverheads.set(new short[]{(short) HeadIcon.RANGED.ordinal()});
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+
+        assertEquals(9, gearDispatches.size());
+        assertEquals(ItemID.ECLIPSE_MOON_CHESTPLATE, gearDispatches.get(4).getItemId());
+        assertEquals(ItemID.ECLIPSE_MOON_TASSETS, gearDispatches.get(5).getItemId());
+        assertEquals(ItemID.ARCLIGHT, gearDispatches.get(6).getItemId());
+        assertEquals(ItemID.TZHAAR_CAPE_FIRE, gearDispatches.get(7).getItemId());
+        assertEquals(ItemID.INFERNAL_DEFENDER, gearDispatches.get(8).getItemId());
+        assertTrue(prayerToggles.contains(Rs2PrayerEnum.PIETY));
+        rigourActive.set(false);
+        pietyActive.set(true);
+
+        // 4. Demon switches overhead to Protect from Magic while wearing Ranged -> switches to Melee
+        equipItems.set(new Item[14]);
+        equipItems.get()[EquipmentInventorySlot.WEAPON.getSlotIdx()] = new Item(ItemID.BOW_OF_FAERDHINEN_INFINITE_CRWYS, 1);
+        invItems.set(new Item[28]);
+        invItems.get()[0] = new Item(ItemID.ARCLIGHT, 1);
+        // First put plugin into RANGED lastTargetStyle via Protect from Melee, then Magic -> Melee
+        demonOverheads.set(new short[]{(short) HeadIcon.MELEE.ordinal()});
+        invItems.get()[1] = new Item(ItemID.BOW_OF_FAERDHINEN_INFINITE_CRWYS, 1);
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(10, gearDispatches.size());
+
+        demonOverheads.set(new short[]{(short) HeadIcon.MAGIC.ordinal()});
+        invItems.set(new Item[28]);
+        invItems.get()[0] = new Item(ItemID.ARCLIGHT, 1);
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(600L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(11, gearDispatches.size());
+        assertEquals(ItemID.ARCLIGHT, gearDispatches.get(10).getItemId());
+
+        // 5. Partial switch retry after >= 2 ticks and >= 1000ms clicks only remaining unequipped piece
+        invItems.set(new Item[28]);
+        invItems.get()[0] = new Item(ItemID.TZHAAR_CAPE_FIRE, 1);
+        serverTick.addAndGet(2);
+        nowMs.addAndGet(1_100L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(12, gearDispatches.size());
+        assertEquals(ItemID.TZHAAR_CAPE_FIRE, gearDispatches.get(11).getItemId());
+
+        // 6. Shield Down with Dharok's greataxe equipped defers auto gear switch
+        demonOverheads.set(new short[]{(short) HeadIcon.MELEE.ordinal()});
+        equipItems.set(new Item[14]);
+        equipItems.get()[EquipmentInventorySlot.WEAPON.getSlotIdx()] = new Item(ItemID.BARROWS_DHAROK_WEAPON, 1);
+        invItems.set(new Item[28]);
+        invItems.get()[0] = new Item(ItemID.BOW_OF_FAERDHINEN_INFINITE_CRWYS, 1);
+        plugin.getPrimaryDemonState().onShieldDownSpotanim(serverTick.get());
+        serverTick.addAndGet(2);
+        nowMs.addAndGet(1_100L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(12, gearDispatches.size());
+
+        // 7. Widget selected or dead player blocks gear switch
+        plugin.getPrimaryDemonState().onShieldRestored();
+        widgetSelected.set(true);
+        serverTick.addAndGet(2);
+        nowMs.addAndGet(1_100L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(12, gearDispatches.size());
+        widgetSelected.set(false);
+
+        // 8. Demon death disables active Piety once
+        int togglesBeforeDeath = prayerToggles.size();
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(1_100L);
+        when(demon.getAnimation()).thenReturn(AnimationID.LUC2_UNDEAD_DEMON_DEATH);
+        AnimationChanged deathAnim = new AnimationChanged();
+        deathAnim.setActor(demon);
+        plugin.onAnimationChanged(deathAnim);
+        plugin.onNpcDespawned(new NpcDespawned(demon));
+        assertEquals(togglesBeforeDeath + 1, prayerToggles.size());
+        assertEquals(Rs2PrayerEnum.PIETY, prayerToggles.get(prayerToggles.size() - 1));
+    }
+
+    private static void mockItemDef(Client client, int itemId, String name, String equipAction)
+    {
+        ItemComposition comp = mock(ItemComposition.class);
+        when(comp.getName()).thenReturn(name);
+        when(comp.getNote()).thenReturn(-1);
+        when(comp.getInventoryActions()).thenReturn(new String[]{null, equipAction, null, null, "Drop"});
+        when(client.getItemDefinition(itemId)).thenReturn(comp);
     }
 
     private static void injectField(Object target, String fieldName, Object value) throws Exception

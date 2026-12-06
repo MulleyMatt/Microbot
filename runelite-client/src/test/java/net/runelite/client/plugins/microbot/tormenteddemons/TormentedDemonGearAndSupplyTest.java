@@ -44,10 +44,23 @@ public class TormentedDemonGearAndSupplyTest
         assertTrue(TormentedDemonGearClassifier.isRangedSwitchGear(999003, "Crystal legs (Crwys)"));
         assertTrue(TormentedDemonGearClassifier.isRangedSwitchGear(ItemID.BOW_OF_FAERDHINEN_INFINITE, "Bow of faerdhinen (c)"));
 
-        // Melee switch gear includes Avernic defender, Fire/Infernal cape, Arclight/Emberlight
+        // Melee switch gear includes Eclipse Moon chestplate/tassets, Avernic defender, Fire/Infernal cape, Arclight/Emberlight
+        assertTrue(TormentedDemonGearClassifier.isMeleeSwitchGear(ItemID.ECLIPSE_MOON_CHESTPLATE, "Eclipse moon chestplate"));
+        assertTrue(TormentedDemonGearClassifier.isMeleeSwitchGear(ItemID.ECLIPSE_MOON_TASSETS_DEGRADED, "Eclipse moon tassets"));
+        assertFalse(TormentedDemonGearClassifier.isRangedSwitchGear(ItemID.ECLIPSE_MOON_CHESTPLATE, "Eclipse moon chestplate"));
+        assertFalse(TormentedDemonGearClassifier.isRangedSwitchGear(ItemID.ECLIPSE_MOON_TASSETS, "Eclipse moon tassets"));
+        assertTrue(TormentedDemonGearClassifier.isRangedSwitchGear(ItemID.ECLIPSE_ATLATL, "Eclipse atlatl"));
         assertTrue(TormentedDemonGearClassifier.isMeleeSwitchGear(ItemID.INFERNAL_DEFENDER, "Avernic defender"));
         assertTrue(TormentedDemonGearClassifier.isMeleeSwitchGear(ItemID.TZHAAR_CAPE_FIRE, "Fire cape"));
         assertTrue(TormentedDemonGearClassifier.isMeleeSwitchGear(ItemID.ARCLIGHT, "Arclight"));
+
+        // Broken / inactive gear is rejected across all classifiers
+        assertFalse(TormentedDemonGearClassifier.isMeleeSwitchGear(ItemID.ECLIPSE_MOON_CHESTPLATE_BROKEN, "Eclipse moon chestplate (broken)"));
+        assertFalse(TormentedDemonGearClassifier.isMeleeSwitchGear(ItemID.ARCLIGHT_INACTIVE, "Arclight (inactive)"));
+        assertFalse(TormentedDemonGearClassifier.isRangedSwitchGear(ItemID.CRYSTAL_CHESTPLATE_INACTIVE_CRWYS, "Crystal body (inactive)"));
+        assertFalse(TormentedDemonGearClassifier.isRangedSwitchGear(ItemID.BOW_OF_FAERDHINEN_INACTIVE, "Bow of faerdhinen (inactive)"));
+        assertNull(TormentedDemonGearClassifier.classifyWeaponStyle(ItemID.ARCLIGHT_INACTIVE, "Arclight (inactive)"));
+        assertNull(TormentedDemonGearClassifier.classifyWeaponStyle(ItemID.BOW_OF_FAERDHINEN_INACTIVE, "Bow of faerdhinen (inactive)"));
 
         // Punish weapons (degraded Dharok's 100/75/50/25 allowed, broken 0 rejected)
         assertTrue(TormentedDemonGearClassifier.isPunishWeapon(ItemID.BARROWS_DHAROK_WEAPON_75, "Dharok's greataxe 75"));

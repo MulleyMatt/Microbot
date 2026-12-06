@@ -173,3 +173,15 @@ Used in `WgsWidgetOverlay`, `TormentedDemonWidgetOverlay`, and [`VardorvisWidget
 - **Spellbook Highlight**: Check `client.getVarcIntValue(171) == 6` and highlight `InterfaceID.MagicSpellbook.*` widgets (e.g., elemental opposite spells or Telegrab/Alch).
 - **Inventory Gear Switch Highlight**: Scan `InterfaceID.Inventory.ITEMS` children (never deprecated `ComponentID.INVENTORY_CONTAINER`) when boss overheads demand a weapon switch.
 - **Boss QTE Popups**: For interactive QTE overlays (e.g. `InterfaceID.VardorvisQte.QTE_MODEL_1..6`), verify `!widget.isHidden()`, non-empty `getBounds()`, and exclude completed/dying animations (e.g. `spore.getAnimationId() != AnimationID.UI_VARDORVIS_QTE_SPORT_DEATH01`).
+
+---
+
+## Pattern 9: Client-Thread-Safe Auto Gear Switching (`MenuAction.CC_OP`)
+
+Used in [`TormentedDemonPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/tormenteddemons/TormentedDemonPlugin.java) and [`TormentedDemonGearSwitcher`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/tormenteddemons/TormentedDemonGearSwitcher.java):
+
+- **NEVER** call `Rs2Inventory.wear(...)`, `Rs2Inventory.wield(...)`, or `Rs2Inventory.interact(...)` on the client thread — they switch tabs and call `sleepUntil(...)`.
+- Dispatch directly via `Microbot.doInvokeQuick(...)` with `MenuAction.CC_OP` on `InterfaceID.Inventory.ITEMS` (`param0 = slot`, `param1 = InterfaceID.Inventory.ITEMS`, `itemId = item.getItemId()`).
+- Derive the equip verb (`"Wear"`, `"Wield"`, `"Equip"`) and `identifier` dynamically from `widgetActions` (`idx + 1`) or `ItemComposition.getInventoryActions()` (`idx + 2`) rather than hardcoding `"Wear"` or `"Wield"`.
+- Sort offhand items (defenders/shields/wards) **after** main-hand weapons so 1H + offhand switches cleanly out of 2H weapons, and block 2H equips with a HUD warning when `wearingWeapon && wearingOffhand && emptyInventorySlots == 0`.
+- Debounce same-style retries (`>= 2` ticks and `>= 1000ms`) while allowing immediate dispatches when the boss switches to a different style, and defer switching when holding an active Punish or Special Attack weapon during Shield-Down / 100% accuracy windows.

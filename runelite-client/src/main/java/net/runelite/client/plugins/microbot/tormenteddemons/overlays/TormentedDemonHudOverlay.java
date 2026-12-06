@@ -190,6 +190,15 @@ public class TormentedDemonHudOverlay extends OverlayPanel
                     .right(fireDanger ? "DODGE 2+ TILES (CTRL)!" : "~" + fbTicks + "t")
                     .rightColor(fireDanger ? Color.RED : (fbTicks <= 6 ? Color.ORANGE : Color.LIGHT_GRAY))
                     .build());
+
+            if (plugin.isNeedFreeSlotForTwoHandedSwitch())
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Gear Switch:")
+                        .right("FREE 1 INV SLOT FOR 2H!")
+                        .rightColor(Color.ORANGE)
+                        .build());
+            }
         }
         else
         {
@@ -218,12 +227,20 @@ public class TormentedDemonHudOverlay extends OverlayPanel
                     .build());
         }
 
-        // Micro-assist status line
-        String assists = "Pray:" + (config.autoSwitchPrayers() ? "ON" : "OFF")
+        // Micro-assist status lines
+        String prayerAssists = "Overhead:" + (config.autoSwitchPrayers() ? "ON" : "OFF")
+                + " Off:" + (config.autoOffensivePrayer() ? "ON" : "OFF");
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Prayers:")
+                .right(prayerAssists)
+                .rightColor(Color.CYAN)
+                .build());
+
+        String gearThrallAssists = "Gear:" + (config.autoSwitchGear() ? "ON" : "OFF")
                 + " Thrall:" + (config.autoCastThrall() ? "ON" : "OFF");
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Assists:")
-                .right(assists)
+                .right(gearThrallAssists)
                 .rightColor(Color.CYAN)
                 .build());
 

@@ -8,6 +8,7 @@ import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonConfig;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonGearClassifier;
+import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonGearSwitcher;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonPlugin;
 import net.runelite.client.plugins.microbot.tormenteddemons.TormentedDemonState;
 import net.runelite.client.ui.FontManager;
@@ -21,6 +22,8 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Widget highlights (ABOVE_WIDGETS):
@@ -129,10 +132,14 @@ public class TormentedDemonWidgetOverlay extends Overlay
         TormentedDemonGearClassifier.CombatStyle targetStyle = activeFight
                 ? TormentedDemonGearClassifier.resolveTargetStyleForDemon(primary.getProtectedStyles(), config.combatStylePair())
                 : null;
+        List<String> configuredForTarget = targetStyle != null
+                ? plugin.getConfiguredGearEntries(targetStyle)
+                : Collections.emptyList();
         boolean needStyleSwitch = activeFight
                 && config.highlightInventoryGearSwitches()
                 && (TormentedDemonGearClassifier.isWeaponPrayedAgainst(plugin.getEquippedWeaponStyle(), primary.getProtectedStyles())
-                || (plugin.getEquippedWeaponStyle() != null && plugin.getEquippedWeaponStyle() != targetStyle));
+                || (plugin.getEquippedWeaponStyle() != null && plugin.getEquippedWeaponStyle() != targetStyle)
+                || (!configuredForTarget.isEmpty() && !primary.getProtectedStyles().isEmpty()));
 
         boolean lowHp = plugin.isLowHpInCombat();
         boolean lowPray = plugin.isLowPrayerInCombat();
@@ -169,8 +176,10 @@ public class TormentedDemonWidgetOverlay extends Overlay
                 }
             }
 
-            if (color == null && needStyleSwitch
-                    && TormentedDemonGearClassifier.isGearForStyle(targetStyle, itemId, itemName))
+            boolean matchesTargetGear = !configuredForTarget.isEmpty()
+                    ? TormentedDemonGearSwitcher.matchesAnyConfiguredEntry(configuredForTarget, itemId, itemName)
+                    : TormentedDemonGearClassifier.isGearForStyle(targetStyle, itemId, itemName);
+            if (color == null && needStyleSwitch && matchesTargetGear)
             {
                 color = targetStyle.getColor();
                 label = targetStyle.getLabel();

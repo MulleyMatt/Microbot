@@ -165,6 +165,95 @@ public final class TormentedDemonGearClassifier
             ItemID.RUNE_ARROW
     );
 
+    private static final Set<Integer> UNUSABLE_GEAR_IDS = ImmutableSet.<Integer>builder()
+            .add(
+                    ItemID.BARROWS_DHAROK_WEAPON_BROKEN,
+                    ItemID.ECLIPSE_MOON_CHESTPLATE_BROKEN,
+                    ItemID.ECLIPSE_MOON_TASSETS_BROKEN,
+                    ItemID.ECLIPSE_MOON_HELM_BROKEN,
+                    ItemID.ARCLIGHT_INACTIVE,
+                    ItemID.BOW_OF_FAERDHINEN_INACTIVE,
+                    ItemID.INFERNAL_DEFENDER_BROKEN,
+                    ItemID.TZHAAR_CAPE_FIRE_BROKEN,
+                    ItemID.AVAS_ASSEMBLER_BROKEN,
+                    ItemID.AVAS_ASSEMBLER_MASORI_BROKEN,
+                    ItemID.DIZANAS_QUIVER_BROKEN,
+                    ItemID.DIZANAS_QUIVER_INFINITE_BROKEN,
+                    ItemID.CRYSTAL_HELMET_INACTIVE,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE,
+                    ItemID.CRYSTAL_HELMET_INACTIVE_HEFIN,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE_HEFIN,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE_HEFIN,
+                    ItemID.CRYSTAL_HELMET_INACTIVE_ITHELL,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE_ITHELL,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE_ITHELL,
+                    ItemID.CRYSTAL_HELMET_INACTIVE_IORWERTH,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE_IORWERTH,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE_IORWERTH,
+                    ItemID.CRYSTAL_HELMET_INACTIVE_TRAHAEARN,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE_TRAHAEARN,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE_TRAHAEARN,
+                    ItemID.CRYSTAL_HELMET_INACTIVE_CADARN,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE_CADARN,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE_CADARN,
+                    ItemID.CRYSTAL_HELMET_INACTIVE_CRWYS,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE_CRWYS,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE_CRWYS,
+                    ItemID.CRYSTAL_HELMET_INACTIVE_AMLODD,
+                    ItemID.CRYSTAL_CHESTPLATE_INACTIVE_AMLODD,
+                    ItemID.CRYSTAL_PLATELEGS_INACTIVE_AMLODD
+            )
+            .build();
+
+    private static final Set<Integer> MELEE_SWITCH_GEAR_IDS = ImmutableSet.<Integer>builder()
+            .add(
+                    ItemID.ECLIPSE_MOON_CHESTPLATE,
+                    ItemID.ECLIPSE_MOON_CHESTPLATE_DEGRADED,
+                    ItemID.ECLIPSE_MOON_TASSETS,
+                    ItemID.ECLIPSE_MOON_TASSETS_DEGRADED,
+                    ItemID.INFERNAL_DEFENDER,
+                    ItemID.INFERNAL_DEFENDER_TROUVER,
+                    ItemID.INFERNAL_DEFENDER_GHOMMAL_5,
+                    ItemID.INFERNAL_DEFENDER_GHOMMAL_5_TROUVER,
+                    ItemID.INFERNAL_DEFENDER_GHOMMAL_6,
+                    ItemID.INFERNAL_DEFENDER_GHOMMAL_6_TROUVER,
+                    ItemID.DRAGON_PARRYINGDAGGER,
+                    ItemID.DRAGON_PARRYINGDAGGER_T,
+                    ItemID.INFERNAL_CAPE,
+                    ItemID.TZHAAR_CAPE_FIRE,
+                    ItemID.TZHAAR_CAPE_FIRE_TROUVER
+            )
+            .build();
+
+    private static final Set<Integer> RANGED_SWITCH_GEAR_IDS = ImmutableSet.<Integer>builder()
+            .add(
+                    ItemID.AVAS_ASSEMBLER,
+                    ItemID.AVAS_ASSEMBLER_TROUVER,
+                    ItemID.AVAS_ASSEMBLER_MASORI,
+                    ItemID.AVAS_ASSEMBLER_MASORI_TROUVER,
+                    ItemID.ANMA_50_REWARD,
+                    ItemID.DIZANAS_QUIVER_CHARGED,
+                    ItemID.DIZANAS_QUIVER_CHARGED_TROUVER,
+                    ItemID.CRYSTAL_CHESTPLATE,
+                    ItemID.CRYSTAL_PLATELEGS,
+                    ItemID.CRYSTAL_CHESTPLATE_HEFIN,
+                    ItemID.CRYSTAL_PLATELEGS_HEFIN,
+                    ItemID.CRYSTAL_CHESTPLATE_ITHELL,
+                    ItemID.CRYSTAL_PLATELEGS_ITHELL,
+                    ItemID.CRYSTAL_CHESTPLATE_IORWERTH,
+                    ItemID.CRYSTAL_PLATELEGS_IORWERTH,
+                    ItemID.CRYSTAL_CHESTPLATE_TRAHAEARN,
+                    ItemID.CRYSTAL_PLATELEGS_TRAHAEARN,
+                    ItemID.CRYSTAL_CHESTPLATE_CADARN,
+                    ItemID.CRYSTAL_PLATELEGS_CADARN,
+                    ItemID.CRYSTAL_CHESTPLATE_CRWYS,
+                    ItemID.CRYSTAL_PLATELEGS_CRWYS,
+                    ItemID.CRYSTAL_CHESTPLATE_AMLODD,
+                    ItemID.CRYSTAL_PLATELEGS_AMLODD
+            )
+            .build();
+
     private TormentedDemonGearClassifier()
     {
     }
@@ -175,11 +264,28 @@ public final class TormentedDemonGearClassifier
     }
 
     /**
+     * Rejects broken, uncharged, or inactive gear that cannot be equipped or used effectively in combat.
+     */
+    public static boolean isUnusableGear(int itemId, String itemName)
+    {
+        if (UNUSABLE_GEAR_IDS.contains(itemId))
+        {
+            return true;
+        }
+        String lower = normalizeName(itemName);
+        if (lower.isEmpty())
+        {
+            return false;
+        }
+        return lower.contains("(broken)") || lower.contains("(inactive)") || lower.endsWith(" 0");
+    }
+
+    /**
      * Classifies an equipped or inventory weapon into MELEE, RANGED, or MAGIC.
      */
     public static CombatStyle classifyWeaponStyle(int itemId, String itemName)
     {
-        if (itemId == ItemID.BARROWS_DHAROK_WEAPON_BROKEN)
+        if (isUnusableGear(itemId, itemName))
         {
             return null;
         }
@@ -228,11 +334,11 @@ public final class TormentedDemonGearClassifier
 
     public static boolean isMeleeSwitchGear(int itemId, String itemName)
     {
-        if (itemId == ItemID.INFERNAL_DEFENDER
-                || itemId == ItemID.DRAGON_PARRYINGDAGGER
-                || itemId == ItemID.DRAGON_PARRYINGDAGGER_T
-                || itemId == ItemID.INFERNAL_CAPE
-                || itemId == ItemID.TZHAAR_CAPE_FIRE)
+        if (isUnusableGear(itemId, itemName))
+        {
+            return false;
+        }
+        if (MELEE_SWITCH_GEAR_IDS.contains(itemId))
         {
             return true;
         }
@@ -241,12 +347,14 @@ public final class TormentedDemonGearClassifier
             return true;
         }
         String lower = normalizeName(itemName);
-        if (lower.isEmpty())
+        if (lower.isEmpty() || lower.contains("hilt") || lower.contains("set"))
         {
             return false;
         }
+        boolean isEclipseMoonArmour = lower.contains("eclipse moon") && !lower.contains("atlatl");
         return lower.contains("emberlight") || lower.contains("arclight") || lower.contains("defender")
                 || lower.contains("infernal cape") || lower.contains("fire cape")
+                || isEclipseMoonArmour
                 || lower.contains("torva") || lower.contains("bandos") || lower.contains("blood moon")
                 || lower.contains("oathplate") || lower.contains("fighter torso") || lower.contains("faceguard")
                 || lower.contains("ferocious gloves") || lower.contains("primordial") || lower.contains("ultor")
@@ -256,10 +364,11 @@ public final class TormentedDemonGearClassifier
 
     public static boolean isRangedSwitchGear(int itemId, String itemName)
     {
-        if (itemId == ItemID.AVAS_ASSEMBLER
-                || itemId == ItemID.ANMA_50_REWARD
-                || itemId == ItemID.DIZANAS_QUIVER_CHARGED
-                || itemId == ItemID.DIZANAS_QUIVER_CHARGED_TROUVER)
+        if (isUnusableGear(itemId, itemName))
+        {
+            return false;
+        }
+        if (RANGED_SWITCH_GEAR_IDS.contains(itemId))
         {
             return true;
         }
@@ -276,7 +385,7 @@ public final class TormentedDemonGearClassifier
                 || lower.contains("blowpipe") || lower.contains("atlatl")
                 || lower.contains("crystal helm") || lower.contains("crystal body") || lower.contains("crystal legs")
                 || lower.contains("masori") || lower.contains("karil") || lower.contains("armadyl")
-                || lower.contains("d'hide") || lower.contains("eclipse moon")
+                || lower.contains("d'hide")
                 || lower.contains("assembler") || lower.contains("quiver")
                 || lower.contains("anguish") || lower.contains("rupture")
                 || lower.contains("zaryte vambraces") || lower.contains("pegasian") || lower.contains("venator ring")
@@ -285,6 +394,10 @@ public final class TormentedDemonGearClassifier
 
     public static boolean isMagicSwitchGear(int itemId, String itemName)
     {
+        if (isUnusableGear(itemId, itemName))
+        {
+            return false;
+        }
         if (classifyWeaponStyle(itemId, itemName) == CombatStyle.MAGIC)
         {
             return true;
