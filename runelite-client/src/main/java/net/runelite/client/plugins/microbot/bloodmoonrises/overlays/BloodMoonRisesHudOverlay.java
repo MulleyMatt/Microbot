@@ -4,8 +4,10 @@ import net.runelite.api.Client;
 import net.runelite.api.Prayer;
 import net.runelite.api.Skill;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver.DrakanDodgePlan;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesConfig;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanComboPhase;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanComboStep;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanPhase;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.MaxillaThreatLevel;
@@ -169,10 +171,20 @@ public class BloodMoonRisesHudOverlay extends OverlayPanel
         }
 
         List<DrakanComboStep> queue = plugin.getDrakanComboQueueSnapshot();
-        if (!queue.isEmpty())
+        if (plugin.isDrakanDodgeWindowActive() && !queue.isEmpty())
         {
-            addLine("Next Dodge:", queue.get(0).getCallout(),
-                    plugin.getDrakanRedGlowTicks() > 0 ? Color.RED : Color.GREEN);
+            DrakanDodgePlan plan = plugin.getDrakanDodgePlan();
+            int stepNum = Math.max(1, plugin.getDrakanComboCompletedSteps() + 1);
+            int total = Math.max(stepNum, plugin.getDrakanComboTotalSteps());
+            String hint = plan != null ? plan.getActionHint() : queue.get(0).getCallout();
+            String seq = BloodMoonRisesCombatSolver.formatDrakanComboSequence(queue);
+            Color c = (plan != null && plan.isStayAdjacent()) ? new Color(0, 225, 255) : Color.GREEN;
+            addLine("CLICK NOW:", stepNum + "/" + total + " " + hint + " [" + seq + "]", c);
+        }
+        else if (plugin.getDrakanComboPhase() == DrakanComboPhase.TELEGRAPHING)
+        {
+            String seq = BloodMoonRisesCombatSolver.formatDrakanComboSequence(queue);
+            addLine("Combo Prep:", seq.isEmpty() ? "WAIT FOR RED GLOW" : "WAIT (" + seq + ")", Color.YELLOW);
         }
         else if (plugin.getLastDrakanSideStep() != null)
         {
@@ -198,8 +210,14 @@ public class BloodMoonRisesHudOverlay extends OverlayPanel
     private void renderWyrdHud()
     {
         addLine("Wyrd HP:", String.format(Locale.ROOT, "%.0f%%", plugin.getWyrdHpPercent()), Color.WHITE);
+        boolean screechOrPool = plugin.getWyrdScreechTicks() > 0 || plugin.isWyrdBloodPoolPhaseActive();
         addLine("Cycle:", plugin.getWyrdCycleStep().getCallout(),
-                plugin.getWyrdScreechTicks() > 0 || plugin.getWyrdBloodyScreechTicks() > 0 ? Color.RED : Color.YELLOW);
+                screechOrPool ? Color.RED : Color.YELLOW);
+
+        if (plugin.isWyrdBloodPoolPhaseActive())
+        {
+            addLine("Blood Pools:", plugin.getWyrdBloodPools().size() + " active (KEEP PRAYERS OFF!)", Color.RED);
+        }
 
         List<WyrdArm> arms = plugin.getWyrdRecordedSet2Arms();
         if (!arms.isEmpty())

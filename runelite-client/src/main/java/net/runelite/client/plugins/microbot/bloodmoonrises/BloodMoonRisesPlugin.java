@@ -4,6 +4,7 @@ import com.google.inject.Provides;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
+import net.runelite.api.ActorSpotAnim;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.Constants;
@@ -12,6 +13,7 @@ import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
 import net.runelite.api.GraphicsObject;
 import net.runelite.api.GroundObject;
+import net.runelite.api.IterableHashTable;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
@@ -26,6 +28,7 @@ import net.runelite.api.coords.Direction;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.AnimationChanged;
+import net.runelite.api.events.AreaSoundEffectPlayed;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameObjectDespawned;
 import net.runelite.api.events.GameObjectSpawned;
@@ -40,13 +43,17 @@ import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.ProjectileMoved;
+import net.runelite.api.events.SoundEffectPlayed;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.SpotanimID;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver.DrakanDodgePlan;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.CombatStyle;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanCleaveType;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanComboPhase;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanComboStep;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanFightRound;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanPhase;
@@ -77,8 +84,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Blood Moon Rises Helper",
@@ -91,7 +102,31 @@ public class BloodMoonRisesPlugin extends Plugin
 {
     private static final int LOW_PRAYER_ALERT_COOLDOWN_TICKS = 8;
     private static final int MECHANIC_ALERT_COOLDOWN_TICKS = 4;
+    private static final int WYRD_BLOODY_SCREECH_INITIAL_TICKS = 10;
+    private static final int WYRD_BLOODY_SCREECH_HOLD_TICKS = 6;
+    private static final long SAME_PRAYER_TOGGLE_MIN_MS = 300L;
     private static final int BLOCKED_TILE_MASK = 0x240100;
+
+    private static final Rs2PrayerEnum[] OVERHEAD_PRAYER_ENUMS = {
+            Rs2PrayerEnum.PROTECT_MELEE,
+            Rs2PrayerEnum.PROTECT_MAGIC,
+            Rs2PrayerEnum.PROTECT_RANGE,
+            Rs2PrayerEnum.SMITE,
+            Rs2PrayerEnum.REDEMPTION,
+            Rs2PrayerEnum.RETRIBUTION
+    };
+
+    private static final Map<Integer, Prayer> VARBIT_TO_PRAYER;
+
+    static
+    {
+        Map<Integer, Prayer> map = new HashMap<>();
+        for (Prayer p : Prayer.values())
+        {
+            map.put(p.getVarbit(), p);
+        }
+        VARBIT_TO_PRAYER = Collections.unmodifiableMap(map);
+    }
 
     @Inject
     private Client client;
@@ -142,13 +177,28 @@ public class BloodMoonRisesPlugin extends Plugin
     private final Map<Integer, CombatStyle> inventoryWeaponStyles = new HashMap<>();
 
     // Prayer assist debounce
-    private int lastOverheadToggleTick = -10;
-    private int lastOffensiveToggleTick = -10;
+    private final Map<Rs2PrayerEnum, Integer> lastPrayerToggleTick = new HashMap<>();
+    private final Map<Rs2PrayerEnum, Long> lastPrayerToggleMillis = new HashMap<>();
     private int lastLowPrayerAlertTick = -20;
     private int lastMechanicAlertTick = -20;
     private boolean postKillPrayerReminder = false;
+    Consumer<Rs2PrayerEnum> prayerToggleAction = Rs2Prayer::toggle;
+    Function<CombatStyle, Rs2PrayerEnum> offensivePrayerSelector = BloodMoonRisesPlugin::getBestOffensivePrayer;
+    LongSupplier clockMillis = System::currentTimeMillis;
 
     // Lowerniel Drakan state (Rounds 1-4)
+    private static final class TimedComboStep
+    {
+        private DrakanComboStep step;
+        private int startCycle;
+
+        private TimedComboStep(DrakanComboStep step, int startCycle)
+        {
+            this.step = step;
+            this.startCycle = startCycle;
+        }
+    }
+
     @Getter
     private NPC drakanNpc = null;
     @Getter
@@ -159,12 +209,32 @@ public class BloodMoonRisesPlugin extends Plugin
     private double drakanHpPercent = 100.0;
     @Getter
     private int drakanEstimatedHp = 3000;
+    @Getter
+    private DrakanComboPhase drakanComboPhase = DrakanComboPhase.IDLE;
+    private final List<TimedComboStep> drakanTimedTelegraphs = new ArrayList<>();
     private final Deque<DrakanComboStep> drakanComboQueue = new ArrayDeque<>();
+    @Getter
+    private int drakanComboTotalSteps = 0;
+    @Getter
+    private int drakanComboCompletedSteps = 0;
+    @Getter
+    private DrakanDodgePlan drakanDodgePlan = null;
+    @Getter
+    private long drakanComboBeatStartMillis = 0L;
+    @Getter
+    private int drakanComboWindowDurationMs = 600;
     @Getter
     private DrakanComboStep lastDrakanSideStep = null;
     @Getter
     private int drakanRedGlowTicks = 0;
-    private int drakanComboResetTicks = 0;
+    private int drakanComboTimeoutTicks = 0;
+    private boolean drakanComboUpdatedThisTick = false;
+    private boolean drakanComboAdvancedThisPacketBatch = false;
+    private int lastDrakanComboAdvanceTick = -10;
+    private int lastDrakanComboGoSoundTick = -10;
+    private int lastDrakanComboBeatSoundTick = -10;
+    private int nextSyntheticTelegraphCycle = 1000;
+    private final Set<Long> consumedDrakanExecSpotanimKeys = new HashSet<>();
     @Getter
     private DrakanCleaveType drakanCleaveType = DrakanCleaveType.NONE;
     @Getter
@@ -195,7 +265,6 @@ public class BloodMoonRisesPlugin extends Plugin
     private final Map<WorldPoint, Integer> lightningShadowTiles = new LinkedHashMap<>();
     @Getter
     private final Set<WorldPoint> drakanBloodPools = new LinkedHashSet<>();
-    private final Set<Integer> seenDrakanSpotanimsThisTick = new HashSet<>();
 
     // Wyrd (Safalaan) state
     @Getter
@@ -225,6 +294,8 @@ public class BloodMoonRisesPlugin extends Plugin
     private final List<WorldPoint> wyrdEscapeTiles = new ArrayList<>();
     @Getter
     private boolean wyrdRangedStrategy = false;
+    private boolean wyrdBloodOrShieldHazardSeenThisTick = false;
+    private boolean wyrdRoarOrScreechSeenThisTick = false;
 
     // Another Night at the Theatre state
     @Getter
@@ -350,6 +421,8 @@ public class BloodMoonRisesPlugin extends Plugin
         activeEncounter = BloodMoonRisesEncounter.NONE;
         previousCombatEncounter = BloodMoonRisesEncounter.NONE;
         postKillPrayerReminder = false;
+        lastPrayerToggleTick.clear();
+        lastPrayerToggleMillis.clear();
 
         resetDrakanState();
         resetWyrdState();
@@ -366,15 +439,15 @@ public class BloodMoonRisesPlugin extends Plugin
         drakanPhase = DrakanPhase.PHASE_1;
         drakanHpPercent = 100.0;
         drakanEstimatedHp = 3000;
-        drakanComboQueue.clear();
+        clearDrakanComboState();
         lastDrakanSideStep = null;
-        drakanRedGlowTicks = 0;
-        drakanComboResetTicks = 0;
+        lastDrakanComboAdvanceTick = -10;
+        lastDrakanComboGoSoundTick = -10;
+        lastDrakanComboBeatSoundTick = -10;
         drakanCleaveType = DrakanCleaveType.NONE;
         drakanCleaveTicks = 0;
         drakanCleaveDangerTiles.clear();
         drakanCleaveSafeTiles.clear();
-        drakanDodgeSafeTiles.clear();
         drakanSparkleTiles.clear();
         drakanBackingSpace = 5;
         drakanMagicThreatTicks = 0;
@@ -387,7 +460,31 @@ public class BloodMoonRisesPlugin extends Plugin
         drakanDashSafeTiles.clear();
         lightningShadowTiles.clear();
         drakanBloodPools.clear();
-        seenDrakanSpotanimsThisTick.clear();
+    }
+
+    public boolean isDrakanDodgeWindowActive()
+    {
+        return (drakanComboPhase == DrakanComboPhase.READY_CLICK_NOW
+                || drakanComboPhase == DrakanComboPhase.EXECUTING)
+                && !drakanComboQueue.isEmpty()
+                && drakanComboTimeoutTicks > 0;
+    }
+
+    public void clearDrakanComboState()
+    {
+        drakanComboPhase = DrakanComboPhase.IDLE;
+        drakanTimedTelegraphs.clear();
+        drakanComboQueue.clear();
+        drakanDodgeSafeTiles.clear();
+        drakanDodgePlan = null;
+        drakanRedGlowTicks = 0;
+        drakanComboTimeoutTicks = 0;
+        drakanComboTotalSteps = 0;
+        drakanComboCompletedSteps = 0;
+        drakanComboBeatStartMillis = 0L;
+        drakanComboUpdatedThisTick = false;
+        drakanComboAdvancedThisPacketBatch = false;
+        consumedDrakanExecSpotanimKeys.clear();
     }
 
     private void resetWyrdState()
@@ -406,6 +503,8 @@ public class BloodMoonRisesPlugin extends Plugin
         wyrdBloodPools.clear();
         wyrdEscapeTiles.clear();
         wyrdRangedStrategy = false;
+        wyrdBloodOrShieldHazardSeenThisTick = false;
+        wyrdRoarOrScreechSeenThisTick = false;
     }
 
     private void resetTheatreState()
@@ -490,7 +589,6 @@ public class BloodMoonRisesPlugin extends Plugin
             return;
         }
         totalTicks++;
-        seenDrakanSpotanimsThisTick.clear();
 
         if (equippedWeaponId == -1 && equippedWeaponName.isEmpty())
         {
@@ -505,21 +603,27 @@ public class BloodMoonRisesPlugin extends Plugin
         handleEncounterTransitions();
         handleAutoPrayers();
         handleAudioAlerts();
+        drakanComboAdvancedThisPacketBatch = false;
     }
 
     private void decrementTimers()
     {
-        if (drakanRedGlowTicks > 0)
+        boolean skipComboTickDecrement = drakanComboUpdatedThisTick;
+        drakanComboUpdatedThisTick = false;
+
+        if (!skipComboTickDecrement)
         {
-            drakanRedGlowTicks--;
-        }
-        if (drakanComboResetTicks > 0)
-        {
-            drakanComboResetTicks--;
-            if (drakanComboResetTicks == 0)
+            if (drakanRedGlowTicks > 0)
             {
-                drakanComboQueue.clear();
-                drakanDodgeSafeTiles.clear();
+                drakanRedGlowTicks--;
+            }
+            if (drakanComboTimeoutTicks > 0)
+            {
+                drakanComboTimeoutTicks--;
+                if (drakanComboTimeoutTicks == 0)
+                {
+                    clearDrakanComboState();
+                }
             }
         }
         if (drakanCleaveTicks > 0)
@@ -621,6 +725,8 @@ public class BloodMoonRisesPlugin extends Plugin
 
         drakanBloodPools.clear();
         wyrdBloodPools.clear();
+        wyrdBloodOrShieldHazardSeenThisTick = false;
+        wyrdRoarOrScreechSeenThisTick = false;
 
         WorldView wv = client.getTopLevelWorldView();
         if (wv == null)
@@ -791,6 +897,7 @@ public class BloodMoonRisesPlugin extends Plugin
 
         scanGraphicsObjects(wv);
         scanSceneObjects(wv);
+        evaluateWyrdHazardStateAfterScan();
 
         boolean hasDrakanInterludeNpc = !drakanBloodWaves.isEmpty()
                 || hasNpcInView(wv, BloodMoonRisesIds.NPC_DRAKAN_FINAL_PORTAL)
@@ -905,7 +1012,10 @@ public class BloodMoonRisesPlugin extends Plugin
     private void scanGraphicsObjects(WorldView wv)
     {
         drakanSparkleTiles.clear();
-        boolean sawWyrdPool = false;
+        if (wv.getGraphicsObjects() == null)
+        {
+            return;
+        }
 
         for (GraphicsObject gfx : wv.getGraphicsObjects())
         {
@@ -914,6 +1024,15 @@ public class BloodMoonRisesPlugin extends Plugin
                 continue;
             }
             int id = gfx.getId();
+            if (wyrdNpc != null && BloodMoonRisesIds.WYRD_BLOODY_SCREECH_EFFECT_SPOTANIMS.contains(id))
+            {
+                wyrdBloodOrShieldHazardSeenThisTick = true;
+            }
+            else if (wyrdNpc != null && id == BloodMoonRisesIds.SPOTANIM_WYRD_ROAR)
+            {
+                wyrdRoarOrScreechSeenThisTick = true;
+            }
+
             LocalPoint lp = gfx.getLocation();
             if (lp == null)
             {
@@ -933,23 +1052,45 @@ public class BloodMoonRisesPlugin extends Plugin
             {
                 drakanBloodPools.add(wp);
                 wyrdBloodPools.add(wp);
-                sawWyrdPool = true;
+                wyrdBloodOrShieldHazardSeenThisTick = true;
             }
         }
+    }
 
-        if (wyrdNpc != null)
+    private void evaluateWyrdHazardStateAfterScan()
+    {
+        if (wyrdNpc == null && activeEncounter != BloodMoonRisesEncounter.WYRD_FIGHT)
         {
-            if (wyrdNpc.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_WYRD_MAGIC_SHIELD) || sawWyrdPool)
+            return;
+        }
+        boolean bloodOrShieldHazard = hasActiveWyrdBloodOrShieldHazard();
+        boolean roarOrScreechAnim = wyrdRoarOrScreechSeenThisTick
+                || (wyrdNpc != null && (hasActorSpotAnim(wyrdNpc, BloodMoonRisesIds.SPOTANIM_WYRD_ROAR)
+                || BloodMoonRisesIds.WYRD_SCREECH_ANIMS.contains(wyrdNpc.getAnimation())));
+
+        if (bloodOrShieldHazard)
+        {
+            wyrdCycleStep = WyrdCycleStep.BLOODY_SCREECH;
+            wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, WYRD_BLOODY_SCREECH_HOLD_TICKS);
+        }
+        else if (roarOrScreechAnim)
+        {
+            if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH)
             {
-                wyrdCycleStep = WyrdCycleStep.BLOODY_SCREECH;
-                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, 2);
+                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, WYRD_BLOODY_SCREECH_HOLD_TICKS);
             }
-            else if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH && wyrdBloodyScreechTicks <= 0 && wyrdBloodPools.isEmpty())
+            else
             {
-                wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
-                wyrdPunchCountInSet = 0;
-                wyrdEscapeTiles.clear();
+                wyrdScreechTicks = Math.max(wyrdScreechTicks, 2);
             }
+        }
+        else if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH
+                && wyrdBloodyScreechTicks <= 0
+                && wyrdScreechTicks <= 0)
+        {
+            wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
+            wyrdPunchCountInSet = 0;
+            wyrdEscapeTiles.clear();
         }
     }
 
@@ -982,12 +1123,21 @@ public class BloodMoonRisesPlugin extends Plugin
                     continue;
                 }
                 GroundObject groundObj = tile.getGroundObject();
-                if (groundObj != null && BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(groundObj.getId()))
+                if (groundObj != null)
                 {
+                    int groundId = groundObj.getId();
                     WorldPoint wp = groundObj.getWorldLocation();
                     if (wp != null)
                     {
-                        maidenBloodPools.add(wp);
+                        if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(groundId))
+                        {
+                            maidenBloodPools.add(wp);
+                        }
+                        else if (groundId == BloodMoonRisesIds.OBJ_BLOOD_RAIN)
+                        {
+                            wyrdBloodPools.add(wp);
+                            drakanBloodPools.add(wp);
+                        }
                     }
                 }
 
@@ -1011,6 +1161,11 @@ public class BloodMoonRisesPlugin extends Plugin
                     if (id == BloodMoonRisesIds.OBJ_BLOOD_ORB)
                     {
                         refineryBloodOrbs.add(wp);
+                    }
+                    else if (id == BloodMoonRisesIds.OBJ_BLOOD_RAIN)
+                    {
+                        wyrdBloodPools.add(wp);
+                        drakanBloodPools.add(wp);
                     }
                     else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(id))
                     {
@@ -1110,13 +1265,7 @@ public class BloodMoonRisesPlugin extends Plugin
             drakanBackingSpace = BloodMoonRisesCombatSolver.computeDrakanBackingSpace(
                     playerTile, bossToPlayer, 5, this::isTileWalkable);
 
-            drakanDodgeSafeTiles.clear();
-            DrakanComboStep nextStep = drakanComboQueue.peekFirst();
-            if (nextStep != null && playerTile != null)
-            {
-                drakanDodgeSafeTiles.addAll(
-                        BloodMoonRisesCombatSolver.computeDrakanSafeDodgeTiles(playerTile, bossToPlayer, nextStep));
-            }
+            recomputeDrakanDodgePlan(playerTile);
 
             if (drakanCleaveType != DrakanCleaveType.NONE)
             {
@@ -1193,7 +1342,7 @@ public class BloodMoonRisesPlugin extends Plugin
             wyrdSlamSafeTile = null;
         }
 
-        if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH && playerTile != null)
+        if (isWyrdBloodPoolPhaseActive() && playerTile != null)
         {
             wyrdEscapeTiles.clear();
             wyrdEscapeTiles.addAll(BloodMoonRisesCombatSolver.computeWyrdBloodyScreechEscapeTiles(
@@ -1357,6 +1506,23 @@ public class BloodMoonRisesPlugin extends Plugin
                 }
             }
         }
+        else if (id == BloodMoonRisesIds.NPC_WYRD && !npc.isDead())
+        {
+            wyrdNpc = npc;
+        }
+        else if (id == BloodMoonRisesIds.NPC_BLOOD_RAIN)
+        {
+            WorldPoint wp = npc.getWorldLocation();
+            if (wp != null)
+            {
+                drakanBloodPools.add(wp);
+                wyrdBloodPools.add(wp);
+            }
+            if (isWyrdEncounterActive())
+            {
+                triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_INITIAL_TICKS);
+            }
+        }
         else if (id == BloodMoonRisesIds.NPC_MAIDEN_HEALER && config.soundAlerts())
         {
             triggerMechanicSound();
@@ -1394,10 +1560,22 @@ public class BloodMoonRisesPlugin extends Plugin
             lastFeralVyreHealth.remove(npc.getIndex());
             healingFeralVyreIndices.remove(npc.getIndex());
         }
+        else if (id == BloodMoonRisesIds.NPC_BLOOD_RAIN)
+        {
+            WorldPoint wp = npc.getWorldLocation();
+            if (wp != null)
+            {
+                wyrdBloodPools.remove(wp);
+                drakanBloodPools.remove(wp);
+            }
+            if (isWyrdEncounterActive() && wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH)
+            {
+                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, WYRD_BLOODY_SCREECH_HOLD_TICKS);
+            }
+        }
         else if (BloodMoonRisesIds.DRAKAN_BOSS_IDS.contains(id))
         {
-            drakanComboQueue.clear();
-            drakanDodgeSafeTiles.clear();
+            clearDrakanComboState();
             drakanCleaveType = DrakanCleaveType.NONE;
             drakanCleaveTicks = 0;
         }
@@ -1443,7 +1621,7 @@ public class BloodMoonRisesPlugin extends Plugin
         Player local = client.getLocalPlayer();
         if (actor == local)
         {
-            if (BloodMoonRisesIds.PLAYER_DODGE_ANIMS.contains(anim) && !drakanComboQueue.isEmpty())
+            if (BloodMoonRisesIds.PLAYER_DODGE_ANIMS.contains(anim) && isDrakanDodgeWindowActive())
             {
                 advanceDrakanComboStep();
             }
@@ -1478,20 +1656,34 @@ public class BloodMoonRisesPlugin extends Plugin
     {
         if (BloodMoonRisesIds.DRAKAN_DEATH_ANIMS.contains(anim))
         {
-            drakanComboQueue.clear();
-            drakanDodgeSafeTiles.clear();
+            clearDrakanComboState();
             drakanMagicThreatTicks = 0;
+            return;
+        }
+        if (BloodMoonRisesIds.DRAKAN_MELEE_ANIMS.contains(anim))
+        {
+            clearDrakanComboState();
             return;
         }
         if (BloodMoonRisesIds.DRAKAN_MAGIC_ANIMS.contains(anim))
         {
+            clearDrakanComboState();
             drakanMagicThreatTicks = 6;
             triggerMechanicSound();
         }
+        else if (BloodMoonRisesIds.DRAKAN_COMBO_TELEGRAPH_ANIMS.contains(anim))
+        {
+            if (drakanComboPhase != DrakanComboPhase.TELEGRAPHING)
+            {
+                clearDrakanComboState();
+                drakanComboPhase = DrakanComboPhase.TELEGRAPHING;
+            }
+            drakanComboTimeoutTicks = 8;
+            drakanComboUpdatedThisTick = true;
+        }
         else if (BloodMoonRisesIds.DRAKAN_COMBO_READY_ANIMS.contains(anim))
         {
-            drakanRedGlowTicks = 3;
-            drakanComboResetTicks = 12;
+            triggerDrakanRedGlow(false);
         }
         else if (BloodMoonRisesIds.DRAKAN_LEFT_JAB_ANIMS.contains(anim)
                 || BloodMoonRisesIds.DRAKAN_RIGHT_JAB_ANIMS.contains(anim)
@@ -1501,11 +1693,13 @@ public class BloodMoonRisesPlugin extends Plugin
         }
         else if (BloodMoonRisesIds.DRAKAN_STAB_TELEGRAPH_ANIMS.contains(anim))
         {
+            clearDrakanComboState();
             drakanCleaveType = DrakanCleaveType.FRONT_BACK_STAB;
             drakanCleaveTicks = 6;
         }
         else if (BloodMoonRisesIds.DRAKAN_SWIPE_TELEGRAPH_ANIMS.contains(anim))
         {
+            clearDrakanComboState();
             drakanCleaveType = DrakanCleaveType.SEMICIRCLE_SWIPE;
             drakanCleaveTicks = 7;
         }
@@ -1519,20 +1713,50 @@ public class BloodMoonRisesPlugin extends Plugin
         }
         else if (BloodMoonRisesIds.DRAKAN_PHASE_OUT_ANIMS.contains(anim))
         {
-            drakanComboQueue.clear();
-            drakanDodgeSafeTiles.clear();
+            clearDrakanComboState();
         }
     }
 
     private void advanceDrakanComboStep()
     {
-        if (!drakanComboQueue.isEmpty())
+        if (drakanComboQueue.isEmpty())
         {
-            DrakanComboStep popped = drakanComboQueue.pollFirst();
-            if (popped == DrakanComboStep.LEFT || popped == DrakanComboStep.RIGHT)
-            {
-                lastDrakanSideStep = popped;
-            }
+            clearDrakanComboState();
+            return;
+        }
+        if (drakanComboAdvancedThisPacketBatch || totalTicks == lastDrakanComboAdvanceTick)
+        {
+            return;
+        }
+        drakanComboAdvancedThisPacketBatch = true;
+        lastDrakanComboAdvanceTick = totalTicks;
+
+        DrakanComboStep popped = drakanComboQueue.pollFirst();
+        if (popped == DrakanComboStep.LEFT || popped == DrakanComboStep.RIGHT)
+        {
+            lastDrakanSideStep = popped;
+        }
+        drakanComboCompletedSteps++;
+
+        if (drakanComboQueue.isEmpty())
+        {
+            clearDrakanComboState();
+            return;
+        }
+
+        drakanComboPhase = DrakanComboPhase.EXECUTING;
+        drakanRedGlowTicks = 2;
+        drakanComboTimeoutTicks = 4;
+        drakanComboUpdatedThisTick = true;
+        drakanComboBeatStartMillis = System.currentTimeMillis();
+        drakanComboWindowDurationMs = 600;
+        recomputeDrakanDodgePlan(getLocalPlayerTile());
+
+        if (config != null && config.soundAlerts() && config.drakanComboBeatAudio()
+                && totalTicks - lastDrakanComboBeatSoundTick >= 1)
+        {
+            Rs2SoundAlert.triggerAlert("", config.soundVolume());
+            lastDrakanComboBeatSoundTick = totalTicks;
         }
     }
 
@@ -1541,7 +1765,21 @@ public class BloodMoonRisesPlugin extends Plugin
         if (anim == BloodMoonRisesIds.ANIM_WYRD_PUNCH_RIGHT || anim == BloodMoonRisesIds.ANIM_WYRD_PUNCH_LEFT)
         {
             WyrdArm arm = anim == BloodMoonRisesIds.ANIM_WYRD_PUNCH_RIGHT ? WyrdArm.RIGHT : WyrdArm.LEFT;
-            if (wyrdCycleStep == WyrdCycleStep.DOUBLE_SLAM || wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH)
+            if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH)
+            {
+                if (!wyrdBloodPools.isEmpty() || hasActiveWyrdBloodOrShieldHazard())
+                {
+                    return;
+                }
+                wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
+                wyrdBloodyScreechTicks = 0;
+                wyrdScreechTicks = 0;
+                wyrdPunchCountInSet = 0;
+                wyrdRecordedSet2Arms.clear();
+                wyrdSlamIndex = 0;
+                wyrdEscapeTiles.clear();
+            }
+            else if (wyrdCycleStep == WyrdCycleStep.DOUBLE_SLAM)
             {
                 wyrdCycleStep = WyrdCycleStep.PUNCH_SET_1;
                 wyrdPunchCountInSet = 0;
@@ -1567,20 +1805,14 @@ public class BloodMoonRisesPlugin extends Plugin
         }
         else if (BloodMoonRisesIds.WYRD_SCREECH_ANIMS.contains(anim))
         {
-            wyrdScreechTicks = 6;
-            if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_1)
-            {
-                wyrdCycleStep = WyrdCycleStep.SCREECH_1;
-            }
-            else if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_2)
-            {
-                wyrdCycleStep = WyrdCycleStep.SCREECH_2;
-                wyrdSlamIndex = 0;
-            }
-            triggerMechanicSound();
+            triggerWyrdScreechImmediate();
         }
         else if (BloodMoonRisesIds.WYRD_TANTRUM_ANIMS.contains(anim))
         {
+            if (isWyrdBloodPoolPhaseActive())
+            {
+                return;
+            }
             wyrdCycleStep = WyrdCycleStep.DOUBLE_SLAM;
             wyrdSlamHighlightTicks = 4;
             if (wyrdSlamIndex < wyrdRecordedSet2Arms.size() - 1)
@@ -1607,24 +1839,20 @@ public class BloodMoonRisesPlugin extends Plugin
         }
         else if (npcId == BloodMoonRisesIds.NPC_WYRD)
         {
-            if (npc.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_WYRD_ROAR))
+            wyrdNpc = npc;
+            if (hasActorAnySpotAnim(npc, BloodMoonRisesIds.WYRD_BLOODY_SCREECH_EFFECT_SPOTANIMS)
+                    || hasActorAnySpotAnim(npc, BloodMoonRisesIds.WYRD_BLOOD_POOL_ACTIVE_SPOTANIMS))
             {
-                wyrdScreechTicks = Math.max(wyrdScreechTicks, 6);
+                triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_INITIAL_TICKS);
             }
-            if (npc.hasSpotAnim(BloodMoonRisesIds.SPOTANIM_WYRD_MAGIC_SHIELD))
+            if (hasActorSpotAnim(npc, BloodMoonRisesIds.SPOTANIM_WYRD_ROAR))
             {
-                wyrdCycleStep = WyrdCycleStep.BLOODY_SCREECH;
-                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, 8);
-                triggerMechanicSound();
+                triggerWyrdScreechImmediate();
             }
-            for (int id : BloodMoonRisesIds.WYRD_TANTRUM_SPOTANIMS)
+            if (!isWyrdBloodPoolPhaseActive() && hasActorAnySpotAnim(npc, BloodMoonRisesIds.WYRD_TANTRUM_SPOTANIMS))
             {
-                if (npc.hasSpotAnim(id))
-                {
-                    wyrdCycleStep = WyrdCycleStep.DOUBLE_SLAM;
-                    wyrdSlamHighlightTicks = 4;
-                    break;
-                }
+                wyrdCycleStep = WyrdCycleStep.DOUBLE_SLAM;
+                wyrdSlamHighlightTicks = 4;
             }
         }
         else if (BloodMoonRisesIds.ALL_VENATOR_IDS.contains(npcId))
@@ -1649,11 +1877,58 @@ public class BloodMoonRisesPlugin extends Plugin
 
     private void scanActorSpotanimsForDrakan(NPC drakan)
     {
+        if (drakan == null)
+        {
+            return;
+        }
+        IterableHashTable<ActorSpotAnim> spotAnims = drakan.getSpotAnims();
+        if (spotAnims != null)
+        {
+            int fallbackCycle = client != null ? client.getGameCycle() : totalTicks * 30;
+            for (ActorSpotAnim sa : spotAnims)
+            {
+                if (sa == null)
+                {
+                    continue;
+                }
+                int id = sa.getId();
+                int cycle = sa.getStartCycle() > 0 ? sa.getStartCycle() : fallbackCycle;
+                handleDrakanSpotanimId(id, cycle);
+            }
+            return;
+        }
+
+        // Fallback for lightweight mocks where getSpotAnims() is null
+        int cycle = client != null ? client.getGameCycle() : totalTicks * 30;
         for (int id : BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS)
         {
             if (drakan.hasSpotAnim(id))
             {
-                drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 6);
+                handleDrakanSpotanimId(id, cycle);
+                break;
+            }
+        }
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_LEFT_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id))
+            {
+                handleDrakanSpotanimId(id, cycle);
+                break;
+            }
+        }
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_RIGHT_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id))
+            {
+                handleDrakanSpotanimId(id, cycle);
+                break;
+            }
+        }
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_SPIN_SPOTANIMS)
+        {
+            if (drakan.hasSpotAnim(id))
+            {
+                handleDrakanSpotanimId(id, cycle);
                 break;
             }
         }
@@ -1661,35 +1936,134 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             if (drakan.hasSpotAnim(id))
             {
-                drakanRedGlowTicks = 3;
-                drakanComboResetTicks = 12;
+                handleDrakanSpotanimId(id, cycle);
                 break;
             }
         }
-        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_LEFT_SPOTANIMS)
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_LEFT_EXEC_SPOTANIMS)
         {
-            if (drakan.hasSpotAnim(id) && seenDrakanSpotanimsThisTick.add(id))
+            if (drakan.hasSpotAnim(id))
             {
-                enqueueDrakanComboStep(DrakanComboStep.LEFT);
+                handleDrakanSpotanimId(id, cycle);
                 break;
             }
         }
-        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_RIGHT_SPOTANIMS)
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_RIGHT_EXEC_SPOTANIMS)
         {
-            if (drakan.hasSpotAnim(id) && seenDrakanSpotanimsThisTick.add(id))
+            if (drakan.hasSpotAnim(id))
             {
-                enqueueDrakanComboStep(DrakanComboStep.RIGHT);
+                handleDrakanSpotanimId(id, cycle);
                 break;
             }
         }
-        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_SPIN_SPOTANIMS)
+        for (int id : BloodMoonRisesIds.DRAKAN_COMBO_SPIN_EXEC_SPOTANIMS)
         {
-            if (drakan.hasSpotAnim(id) && seenDrakanSpotanimsThisTick.add(id))
+            if (drakan.hasSpotAnim(id))
             {
-                enqueueDrakanComboStep(DrakanComboStep.SPIN_SLAM);
+                handleDrakanSpotanimId(id, cycle);
                 break;
             }
         }
+    }
+
+    private void handleDrakanSpotanimId(int id, int startCycle)
+    {
+        if (BloodMoonRisesIds.DRAKAN_BLOOD_BOLT_SPOTANIMS.contains(id))
+        {
+            drakanMagicThreatTicks = Math.max(drakanMagicThreatTicks, 6);
+        }
+        else if (BloodMoonRisesIds.DRAKAN_COMBO_LEFT_SPOTANIMS.contains(id))
+        {
+            recordDrakanTelegraph(DrakanComboStep.LEFT, startCycle);
+        }
+        else if (BloodMoonRisesIds.DRAKAN_COMBO_RIGHT_SPOTANIMS.contains(id))
+        {
+            recordDrakanTelegraph(DrakanComboStep.RIGHT, startCycle);
+        }
+        else if (BloodMoonRisesIds.DRAKAN_COMBO_SPIN_SPOTANIMS.contains(id))
+        {
+            recordDrakanTelegraph(DrakanComboStep.SPIN_SLAM, startCycle);
+        }
+        else if (BloodMoonRisesIds.DRAKAN_RED_GLOW_SPOTANIMS.contains(id))
+        {
+            triggerDrakanRedGlow(id == SpotanimID.VFX_DRAKAN_UNDERGLOW_45);
+        }
+        else if (BloodMoonRisesIds.DRAKAN_COMBO_LEFT_EXEC_SPOTANIMS.contains(id)
+                || BloodMoonRisesIds.DRAKAN_COMBO_RIGHT_EXEC_SPOTANIMS.contains(id)
+                || BloodMoonRisesIds.DRAKAN_COMBO_SPIN_EXEC_SPOTANIMS.contains(id))
+        {
+            long execKey = (((long) id) << 32) | (startCycle & 0xFFFFFFFFL);
+            boolean newlyConsumed = consumedDrakanExecSpotanimKeys.add(execKey);
+            if (newlyConsumed && isDrakanDodgeWindowActive())
+            {
+                advanceDrakanComboStep();
+            }
+        }
+    }
+
+    public void recordDrakanTelegraph(DrakanComboStep step, int startCycle)
+    {
+        if (step == null)
+        {
+            return;
+        }
+        if (drakanComboPhase == DrakanComboPhase.READY_CLICK_NOW
+                || drakanComboPhase == DrakanComboPhase.EXECUTING)
+        {
+            return;
+        }
+
+        // Check for opposite-side or SPIN_SLAM arrivals within <= 5 cycles (0.10s) to merge 360-degree blood rings
+        // BEFORE checking size >= 4, so simultaneous L+R telegraphs upgrade to a single SPIN_SLAM beat.
+        for (TimedComboStep existing : drakanTimedTelegraphs)
+        {
+            if (Math.abs(existing.startCycle - startCycle) <= 5)
+            {
+                boolean oppositeSides = (existing.step == DrakanComboStep.LEFT && step == DrakanComboStep.RIGHT)
+                        || (existing.step == DrakanComboStep.RIGHT && step == DrakanComboStep.LEFT);
+                boolean involvesSpin = existing.step == DrakanComboStep.SPIN_SLAM || step == DrakanComboStep.SPIN_SLAM;
+                if (oppositeSides || involvesSpin)
+                {
+                    existing.step = DrakanComboStep.SPIN_SLAM;
+                    existing.startCycle = Math.min(existing.startCycle, startCycle);
+                    rebuildDrakanComboQueueFromTimed();
+                    return;
+                }
+            }
+        }
+
+        // Coalesce same-side duplicate telegraph layers within <= 8 cycles (0.16s).
+        for (TimedComboStep existing : drakanTimedTelegraphs)
+        {
+            if (existing.step == step && Math.abs(existing.startCycle - startCycle) <= 8)
+            {
+                return;
+            }
+        }
+
+        if (drakanTimedTelegraphs.size() >= 4)
+        {
+            return;
+        }
+        drakanTimedTelegraphs.add(new TimedComboStep(step, startCycle));
+        rebuildDrakanComboQueueFromTimed();
+    }
+
+    private void rebuildDrakanComboQueueFromTimed()
+    {
+        drakanTimedTelegraphs.sort((a, b) -> Integer.compare(a.startCycle, b.startCycle));
+        drakanComboQueue.clear();
+        for (TimedComboStep timed : drakanTimedTelegraphs)
+        {
+            drakanComboQueue.addLast(timed.step);
+        }
+        drakanComboPhase = DrakanComboPhase.TELEGRAPHING;
+        drakanComboTotalSteps = drakanComboQueue.size();
+        drakanComboCompletedSteps = 0;
+        drakanComboTimeoutTicks = 8;
+        drakanComboUpdatedThisTick = true;
+        drakanDodgePlan = null;
+        drakanDodgeSafeTiles.clear();
     }
 
     public void enqueueDrakanComboStep(DrakanComboStep step)
@@ -1698,11 +2072,93 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             return;
         }
-        if (drakanComboQueue.size() < 4)
+        int cycle = nextSyntheticTelegraphCycle;
+        nextSyntheticTelegraphCycle += 20;
+        recordDrakanTelegraph(step, cycle);
+    }
+
+    public void triggerDrakanRedGlow(boolean isSlowUnderglow)
+    {
+        if (drakanComboQueue.isEmpty())
         {
-            drakanComboQueue.addLast(step);
+            return;
         }
-        drakanComboResetTicks = 14;
+        if (drakanComboPhase == DrakanComboPhase.READY_CLICK_NOW
+                || drakanComboPhase == DrakanComboPhase.EXECUTING)
+        {
+            return;
+        }
+        drakanComboPhase = DrakanComboPhase.READY_CLICK_NOW;
+        drakanRedGlowTicks = 2;
+        drakanComboTimeoutTicks = isSlowUnderglow ? 5 : 4;
+        drakanComboUpdatedThisTick = true;
+        drakanComboBeatStartMillis = System.currentTimeMillis();
+        drakanComboWindowDurationMs = 600;
+        recomputeDrakanDodgePlan(getLocalPlayerTile());
+
+        if (config != null && config.soundAlerts() && totalTicks - lastDrakanComboGoSoundTick >= 1)
+        {
+            Rs2SoundAlert.triggerAlert("", config.soundVolume());
+            lastDrakanComboGoSoundTick = totalTicks;
+        }
+    }
+
+    private WorldPoint getLocalPlayerTile()
+    {
+        if (client == null || client.getLocalPlayer() == null)
+        {
+            return null;
+        }
+        return client.getLocalPlayer().getWorldLocation();
+    }
+
+    private void recomputeDrakanDodgePlan(WorldPoint playerTile)
+    {
+        drakanDodgeSafeTiles.clear();
+        drakanDodgePlan = null;
+
+        if (!isDrakanDodgeWindowActive() || drakanNpc == null || playerTile == null)
+        {
+            return;
+        }
+
+        WorldPoint bossLoc = drakanNpc.getWorldLocation();
+        if (bossLoc == null)
+        {
+            return;
+        }
+        int bossSize = Math.max(2, drakanNpc.getComposition() != null ? drakanNpc.getComposition().getSize() : 2);
+
+        // Guard against ally targeting in Rounds 1-3 when Drakan faces away from the player
+        if (drakanNpc.getInteracting() instanceof NPC)
+        {
+            Direction facing = BloodMoonRisesCombatSolver.directionFromOrientation(drakanNpc.getOrientation());
+            int[] f = BloodMoonRisesCombatSolver.forwardOffset(facing);
+            double centerX = bossLoc.getX() + (bossSize - 1) / 2.0;
+            double centerY = bossLoc.getY() + (bossSize - 1) / 2.0;
+            double dx = playerTile.getX() - centerX;
+            double dy = playerTile.getY() - centerY;
+            if (dx * f[0] + dy * f[1] <= 0.5)
+            {
+                return;
+            }
+        }
+
+        DrakanComboStep nextStep = drakanComboQueue.peekFirst();
+        if (nextStep == null)
+        {
+            return;
+        }
+
+        Direction bossAxis = BloodMoonRisesCombatSolver.resolveDrakanCombatAxis(
+                bossLoc, bossSize, drakanNpc.getOrientation(), playerTile);
+        boolean invertSides = config != null && config.invertDrakanComboSides();
+        drakanDodgePlan = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossLoc, bossSize, bossAxis, playerTile, nextStep, invertSides);
+        if (drakanDodgePlan != null && drakanDodgePlan.getPrimarySafeTile() != null)
+        {
+            drakanDodgeSafeTiles.add(drakanDodgePlan.getPrimarySafeTile());
+        }
     }
 
     @Subscribe
@@ -1715,33 +2171,68 @@ public class BloodMoonRisesPlugin extends Plugin
         }
         int id = gfx.getId();
         LocalPoint lp = gfx.getLocation();
-        if (lp == null)
-        {
-            return;
-        }
-        WorldPoint wp = WorldPoint.fromLocal(client, lp);
-        if (wp == null)
-        {
-            return;
-        }
+        WorldPoint wp = lp != null ? WorldPoint.fromLocal(client, lp) : null;
 
-        if (BloodMoonRisesIds.DRAKAN_LIGHTNING_SHADOW_SPOTANIMS.contains(id))
+        if (wp != null && BloodMoonRisesIds.DRAKAN_LIGHTNING_SHADOW_SPOTANIMS.contains(id))
         {
             lightningShadowTiles.put(wp, 5);
         }
         else if (BloodMoonRisesIds.WYRD_BLOOD_POOL_CLEAR_SPOTANIMS.contains(id))
         {
-            wyrdBloodPools.remove(wp);
-            drakanBloodPools.remove(wp);
+            if (wp != null)
+            {
+                wyrdBloodPools.remove(wp);
+                drakanBloodPools.remove(wp);
+            }
+            if (isWyrdEncounterActive())
+            {
+                triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_HOLD_TICKS);
+            }
         }
         else if (BloodMoonRisesIds.WYRD_BLOOD_POOL_ACTIVE_SPOTANIMS.contains(id))
         {
-            wyrdBloodPools.add(wp);
-            drakanBloodPools.add(wp);
+            if (wp != null)
+            {
+                wyrdBloodPools.add(wp);
+                drakanBloodPools.add(wp);
+            }
+            if (isWyrdEncounterActive())
+            {
+                triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_INITIAL_TICKS);
+            }
         }
-        else if (BloodMoonRisesIds.MAIDEN_BLOOD_SPOTANIMS.contains(id))
+        else if (isWyrdEncounterActive() && BloodMoonRisesIds.WYRD_BLOODY_SCREECH_EFFECT_SPOTANIMS.contains(id))
+        {
+            triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_INITIAL_TICKS);
+        }
+        else if (isWyrdEncounterActive() && id == BloodMoonRisesIds.SPOTANIM_WYRD_ROAR)
+        {
+            triggerWyrdScreechImmediate();
+        }
+        else if (wp != null && BloodMoonRisesIds.MAIDEN_BLOOD_SPOTANIMS.contains(id))
         {
             maidenBloodPools.add(wp);
+        }
+        else if (wp != null && drakanNpc != null && drakanNpc.getWorldLocation() != null
+                && BloodMoonRisesCombatSolver.chebyshevDistanceToFootprint(wp, drakanNpc.getWorldLocation(), 2) <= 6)
+        {
+            int cycle = gfx.getStartCycle() > 0 ? gfx.getStartCycle() : client.getGameCycle();
+            if (BloodMoonRisesIds.DRAKAN_COMBO_LEFT_SPOTANIMS.contains(id))
+            {
+                recordDrakanTelegraph(DrakanComboStep.LEFT, cycle);
+            }
+            else if (BloodMoonRisesIds.DRAKAN_COMBO_RIGHT_SPOTANIMS.contains(id))
+            {
+                recordDrakanTelegraph(DrakanComboStep.RIGHT, cycle);
+            }
+            else if (BloodMoonRisesIds.DRAKAN_COMBO_SPIN_SPOTANIMS.contains(id))
+            {
+                recordDrakanTelegraph(DrakanComboStep.SPIN_SLAM, cycle);
+            }
+            else if (BloodMoonRisesIds.DRAKAN_RED_GLOW_SPOTANIMS.contains(id))
+            {
+                triggerDrakanRedGlow(id == SpotanimID.VFX_DRAKAN_UNDERGLOW_45);
+            }
         }
     }
 
@@ -1778,6 +2269,15 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             refineryBloodOrbs.add(wp);
         }
+        else if (id == BloodMoonRisesIds.OBJ_BLOOD_RAIN)
+        {
+            wyrdBloodPools.add(wp);
+            drakanBloodPools.add(wp);
+            if (isWyrdEncounterActive())
+            {
+                triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_INITIAL_TICKS);
+            }
+        }
         else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(id))
         {
             maidenBloodPools.add(wp);
@@ -1796,6 +2296,15 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             refineryBloodOrbs.remove(go.getWorldLocation());
         }
+        else if (go.getId() == BloodMoonRisesIds.OBJ_BLOOD_RAIN)
+        {
+            wyrdBloodPools.remove(go.getWorldLocation());
+            drakanBloodPools.remove(go.getWorldLocation());
+            if (isWyrdEncounterActive() && wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH)
+            {
+                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, WYRD_BLOODY_SCREECH_HOLD_TICKS);
+            }
+        }
         else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(go.getId()))
         {
             maidenBloodPools.remove(go.getWorldLocation());
@@ -1806,9 +2315,24 @@ public class BloodMoonRisesPlugin extends Plugin
     public void onGroundObjectSpawned(GroundObjectSpawned event)
     {
         GroundObject go = event.getGroundObject();
-        if (go != null && BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(go.getId()) && go.getWorldLocation() != null)
+        if (go == null || go.getWorldLocation() == null)
         {
-            maidenBloodPools.add(go.getWorldLocation());
+            return;
+        }
+        int id = go.getId();
+        WorldPoint wp = go.getWorldLocation();
+        if (id == BloodMoonRisesIds.OBJ_BLOOD_RAIN)
+        {
+            wyrdBloodPools.add(wp);
+            drakanBloodPools.add(wp);
+            if (isWyrdEncounterActive())
+            {
+                triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_INITIAL_TICKS);
+            }
+        }
+        else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(id))
+        {
+            maidenBloodPools.add(wp);
         }
     }
 
@@ -1816,9 +2340,58 @@ public class BloodMoonRisesPlugin extends Plugin
     public void onGroundObjectDespawned(GroundObjectDespawned event)
     {
         GroundObject go = event.getGroundObject();
-        if (go != null && BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(go.getId()) && go.getWorldLocation() != null)
+        if (go == null || go.getWorldLocation() == null)
         {
-            maidenBloodPools.remove(go.getWorldLocation());
+            return;
+        }
+        int id = go.getId();
+        WorldPoint wp = go.getWorldLocation();
+        if (id == BloodMoonRisesIds.OBJ_BLOOD_RAIN)
+        {
+            wyrdBloodPools.remove(wp);
+            drakanBloodPools.remove(wp);
+            if (isWyrdEncounterActive() && wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH)
+            {
+                wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, WYRD_BLOODY_SCREECH_HOLD_TICKS);
+            }
+        }
+        else if (BloodMoonRisesIds.MAIDEN_BLOOD_OBJECT_IDS.contains(id))
+        {
+            maidenBloodPools.remove(wp);
+        }
+    }
+
+    @Subscribe
+    public void onSoundEffectPlayed(SoundEffectPlayed event)
+    {
+        if (event != null)
+        {
+            handleWyrdSoundEffect(event.getSoundId());
+        }
+    }
+
+    @Subscribe
+    public void onAreaSoundEffectPlayed(AreaSoundEffectPlayed event)
+    {
+        if (event != null)
+        {
+            handleWyrdSoundEffect(event.getSoundId());
+        }
+    }
+
+    private void handleWyrdSoundEffect(int soundId)
+    {
+        if (!isWyrdEncounterActive())
+        {
+            return;
+        }
+        if (BloodMoonRisesIds.WYRD_BLOODY_SCREECH_SOUND_IDS.contains(soundId))
+        {
+            triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_INITIAL_TICKS);
+        }
+        else if (BloodMoonRisesIds.WYRD_SCREECH_SOUND_IDS.contains(soundId))
+        {
+            triggerWyrdScreechImmediate();
         }
     }
 
@@ -1842,11 +2415,109 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             triggerMechanicSound();
         }
+        else if (isWyrdEncounterActive())
+        {
+            String lower = msg.toLowerCase(Locale.ROOT);
+            if (lower.contains("screech") && lower.contains("disrupt"))
+            {
+                triggerWyrdScreechImmediate();
+            }
+        }
     }
 
     // =========================================================================
-    // Wyrd Screech Transition Helper on Tick
+    // Wyrd Screech & Blood Pool Phase Helpers
     // =========================================================================
+
+    private boolean isWyrdEncounterActive()
+    {
+        return activeEncounter == BloodMoonRisesEncounter.WYRD_FIGHT || wyrdNpc != null;
+    }
+
+    private boolean hasActiveWyrdBloodOrShieldHazard()
+    {
+        if (wyrdBloodOrShieldHazardSeenThisTick || !wyrdBloodPools.isEmpty())
+        {
+            return true;
+        }
+        if (wyrdNpc == null)
+        {
+            return false;
+        }
+        return hasActorAnySpotAnim(wyrdNpc, BloodMoonRisesIds.WYRD_BLOODY_SCREECH_EFFECT_SPOTANIMS)
+                || hasActorAnySpotAnim(wyrdNpc, BloodMoonRisesIds.WYRD_BLOOD_POOL_ACTIVE_SPOTANIMS);
+    }
+
+    public boolean isWyrdBloodPoolPhaseActive()
+    {
+        return activeEncounter == BloodMoonRisesEncounter.WYRD_FIGHT
+                && (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH
+                || wyrdBloodyScreechTicks > 0
+                || !wyrdBloodPools.isEmpty()
+                || wyrdBloodOrShieldHazardSeenThisTick);
+    }
+
+    private void triggerWyrdBloodPoolPhase(int holdTicks)
+    {
+        boolean entering = wyrdCycleStep != WyrdCycleStep.BLOODY_SCREECH;
+        wyrdCycleStep = WyrdCycleStep.BLOODY_SCREECH;
+        wyrdBloodyScreechTicks = Math.max(wyrdBloodyScreechTicks, holdTicks);
+        if (entering)
+        {
+            triggerMechanicSound();
+        }
+        enforceImmediateWyrdPrayerOff(true);
+    }
+
+    private void triggerWyrdScreechImmediate()
+    {
+        if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH
+                || !wyrdBloodPools.isEmpty()
+                || hasActiveWyrdBloodOrShieldHazard())
+        {
+            triggerWyrdBloodPoolPhase(WYRD_BLOODY_SCREECH_HOLD_TICKS);
+            return;
+        }
+        wyrdScreechTicks = Math.max(wyrdScreechTicks, 6);
+        if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_1)
+        {
+            wyrdCycleStep = WyrdCycleStep.SCREECH_1;
+        }
+        else if (wyrdCycleStep == WyrdCycleStep.PUNCH_SET_2)
+        {
+            wyrdCycleStep = WyrdCycleStep.SCREECH_2;
+            wyrdSlamIndex = 0;
+        }
+        triggerMechanicSound();
+        enforceImmediateWyrdPrayerOff(false);
+    }
+
+    private void enforceImmediateWyrdPrayerOff(boolean disableAllPrayers)
+    {
+        if (config == null || client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        {
+            return;
+        }
+        if (disableAllPrayers)
+        {
+            if (config.autoSwitchPrayers())
+            {
+                disableAllActivePrayersDebounced();
+            }
+            else if (config.autoOffensivePrayer())
+            {
+                disableNonOverheadActivePrayersDebounced();
+            }
+        }
+        else if (config.autoSwitchPrayers())
+        {
+            disableActiveOverheadPrayersDebounced();
+        }
+    }
 
     private void advanceWyrdPostScreechIfNeeded()
     {
@@ -1900,7 +2571,7 @@ public class BloodMoonRisesPlugin extends Plugin
         boolean screechActive = wyrdScreechTicks > 0
                 || wyrdBloodyScreechTicks > 0
                 || venatorScreechTicks > 0
-                || wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH;
+                || isWyrdBloodPoolPhaseActive();
         boolean drakanInterludeNoMelee = activeEncounter == BloodMoonRisesEncounter.DRAKAN_FIGHT
                 && (drakanPhase == DrakanPhase.PHASE_2_BLOOD_WAVES || drakanPhase == DrakanPhase.PHASE_3_SPEAR_DASH);
 
@@ -1929,17 +2600,19 @@ public class BloodMoonRisesPlugin extends Plugin
             return;
         }
 
+        if (isWyrdBloodPoolPhaseActive())
+        {
+            enforceImmediateWyrdPrayerOff(true);
+            return;
+        }
+
         OverheadDirective directive = getRequiredOverheadDirective();
 
-        if (config.autoSwitchPrayers()
-                && BloodMoonRisesCombatSolver.canTogglePrayerThisTick(totalTicks, lastOverheadToggleTick))
+        if (config.autoSwitchPrayers())
         {
             if (directive == OverheadDirective.FORCE_OFF_SCREECH)
             {
-                if (disableActiveOverheadPrayers())
-                {
-                    lastOverheadToggleTick = totalTicks;
-                }
+                disableActiveOverheadPrayersDebounced();
             }
             else
             {
@@ -1947,17 +2620,14 @@ public class BloodMoonRisesPlugin extends Plugin
                 Rs2PrayerEnum targetEnum = BloodMoonRisesCombatSolver.toRs2PrayerEnum(targetPrayer);
                 if (targetEnum != null
                         && client.getRealSkillLevel(Skill.PRAYER) >= targetEnum.getLevel()
-                        && !client.isPrayerActive(targetPrayer))
+                        && !isPrayerActive(targetEnum))
                 {
-                    Rs2Prayer.toggle(targetEnum);
-                    lastOverheadToggleTick = totalTicks;
+                    togglePrayerDebounced(targetEnum);
                 }
             }
         }
 
-        if (config.autoOffensivePrayer()
-                && isEligibleForOffensivePrayer()
-                && BloodMoonRisesCombatSolver.canTogglePrayerThisTick(totalTicks, lastOffensiveToggleTick))
+        if (config.autoOffensivePrayer() && isEligibleForOffensivePrayer())
         {
             CombatStyle style = BloodMoonRisesCombatSolver.resolveOffensiveStyle(
                     config.offensivePrayerStyle(),
@@ -1966,13 +2636,12 @@ public class BloodMoonRisesPlugin extends Plugin
                     vasiliasStyle,
                     equippedWeaponName
             );
-            Rs2PrayerEnum offensivePrayer = getBestOffensivePrayer(style);
+            Rs2PrayerEnum offensivePrayer = offensivePrayerSelector.apply(style);
             if (offensivePrayer != null
                     && client.getRealSkillLevel(Skill.PRAYER) >= offensivePrayer.getLevel()
-                    && !Rs2Prayer.isPrayerActive(offensivePrayer))
+                    && !isPrayerActive(offensivePrayer))
             {
-                Rs2Prayer.toggle(offensivePrayer);
-                lastOffensiveToggleTick = totalTicks;
+                togglePrayerDebounced(offensivePrayer);
             }
         }
     }
@@ -1980,6 +2649,10 @@ public class BloodMoonRisesPlugin extends Plugin
     private boolean isEligibleForOffensivePrayer()
     {
         if (!isActiveCombatEncounter(activeEncounter))
+        {
+            return false;
+        }
+        if (activeEncounter == BloodMoonRisesEncounter.WYRD_FIGHT && isWyrdBloodPoolPhaseActive())
         {
             return false;
         }
@@ -1996,35 +2669,103 @@ public class BloodMoonRisesPlugin extends Plugin
         return true;
     }
 
-    private boolean disableActiveOverheadPrayers()
+    private int getCurrentTick()
+    {
+        if (client != null && client.getTickCount() > 0)
+        {
+            return client.getTickCount();
+        }
+        return totalTicks;
+    }
+
+    private boolean togglePrayerDebounced(Rs2PrayerEnum prayer)
+    {
+        if (prayer == null)
+        {
+            return false;
+        }
+        int tick = getCurrentTick();
+        Integer lastTick = lastPrayerToggleTick.get(prayer);
+        if (lastTick != null && !BloodMoonRisesCombatSolver.canTogglePrayerThisTick(tick, lastTick))
+        {
+            return false;
+        }
+        long nowMs = clockMillis.getAsLong();
+        Long lastMs = lastPrayerToggleMillis.get(prayer);
+        if (lastMs != null && nowMs - lastMs < SAME_PRAYER_TOGGLE_MIN_MS)
+        {
+            return false;
+        }
+        prayerToggleAction.accept(prayer);
+        lastPrayerToggleTick.put(prayer, tick);
+        lastPrayerToggleMillis.put(prayer, nowMs);
+        return true;
+    }
+
+    private boolean isPrayerActive(Rs2PrayerEnum prayer)
+    {
+        if (client == null || prayer == null)
+        {
+            return false;
+        }
+        Prayer rlPrayer = VARBIT_TO_PRAYER.get(prayer.getVarbit());
+        return (rlPrayer != null && client.isPrayerActive(rlPrayer))
+                || client.getVarbitValue(prayer.getVarbit()) == 1;
+    }
+
+    private boolean disableActiveOverheadPrayersDebounced()
     {
         boolean toggled = false;
-        Rs2PrayerEnum[] overheads = {
-                Rs2PrayerEnum.PROTECT_MAGIC,
-                Rs2PrayerEnum.PROTECT_RANGE,
-                Rs2PrayerEnum.PROTECT_MELEE,
-                Rs2PrayerEnum.SMITE,
-                Rs2PrayerEnum.REDEMPTION,
-                Rs2PrayerEnum.RETRIBUTION
-        };
-        for (Rs2PrayerEnum p : overheads)
+        for (Rs2PrayerEnum p : OVERHEAD_PRAYER_ENUMS)
         {
-            if (Rs2Prayer.isPrayerActive(p))
+            if (isPrayerActive(p) && togglePrayerDebounced(p))
             {
-                Rs2Prayer.toggle(p);
                 toggled = true;
             }
         }
         return toggled;
     }
 
+    private void disableNonOverheadActivePrayersDebounced()
+    {
+        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
+        {
+            if (isOverheadPrayerEnum(prayer))
+            {
+                continue;
+            }
+            if (isPrayerActive(prayer))
+            {
+                togglePrayerDebounced(prayer);
+            }
+        }
+    }
+
+    private void disableAllActivePrayersDebounced()
+    {
+        disableActiveOverheadPrayersDebounced();
+        disableNonOverheadActivePrayersDebounced();
+    }
+
+    private static boolean isOverheadPrayerEnum(Rs2PrayerEnum prayer)
+    {
+        for (Rs2PrayerEnum overhead : OVERHEAD_PRAYER_ENUMS)
+        {
+            if (overhead == prayer)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void disableAllActivePrayers()
     {
         for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
         {
-            if (Rs2Prayer.isPrayerActive(prayer))
+            if (isPrayerActive(prayer))
             {
-                Rs2Prayer.toggle(prayer);
+                prayerToggleAction.accept(prayer);
             }
         }
         postKillPrayerReminder = false;
@@ -2032,19 +2773,25 @@ public class BloodMoonRisesPlugin extends Plugin
 
     public boolean hasAnyOverheadPrayerActive()
     {
-        return client != null && (client.isPrayerActive(Prayer.PROTECT_FROM_MELEE)
-                || client.isPrayerActive(Prayer.PROTECT_FROM_MISSILES)
-                || client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC)
-                || client.isPrayerActive(Prayer.SMITE)
-                || client.isPrayerActive(Prayer.REDEMPTION)
-                || client.isPrayerActive(Prayer.RETRIBUTION));
+        if (client == null)
+        {
+            return false;
+        }
+        for (Rs2PrayerEnum overhead : OVERHEAD_PRAYER_ENUMS)
+        {
+            if (isPrayerActive(overhead))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasAnyPrayerActive()
     {
         for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
         {
-            if (Rs2Prayer.isPrayerActive(prayer))
+            if (isPrayerActive(prayer))
             {
                 return true;
             }
@@ -2086,7 +2833,7 @@ public class BloodMoonRisesPlugin extends Plugin
             lastLowPrayerAlertTick = totalTicks;
         }
 
-        if (isUrgentFlashActive())
+        if (hasNonDrakanDodgeUrgentAlert())
         {
             triggerMechanicSound();
         }
@@ -2103,6 +2850,11 @@ public class BloodMoonRisesPlugin extends Plugin
 
     public boolean isUrgentFlashActive()
     {
+        return isDrakanDodgeWindowActive() || hasNonDrakanDodgeUrgentAlert();
+    }
+
+    private boolean hasNonDrakanDodgeUrgentAlert()
+    {
         if (activeEncounter == BloodMoonRisesEncounter.NONE || client == null)
         {
             return false;
@@ -2112,7 +2864,7 @@ public class BloodMoonRisesPlugin extends Plugin
         {
             return true;
         }
-        if (wyrdCycleStep == WyrdCycleStep.BLOODY_SCREECH && wyrdBloodyScreechTicks > 0)
+        if (isWyrdBloodPoolPhaseActive())
         {
             return true;
         }
@@ -2124,10 +2876,6 @@ public class BloodMoonRisesPlugin extends Plugin
                 && drakanPhase == DrakanPhase.PHASE_3_FINAL_COMBAT
                 && drakanNpc != null
                 && !client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
-        {
-            return true;
-        }
-        if (drakanRedGlowTicks > 0 && !drakanComboQueue.isEmpty())
         {
             return true;
         }
@@ -2313,6 +3061,57 @@ public class BloodMoonRisesPlugin extends Plugin
             if (npc != null && ids.contains(npc.getId()))
             {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasActorSpotAnim(Actor actor, int spotAnimId)
+    {
+        if (actor == null)
+        {
+            return false;
+        }
+        if (actor.hasSpotAnim(spotAnimId))
+        {
+            return true;
+        }
+        IterableHashTable<ActorSpotAnim> spotAnims = actor.getSpotAnims();
+        if (spotAnims != null)
+        {
+            for (ActorSpotAnim sa : spotAnims)
+            {
+                if (sa != null && sa.getId() == spotAnimId)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasActorAnySpotAnim(Actor actor, Set<Integer> spotAnimIds)
+    {
+        if (actor == null || spotAnimIds == null || spotAnimIds.isEmpty())
+        {
+            return false;
+        }
+        for (int id : spotAnimIds)
+        {
+            if (actor.hasSpotAnim(id))
+            {
+                return true;
+            }
+        }
+        IterableHashTable<ActorSpotAnim> spotAnims = actor.getSpotAnims();
+        if (spotAnims != null)
+        {
+            for (ActorSpotAnim sa : spotAnims)
+            {
+                if (sa != null && spotAnimIds.contains(sa.getId()))
+                {
+                    return true;
+                }
             }
         }
         return false;

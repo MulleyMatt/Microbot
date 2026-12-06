@@ -3,6 +3,7 @@ package net.runelite.client.plugins.microbot.bloodmoonrises;
 import net.runelite.api.Prayer;
 import net.runelite.api.coords.Direction;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver.DrakanDodgePlan;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesConfig.OffensivePrayerStyle;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.CombatStyle;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanCleaveType;
@@ -46,33 +47,87 @@ public class BloodMoonRisesCombatSolverTest
     @Test
     public void testDrakanDodgeTilesAcrossCardinalDirections()
     {
-        WorldPoint player = new WorldPoint(3000, 3000, 0);
+        WorldPoint bossSw = new WorldPoint(3000, 3005, 0); // 2x2: x=3000..3001, y=3005..3006
 
-        // Player is SOUTH of Drakan: stepping back is (0, -1), Drakan's right (facing south) is west (-1, 0)
-        List<WorldPoint> leftStepSouth = BloodMoonRisesCombatSolver.computeDrakanSafeDodgeTiles(
-                player, Direction.SOUTH, DrakanComboStep.LEFT);
-        assertEquals(new WorldPoint(2999, 2999, 0), leftStepSouth.get(0));
-
-        List<WorldPoint> rightStepSouth = BloodMoonRisesCombatSolver.computeDrakanSafeDodgeTiles(
-                player, Direction.SOUTH, DrakanComboStep.RIGHT);
-        assertEquals(new WorldPoint(3001, 2999, 0), rightStepSouth.get(0));
-
-        // Player is NORTH of Drakan: stepping back is (0, +1)
-        List<WorldPoint> slamNorth = BloodMoonRisesCombatSolver.computeDrakanSafeDodgeTiles(
-                player, Direction.NORTH, DrakanComboStep.SPIN_SLAM);
+        // 1. SOUTH axis: drakanRight=(3000,3005), drakanLeft=(3001,3005), back=(0,-1)
+        // Live-verified: RIGHT jabs player's right (drakanLeftEdge, x=3001) -> safe is drakanRightEdge (x=3000)
+        // LEFT jabs player's left (drakanRightEdge, x=3000) -> safe is drakanLeftEdge (x=3001)
+        WorldPoint playerSouthLeftCol = new WorldPoint(3001, 3004, 0);
+        DrakanDodgePlan southRightOnLeftCol = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.SOUTH, playerSouthLeftCol, DrakanComboStep.RIGHT, false);
+        assertNotNull(southRightOnLeftCol);
+        assertEquals(new WorldPoint(3000, 3003, 0), southRightOnLeftCol.getPrimarySafeTile());
+        assertEquals("DIAGONAL BACK", southRightOnLeftCol.getActionHint());
+        assertFalse(southRightOnLeftCol.isStayAdjacent());
         assertEquals(Arrays.asList(
-                new WorldPoint(3000, 3001, 0),
-                new WorldPoint(3000, 3002, 0)), slamNorth);
+                new WorldPoint(3001, 3004, 0),
+                new WorldPoint(3001, 3003, 0),
+                new WorldPoint(3001, 3002, 0)), southRightOnLeftCol.getDangerLaneTiles());
 
-        // Player is EAST of Drakan: stepping back is (+1, 0), Drakan's right (facing east) is south (0, -1)
-        List<WorldPoint> leftStepEast = BloodMoonRisesCombatSolver.computeDrakanSafeDodgeTiles(
-                player, Direction.EAST, DrakanComboStep.LEFT);
-        assertEquals(new WorldPoint(3001, 2999, 0), leftStepEast.get(0));
+        DrakanDodgePlan southLeftOnLeftCol = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.SOUTH, playerSouthLeftCol, DrakanComboStep.LEFT, false);
+        assertEquals(new WorldPoint(3001, 3003, 0), southLeftOnLeftCol.getPrimarySafeTile());
+        assertEquals("STRAIGHT BACK", southLeftOnLeftCol.getActionHint());
 
-        // Player is WEST of Drakan: stepping back is (-1, 0), Drakan's right (facing west) is north (0, +1)
-        List<WorldPoint> leftStepWest = BloodMoonRisesCombatSolver.computeDrakanSafeDodgeTiles(
-                player, Direction.WEST, DrakanComboStep.LEFT);
-        assertEquals(new WorldPoint(2999, 3001, 0), leftStepWest.get(0));
+        // invertSides flips LEFT and RIGHT
+        DrakanDodgePlan inverted = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.SOUTH, playerSouthLeftCol, DrakanComboStep.RIGHT, true);
+        assertEquals(new WorldPoint(3001, 3003, 0), inverted.getPrimarySafeTile());
+
+        // SPIN_SLAM keeps player adjacent (no step back)
+        DrakanDodgePlan slamPlan = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.SOUTH, playerSouthLeftCol, DrakanComboStep.SPIN_SLAM, false);
+        assertTrue(slamPlan.isStayAdjacent());
+        assertEquals(playerSouthLeftCol, slamPlan.getPrimarySafeTile());
+        assertTrue(slamPlan.getDangerLaneTiles().isEmpty());
+        assertEquals("SLAM: STAY ADJACENT", slamPlan.getActionHint());
+
+        // 2. NORTH axis: drakanRight=(3001,3006), drakanLeft=(3000,3006), back=(0,+1)
+        WorldPoint playerNorthLeftCol = new WorldPoint(3000, 3007, 0);
+        DrakanDodgePlan northRight = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.NORTH, playerNorthLeftCol, DrakanComboStep.RIGHT, false);
+        assertEquals(new WorldPoint(3001, 3008, 0), northRight.getPrimarySafeTile());
+        assertEquals("DIAGONAL BACK", northRight.getActionHint());
+        DrakanDodgePlan northLeft = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.NORTH, playerNorthLeftCol, DrakanComboStep.LEFT, false);
+        assertEquals(new WorldPoint(3000, 3008, 0), northLeft.getPrimarySafeTile());
+        assertEquals("STRAIGHT BACK", northLeft.getActionHint());
+
+        // 3. EAST axis: drakanRight=(3001,3005), drakanLeft=(3001,3006), back=(+1,0)
+        WorldPoint playerEastLeftCol = new WorldPoint(3002, 3006, 0);
+        DrakanDodgePlan eastRight = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.EAST, playerEastLeftCol, DrakanComboStep.RIGHT, false);
+        assertEquals(new WorldPoint(3003, 3005, 0), eastRight.getPrimarySafeTile());
+        assertEquals("DIAGONAL BACK", eastRight.getActionHint());
+        DrakanDodgePlan eastLeft = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.EAST, playerEastLeftCol, DrakanComboStep.LEFT, false);
+        assertEquals(new WorldPoint(3003, 3006, 0), eastLeft.getPrimarySafeTile());
+        assertEquals("STRAIGHT BACK", eastLeft.getActionHint());
+
+        // 4. WEST axis: drakanRight=(3000,3006), drakanLeft=(3000,3005), back=(-1,0)
+        WorldPoint playerWestLeftCol = new WorldPoint(2999, 3005, 0);
+        DrakanDodgePlan westRight = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.WEST, playerWestLeftCol, DrakanComboStep.RIGHT, false);
+        assertEquals(new WorldPoint(2998, 3006, 0), westRight.getPrimarySafeTile());
+        assertEquals("DIAGONAL BACK", westRight.getActionHint());
+        DrakanDodgePlan westLeft = BloodMoonRisesCombatSolver.computeDrakanDodgePlan(
+                bossSw, 2, Direction.WEST, playerWestLeftCol, DrakanComboStep.LEFT, false);
+        assertEquals(new WorldPoint(2998, 3005, 0), westLeft.getPrimarySafeTile());
+        assertEquals("STRAIGHT BACK", westLeft.getActionHint());
+
+        // resolveDrakanCombatAxis preserves facing when player steps onto diagonal corner in front
+        assertEquals(Direction.SOUTH, BloodMoonRisesCombatSolver.resolveDrakanCombatAxis(
+                bossSw, 2, 0, new WorldPoint(2999, 3004, 0)));
+        // Falls back to bossToPlayer when boss faces away toward an ally
+        assertEquals(Direction.SOUTH, BloodMoonRisesCombatSolver.resolveDrakanCombatAxis(
+                bossSw, 2, 1024, new WorldPoint(3001, 3004, 0)));
+
+        // Sequence formatting and timing bar fraction
+        assertEquals("R > L > SLAM", BloodMoonRisesCombatSolver.formatDrakanComboSequence(
+                Arrays.asList(DrakanComboStep.RIGHT, DrakanComboStep.LEFT, DrakanComboStep.SPIN_SLAM)));
+        assertEquals(1.0, BloodMoonRisesCombatSolver.computeTickWindowFractionRemaining(0, 600), 0.001);
+        assertEquals(0.5, BloodMoonRisesCombatSolver.computeTickWindowFractionRemaining(300, 600), 0.001);
+        assertEquals(0.0, BloodMoonRisesCombatSolver.computeTickWindowFractionRemaining(900, 600), 0.001);
 
         assertEquals(DrakanComboStep.RIGHT, BloodMoonRisesCombatSolver.inferPostSlamAlternatingStep(DrakanComboStep.LEFT));
         assertEquals(DrakanComboStep.LEFT, BloodMoonRisesCombatSolver.inferPostSlamAlternatingStep(DrakanComboStep.RIGHT));
@@ -91,8 +146,11 @@ public class BloodMoonRisesCombatSolverTest
         WorldPoint bossSw = new WorldPoint(3000, 3005, 0);
         BloodMoonRisesCombatSolver.CleaveZones stabZones = BloodMoonRisesCombatSolver.computeDrakanCleaveZones(
                 bossSw, 2, Direction.SOUTH, DrakanCleaveType.FRONT_BACK_STAB);
+        assertEquals(12, stabZones.getDangerTiles().size());
         assertTrue(stabZones.getDangerTiles().contains(new WorldPoint(3000, 3004, 0)));
+        assertTrue(stabZones.getDangerTiles().contains(new WorldPoint(3001, 3004, 0)));
         assertTrue(stabZones.getDangerTiles().contains(new WorldPoint(3000, 3007, 0)));
+        assertFalse(stabZones.getDangerTiles().contains(new WorldPoint(2999, 3004, 0)));
         assertTrue(stabZones.getSafeTiles().contains(new WorldPoint(2999, 3005, 0)));
         assertTrue(stabZones.getSafeTiles().contains(new WorldPoint(3002, 3005, 0)));
 

@@ -233,6 +233,18 @@ public interface BloodMoonRisesConfig extends Config
         return true;
     }
 
+    @ConfigItem(
+            name = "Swap Drakan Left/Right Sides",
+            keyName = "invertDrakanComboSidesV2",
+            description = "Enable only if the danger lane appears on the opposite column from Drakan's jab",
+            position = 8,
+            section = encounterSection
+    )
+    default boolean invertDrakanComboSides()
+    {
+        return false;
+    }
+
     // =========================================================================
     // Section 2: Alerts & Thresholds
     // =========================================================================
@@ -261,12 +273,24 @@ public interface BloodMoonRisesConfig extends Config
         return true;
     }
 
+    @ConfigItem(
+            name = "Audio Beat Every Combo Step",
+            keyName = "drakanComboBeatAudio",
+            description = "Also plays the audio cue on every follow-up step of a Drakan spear combo (the initial Red Glow GO cue always plays when Sound Alerts is enabled)",
+            position = 2,
+            section = alertsSection
+    )
+    default boolean drakanComboBeatAudio()
+    {
+        return false;
+    }
+
     @Range(min = 15, max = 80)
     @ConfigItem(
             name = "Low HP Congealed Blood Alert",
             keyName = "lowHpCongealedBloodThreshold",
             description = "Highlights Jar of Congealed Blood in inventory when HP drops to or below this value",
-            position = 2,
+            position = 3,
             section = alertsSection
     )
     default int lowHpCongealedBloodThreshold()
@@ -279,7 +303,7 @@ public interface BloodMoonRisesConfig extends Config
             name = "Low Prayer Alert Threshold",
             keyName = "lowPrayerThreshold",
             description = "Plays a debounced alert when Prayer points drop to or below this value in combat",
-            position = 3,
+            position = 4,
             section = alertsSection
     )
     default int lowPrayerThreshold()
@@ -292,7 +316,7 @@ public interface BloodMoonRisesConfig extends Config
             name = "Alert Volume",
             keyName = "soundVolume",
             description = "Volume percentage for Rs2SoundAlert audio notifications",
-            position = 4,
+            position = 5,
             section = alertsSection
     )
     default int soundVolume()

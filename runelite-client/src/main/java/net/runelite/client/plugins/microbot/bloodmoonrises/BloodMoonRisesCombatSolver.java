@@ -160,8 +160,200 @@ public final class BloodMoonRisesCombatSolver
     }
 
     /**
-     * Computes recommended safe dodge tiles for a Drakan spear combo step.
-     * Stepping away from Drakan always requires at least 1 tile back along bossToPlayer.
+     * Resolves Drakan's cardinal combat axis toward the player without flipping on diagonal corners
+     * while Drakan is already facing the player's half-plane.
+     */
+    public static Direction resolveDrakanCombatAxis(
+            WorldPoint bossSw,
+            int bossSize,
+            int bossOrientation,
+            WorldPoint playerTile)
+    {
+        Direction bossToPlayer = cardinalDirectionFromBossToPlayer(bossSw, bossSize, playerTile);
+        if (bossSw == null || playerTile == null)
+        {
+            return bossToPlayer;
+        }
+        Direction facing = directionFromOrientation(bossOrientation);
+        int size = Math.max(1, bossSize);
+        double centerX = bossSw.getX() + (size - 1) / 2.0;
+        double centerY = bossSw.getY() + (size - 1) / 2.0;
+        double dx = playerTile.getX() - centerX;
+        double dy = playerTile.getY() - centerY;
+        int[] f = forwardOffset(facing);
+        if (dx * f[0] + dy * f[1] > 0.5)
+        {
+            return facing;
+        }
+        return bossToPlayer;
+    }
+
+    /**
+     * Returns Drakan's two front-edge footprint tiles as {@code [drakanRightEdge, drakanLeftEdge]}.
+     */
+    public static WorldPoint[] drakanFrontEdgeTiles(WorldPoint bossSw, int bossSize, Direction bossAxis)
+    {
+        if (bossSw == null)
+        {
+            return new WorldPoint[0];
+        }
+        int size = Math.max(2, bossSize);
+        int max = size - 1;
+        Direction axis = bossAxis != null ? bossAxis : Direction.SOUTH;
+        switch (axis)
+        {
+            case NORTH:
+                return new WorldPoint[]{
+                        offsetTile(bossSw, max, max),
+                        offsetTile(bossSw, 0, max)
+                };
+            case EAST:
+                return new WorldPoint[]{
+                        offsetTile(bossSw, max, 0),
+                        offsetTile(bossSw, max, max)
+                };
+            case WEST:
+                return new WorldPoint[]{
+                        offsetTile(bossSw, 0, max),
+                        offsetTile(bossSw, 0, 0)
+                };
+            case SOUTH:
+            default:
+                return new WorldPoint[]{
+                        offsetTile(bossSw, 0, 0),
+                        offsetTile(bossSw, max, 0)
+                };
+        }
+    }
+
+    /**
+     * Exact single-tile dodge plan for one beat of a Drakan spear combo.
+     */
+    public static final class DrakanDodgePlan
+    {
+        private final WorldPoint primarySafeTile;
+        private final List<WorldPoint> dangerLaneTiles;
+        private final boolean stayAdjacent;
+        private final String actionHint;
+
+        public DrakanDodgePlan(
+                WorldPoint primarySafeTile,
+                List<WorldPoint> dangerLaneTiles,
+                boolean stayAdjacent,
+                String actionHint)
+        {
+            this.primarySafeTile = primarySafeTile;
+            this.dangerLaneTiles = dangerLaneTiles != null ? dangerLaneTiles : Collections.emptyList();
+            this.stayAdjacent = stayAdjacent;
+            this.actionHint = actionHint != null ? actionHint : "";
+        }
+
+        public WorldPoint getPrimarySafeTile()
+        {
+            return primarySafeTile;
+        }
+
+        public List<WorldPoint> getDangerLaneTiles()
+        {
+            return dangerLaneTiles;
+        }
+
+        public boolean isStayAdjacent()
+        {
+            return stayAdjacent;
+        }
+
+        public String getActionHint()
+        {
+            return actionHint;
+        }
+    }
+
+    /**
+     * Computes the exact safe tile and danger lane anchored to Drakan's 2x2 front-edge columns.
+     */
+    public static DrakanDodgePlan computeDrakanDodgePlan(
+            WorldPoint bossSw,
+            int bossSize,
+            Direction bossAxis,
+            WorldPoint playerTile,
+            DrakanComboStep step,
+            boolean invertSides)
+    {
+        if (bossSw == null || bossAxis == null || playerTile == null || step == null)
+        {
+            return null;
+        }
+
+        int size = Math.max(2, bossSize);
+        int[] back = forwardOffset(bossAxis);
+        WorldPoint[] frontEdges = drakanFrontEdgeTiles(bossSw, size, bossAxis);
+        WorldPoint drakanRightEdge = frontEdges[0];
+        WorldPoint drakanLeftEdge = frontEdges[1];
+
+        int playerDepth = (playerTile.getX() - drakanLeftEdge.getX()) * back[0]
+                + (playerTile.getY() - drakanLeftEdge.getY()) * back[1];
+
+        if (step == DrakanComboStep.SPIN_SLAM)
+        {
+            if (playerDepth == 1 && chebyshevDistanceToFootprint(playerTile, bossSw, size) == 1)
+            {
+                return new DrakanDodgePlan(playerTile, Collections.emptyList(), true, "SLAM: STAY ADJACENT");
+            }
+            WorldPoint candRight = offsetTile(drakanRightEdge, back[0], back[1]);
+            WorldPoint candLeft = offsetTile(drakanLeftEdge, back[0], back[1]);
+            int distRight = Math.abs(playerTile.getX() - candRight.getX()) + Math.abs(playerTile.getY() - candRight.getY());
+            int distLeft = Math.abs(playerTile.getX() - candLeft.getX()) + Math.abs(playerTile.getY() - candLeft.getY());
+            WorldPoint stayTile = distRight <= distLeft ? candRight : candLeft;
+            return new DrakanDodgePlan(stayTile, Collections.emptyList(), true, "SLAM: STEP NEXT TO BOSS");
+        }
+
+        DrakanComboStep effectiveStep = invertSides
+                ? (step == DrakanComboStep.LEFT ? DrakanComboStep.RIGHT : DrakanComboStep.LEFT)
+                : step;
+
+        // Verified against live Round 4 combat video: LEFT jab strikes drakanRightEdge (player's left),
+        // so the safe column is drakanLeftEdge; RIGHT jab strikes drakanLeftEdge, safe is drakanRightEdge.
+        WorldPoint dangerEdge = effectiveStep == DrakanComboStep.LEFT ? drakanRightEdge : drakanLeftEdge;
+        WorldPoint safeEdge = effectiveStep == DrakanComboStep.LEFT ? drakanLeftEdge : drakanRightEdge;
+
+        List<WorldPoint> dangerLane = new ArrayList<>(3);
+        for (int d = 1; d <= 3; d++)
+        {
+            dangerLane.add(offsetTile(dangerEdge, back[0] * d, back[1] * d));
+        }
+
+        int primaryBackDepth = Math.max(2, playerDepth + 1);
+        WorldPoint primarySafeTile = offsetTile(safeEdge, back[0] * primaryBackDepth, back[1] * primaryBackDepth);
+
+        int[] left = leftOffset(bossAxis);
+        int lateralDelta = (primarySafeTile.getX() - playerTile.getX()) * left[0]
+                + (primarySafeTile.getY() - playerTile.getY()) * left[1];
+        String hint = lateralDelta == 0 ? "STRAIGHT BACK" : "DIAGONAL BACK";
+
+        return new DrakanDodgePlan(primarySafeTile, dangerLane, false, hint);
+    }
+
+    /**
+     * Computes recommended safe dodge tile for a Drakan spear combo step using Drakan's 2x2 columns.
+     */
+    public static List<WorldPoint> computeDrakanSafeDodgeTiles(
+            WorldPoint bossSw,
+            int bossSize,
+            Direction bossAxis,
+            WorldPoint playerTile,
+            DrakanComboStep step)
+    {
+        DrakanDodgePlan plan = computeDrakanDodgePlan(bossSw, bossSize, bossAxis, playerTile, step, false);
+        if (plan == null || plan.getPrimarySafeTile() == null)
+        {
+            return Collections.emptyList();
+        }
+        return Collections.singletonList(plan.getPrimarySafeTile());
+    }
+
+    /**
+     * Legacy fallback when only player tile and boss-to-player axis are known.
      */
     public static List<WorldPoint> computeDrakanSafeDodgeTiles(
             WorldPoint playerTile,
@@ -172,33 +364,44 @@ public final class BloodMoonRisesCombatSolver
         {
             return Collections.emptyList();
         }
-
+        if (step == DrakanComboStep.SPIN_SLAM)
+        {
+            return Collections.singletonList(playerTile);
+        }
         int[] back = forwardOffset(bossToPlayer);
         int[] drakanRight = rightOffset(bossToPlayer);
         int[] drakanLeft = leftOffset(bossToPlayer);
+        int[] side = step == DrakanComboStep.LEFT ? drakanLeft : drakanRight;
+        return Collections.singletonList(offsetTile(playerTile, back[0] + side[0], back[1] + side[1]));
+    }
 
-        List<WorldPoint> tiles = new ArrayList<>();
-        if (step == DrakanComboStep.LEFT)
+    public static String formatDrakanComboSequence(List<DrakanComboStep> queue)
+    {
+        if (queue == null || queue.isEmpty())
         {
-            // Blood mark on Drakan's LEFT -> dodge opposite (Drakan's RIGHT) + >=1 tile back
-            tiles.add(offsetTile(playerTile, back[0] + drakanRight[0], back[1] + drakanRight[1]));
-            tiles.add(offsetTile(playerTile, back[0] + 2 * drakanRight[0], back[1] + 2 * drakanRight[1]));
-            tiles.add(offsetTile(playerTile, 2 * back[0] + drakanRight[0], 2 * back[1] + drakanRight[1]));
+            return "";
         }
-        else if (step == DrakanComboStep.RIGHT)
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < queue.size(); i++)
         {
-            // Blood mark on Drakan's RIGHT -> dodge opposite (Drakan's LEFT) + >=1 tile back
-            tiles.add(offsetTile(playerTile, back[0] + drakanLeft[0], back[1] + drakanLeft[1]));
-            tiles.add(offsetTile(playerTile, back[0] + 2 * drakanLeft[0], back[1] + 2 * drakanLeft[1]));
-            tiles.add(offsetTile(playerTile, 2 * back[0] + drakanLeft[0], 2 * back[1] + drakanLeft[1]));
+            if (i > 0)
+            {
+                sb.append(" > ");
+            }
+            DrakanComboStep step = queue.get(i);
+            sb.append(step != null ? step.getShortCode() : "?");
         }
-        else
+        return sb.toString();
+    }
+
+    public static double computeTickWindowFractionRemaining(long elapsedMs, long windowMs)
+    {
+        if (windowMs <= 0)
         {
-            // SPIN_SLAM -> step straight back away from Drakan
-            tiles.add(offsetTile(playerTile, back[0], back[1]));
-            tiles.add(offsetTile(playerTile, 2 * back[0], 2 * back[1]));
+            return 0.0;
         }
-        return tiles;
+        double remaining = 1.0 - (double) elapsedMs / (double) windowMs;
+        return Math.max(0.0, Math.min(1.0, remaining));
     }
 
     public static DrakanComboStep inferPostSlamAlternatingStep(DrakanComboStep lastSideStep)
@@ -288,8 +491,8 @@ public final class BloodMoonRisesCombatSolver
         if (type == DrakanCleaveType.FRONT_BACK_STAB)
         {
             // 2x3 AoE in front and behind boss; step to left or right flank
-            addStrip(danger, frontEdge, fwd, left, right, 3);
-            addStrip(danger, backEdge, back, left, right, 3);
+            addExactStrip(danger, frontEdge, fwd, 3);
+            addExactStrip(danger, backEdge, back, 3);
             addFlankSafe(safe, leftEdge, left);
             addFlankSafe(safe, rightEdge, right);
         }
@@ -324,6 +527,17 @@ public final class BloodMoonRisesCombatSolver
             }
         }
         return tiles;
+    }
+
+    private static void addExactStrip(Set<WorldPoint> target, List<WorldPoint> edge, int[] out, int depth)
+    {
+        for (WorldPoint e : edge)
+        {
+            for (int d = 1; d <= depth; d++)
+            {
+                target.add(offsetTile(e, out[0] * d, out[1] * d));
+            }
+        }
     }
 
     private static void addStrip(

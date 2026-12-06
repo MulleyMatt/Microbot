@@ -58,11 +58,20 @@ public enum BloodMoonRisesEncounter
     @RequiredArgsConstructor
     public enum DrakanComboStep
     {
-        LEFT("LEFT -> Dodge RIGHT+BACK"),
-        RIGHT("RIGHT -> Dodge LEFT+BACK"),
-        SPIN_SLAM("SLAM -> Step STRAIGHT BACK");
+        LEFT("L", "LEFT -> Dodge RIGHT"),
+        RIGHT("R", "RIGHT -> Dodge LEFT"),
+        SPIN_SLAM("SLAM", "SLAM -> STAY ADJACENT!");
 
+        private final String shortCode;
         private final String callout;
+    }
+
+    public enum DrakanComboPhase
+    {
+        IDLE,
+        TELEGRAPHING,
+        READY_CLICK_NOW,
+        EXECUTING
     }
 
     @Getter

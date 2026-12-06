@@ -9,8 +9,10 @@ import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver.DrakanDodgePlan;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesConfig;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanComboPhase;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanComboStep;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.MaxillaThreatLevel;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesPlugin;
@@ -147,21 +149,39 @@ public class BloodMoonRisesSceneOverlay extends Overlay
     private void renderDrakanScene(Graphics2D graphics)
     {
         NPC drakan = plugin.getDrakanNpc();
+        boolean dodgeWindowActive = plugin.isDrakanDodgeWindowActive();
+        DrakanComboPhase comboPhase = plugin.getDrakanComboPhase();
+        DrakanDodgePlan plan = plugin.getDrakanDodgePlan();
+        List<DrakanComboStep> queue = plugin.getDrakanComboQueueSnapshot();
+
         if (drakan != null)
         {
-            Color bossColor = plugin.getDrakanRedGlowTicks() > 0 ? Color.RED : new Color(255, 80, 120);
+            Color bossColor = dodgeWindowActive ? Color.RED : new Color(255, 80, 120);
             modelOutlineRenderer.drawOutline(drakan, config.outlineWidth(), bossColor, 2);
             if (config.showTrueTiles() && drakan.getWorldLocation() != null)
             {
                 renderFootprint(graphics, drakan.getWorldLocation(), 2, bossColor, null);
             }
 
-            List<DrakanComboStep> queue = plugin.getDrakanComboQueueSnapshot();
-            if (!queue.isEmpty())
+            if (dodgeWindowActive && plan != null)
             {
-                String prefix = plugin.getDrakanRedGlowTicks() > 0 ? "DODGE NOW! " : "";
-                renderNpcLabel(graphics, drakan, prefix + queue.get(0).getCallout(),
-                        plugin.getDrakanRedGlowTicks() > 0 ? Color.RED : Color.YELLOW);
+                int stepNum = Math.max(1, plugin.getDrakanComboCompletedSteps() + 1);
+                int total = Math.max(stepNum, plugin.getDrakanComboTotalSteps());
+                Color labelColor = plan.isStayAdjacent() ? new Color(0, 225, 255) : config.safeTileColor();
+                String bossText = "CLICK NOW! (" + stepNum + "/" + total + ") " + plan.getActionHint();
+                renderNpcLabel(graphics, drakan, bossText, labelColor);
+            }
+            else if (comboPhase == DrakanComboPhase.TELEGRAPHING)
+            {
+                String seq = BloodMoonRisesCombatSolver.formatDrakanComboSequence(queue);
+                String waitText = seq.isEmpty() ? "WAIT FOR RED GLOW" : "WAIT: " + seq;
+                renderNpcLabel(graphics, drakan, waitText, Color.YELLOW);
+            }
+            else if (plugin.getDrakanCleaveType() != BloodMoonRisesEncounter.DrakanCleaveType.NONE)
+            {
+                String cleaveText = plugin.getDrakanCleaveType().getCallout()
+                        + " (" + plugin.getDrakanCleaveTicks() + "T)";
+                renderNpcLabel(graphics, drakan, cleaveText, Color.RED);
             }
             else if (plugin.getDrakanMagicThreatTicks() > 0)
             {
@@ -169,7 +189,28 @@ public class BloodMoonRisesSceneOverlay extends Overlay
             }
         }
 
-        renderTileCollection(graphics, plugin.getDrakanDodgeSafeTiles(), config.safeTileColor(), 3, 60, "DODGE");
+        if (dodgeWindowActive && plan != null)
+        {
+            renderTileCollection(graphics, plan.getDangerLaneTiles(), config.dangerTileColor(), 2, 38, null);
+
+            WorldPoint targetTile = plan.getPrimarySafeTile();
+            if (targetTile != null)
+            {
+                if (plan.isStayAdjacent())
+                {
+                    renderTile(graphics, targetTile, new Color(0, 225, 255), 4, 80, "STAY (SLAM)");
+                }
+                else
+                {
+                    double pulse = (Math.sin(System.currentTimeMillis() / 90.0) + 1.0) / 2.0;
+                    int fillAlpha = (int) (70 + pulse * 45);
+                    renderTile(graphics, targetTile, config.safeTileColor(), 4, fillAlpha, "CLICK!");
+                }
+            }
+
+            renderDrakanTimingBar(graphics, plan);
+        }
+
         renderTileCollection(graphics, plugin.getDrakanSparkleTiles(), Color.CYAN, 2, 45, "SPARKLE");
         renderTileCollection(graphics, plugin.getDrakanCleaveDangerTiles(), config.dangerTileColor(), 2, 55, null);
         renderTileCollection(graphics, plugin.getDrakanCleaveSafeTiles(), config.safeTileColor(), 3, 60, "SAFE");
@@ -191,12 +232,71 @@ public class BloodMoonRisesSceneOverlay extends Overlay
         }
     }
 
+    private void renderDrakanTimingBar(Graphics2D graphics, DrakanDodgePlan plan)
+    {
+        Player local = client.getLocalPlayer();
+        if (local == null || plan == null)
+        {
+            return;
+        }
+        String label = plan.isStayAdjacent() ? "SLAM: STAY!" : "CLICK! " + plan.getActionHint();
+        Point anchor = local.getCanvasTextLocation(graphics, label, local.getLogicalHeight() + 68);
+        if (anchor == null)
+        {
+            return;
+        }
+
+        long elapsedMs = System.currentTimeMillis() - plugin.getDrakanComboBeatStartMillis();
+        double frac = BloodMoonRisesCombatSolver.computeTickWindowFractionRemaining(
+                elapsedMs, plugin.getDrakanComboWindowDurationMs());
+
+        int barWidth = 84;
+        int barHeight = 10;
+        int textWidth = graphics.getFontMetrics().stringWidth(label);
+        int centerX = anchor.getX() + textWidth / 2;
+        int barX = centerX - barWidth / 2;
+        int barY = anchor.getY() + 4;
+
+        Color barColor;
+        if (plan.isStayAdjacent())
+        {
+            barColor = new Color(0, 225, 255);
+        }
+        else if (frac > 0.45)
+        {
+            barColor = config.safeTileColor();
+        }
+        else if (frac > 0.20)
+        {
+            barColor = new Color(255, 210, 0);
+        }
+        else
+        {
+            barColor = Color.RED;
+        }
+
+        HelperOverlayUtils.renderTextLocation(graphics, anchor, label, barColor, true);
+
+        graphics.setColor(new Color(0, 0, 0, 190));
+        graphics.fillRect(barX, barY, barWidth, barHeight);
+
+        int fillWidth = Math.max(0, Math.min(barWidth - 2, (int) Math.round((barWidth - 2) * frac)));
+        if (fillWidth > 0)
+        {
+            graphics.setColor(barColor);
+            graphics.fillRect(barX + 1, barY + 1, fillWidth, barHeight - 2);
+        }
+
+        graphics.setColor(Color.WHITE);
+        graphics.drawRect(barX, barY, barWidth, barHeight);
+    }
+
     private void renderWyrdScene(Graphics2D graphics)
     {
         NPC wyrd = plugin.getWyrdNpc();
         if (wyrd != null)
         {
-            Color color = plugin.getWyrdScreechTicks() > 0 || plugin.getWyrdBloodyScreechTicks() > 0
+            Color color = plugin.getWyrdScreechTicks() > 0 || plugin.isWyrdBloodPoolPhaseActive()
                     ? Color.RED
                     : new Color(0, 200, 255);
             modelOutlineRenderer.drawOutline(wyrd, config.outlineWidth(), color, 2);

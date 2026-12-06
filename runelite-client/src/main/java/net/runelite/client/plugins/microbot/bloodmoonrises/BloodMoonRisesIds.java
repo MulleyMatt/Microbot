@@ -5,6 +5,7 @@ import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID1;
+import net.runelite.api.gameval.SoundEffectID;
 import net.runelite.api.gameval.SpotanimID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
@@ -258,9 +259,7 @@ public final class BloodMoonRisesIds
             SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_LEFT_SLOW,
             SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_LEFT_90_SLOW,
             SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_LEFT_BACK_SLOW,
-            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_LEFT_270_SLOW,
-            SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_LEFT_JAB,
-            SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_LEFT_JAB_LAME_WING
+            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_LEFT_270_SLOW
     );
 
     public static final Set<Integer> DRAKAN_COMBO_RIGHT_SPOTANIMS = ImmutableSet.of(
@@ -278,16 +277,34 @@ public final class BloodMoonRisesIds
             SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_RIGHT_SLOW,
             SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_RIGHT_90_SLOW,
             SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_RIGHT_BACK_SLOW,
-            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_RIGHT_270_SLOW,
+            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_RIGHT_270_SLOW
+    );
+
+    public static final Set<Integer> DRAKAN_COMBO_SPIN_SPOTANIMS = ImmutableSet.of(
+            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_SPIN_SLOW,
+            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_SPIN_FAST
+    );
+
+    public static final Set<Integer> DRAKAN_COMBO_LEFT_EXEC_SPOTANIMS = ImmutableSet.of(
+            SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_LEFT_JAB,
+            SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_LEFT_JAB_LAME_WING
+    );
+
+    public static final Set<Integer> DRAKAN_COMBO_RIGHT_EXEC_SPOTANIMS = ImmutableSet.of(
             SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_RIGHT_JAB,
             SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_RIGHT_JAB_LAME_WING
     );
 
-    public static final Set<Integer> DRAKAN_COMBO_SPIN_SPOTANIMS = ImmutableSet.of(
+    public static final Set<Integer> DRAKAN_COMBO_SPIN_EXEC_SPOTANIMS = ImmutableSet.of(
             SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_SPIN,
-            SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_SPIN_LAME_WING,
-            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_SPIN_SLOW,
-            SpotanimID.VFX_DRAKAN_BLOOD_COMBO_PARTICLE_SPIN_FAST
+            SpotanimID.VFX_LOWERNIEL_DRAKAN_COMBO_SPIN_LAME_WING
+    );
+
+    public static final Set<Integer> DRAKAN_COMBO_EXEC_SOUND_IDS = ImmutableSet.of(
+            SoundEffectID.MYQ6_DRAKAN_COMBO_LEFT_JAB_01,
+            SoundEffectID.MYQ6_DRAKAN_COMBO_RIGHT_JAB_01,
+            SoundEffectID.MYQ6_DRAKAN_COMBO_SPIN_IMPACT_01,
+            SoundEffectID.MYQ6_DRAKAN_COMBO_SPIN_JAB_01
     );
 
     public static final Set<Integer> DRAKAN_RED_GLOW_SPOTANIMS = ImmutableSet.of(
@@ -468,6 +485,7 @@ public final class BloodMoonRisesIds
     // =========================================================================
 
     public static final int NPC_WYRD = NpcID.SAFALAAN_WYRD;
+    public static final int OBJ_BLOOD_RAIN = ObjectID1.SAFALAAN_BLOOD_RAIN;
 
     public static final int ANIM_WYRD_PUNCH_RIGHT = AnimationID.NPC_WYRD01_PUNCH_RIGHT;
     public static final int ANIM_WYRD_PUNCH_LEFT = AnimationID.NPC_WYRD01_PUNCH_LEFT;
@@ -494,12 +512,40 @@ public final class BloodMoonRisesIds
     public static final Set<Integer> WYRD_BLOOD_POOL_ACTIVE_SPOTANIMS = ImmutableSet.of(
             SpotanimID.VFX_WYRD_BLOOD_POOL_SPAWN_01,
             SpotanimID.VFX_WYRD_BLOOD_POOL_IDLE_01,
-            SpotanimID.VFX_WYRD_BLOOD_POOL_SPAWN
+            SpotanimID.VFX_WYRD_BLOOD_POOL_SPAWN,
+            SpotanimID.VFX_WYRD_BLOOD_POOL_BURST_01
     );
 
     public static final Set<Integer> WYRD_BLOOD_POOL_CLEAR_SPOTANIMS = ImmutableSet.of(
             SpotanimID.VFX_WYRD_BLOOD_POOL_DESPAWN_01,
             SpotanimID.VFX_WYRD_BLOOD_POOL_LIGHTNING_STRIKE_01
+    );
+
+    public static final Set<Integer> WYRD_BLOODY_SCREECH_EFFECT_SPOTANIMS = ImmutableSet.of(
+            SpotanimID.VFX_WYRD_MAGIC_SHIELD_01,
+            SpotanimID.VFX_WYRD_BLOOD_POOL_BURST_01,
+            SpotanimID.VFX_WYRD_BLOOD_POOL_DESPAWN_01,
+            SpotanimID.VFX_WYRD_BLOOD_POOL_LIGHTNING_STRIKE_01,
+            SpotanimID.VFX_ICEYNE_LIGHTNING_STRIKE01
+    );
+
+    public static final Set<Integer> WYRD_BLOODY_SCREECH_SOUND_IDS = ImmutableSet.of(
+            SoundEffectID.MYQ6_WYRD_BLOOD_SPAWN_01,
+            SoundEffectID.MYQ6_WYRD_THUNDER_01
+    );
+
+    public static final Set<Integer> WYRD_SCREECH_SOUND_IDS = ImmutableSet.of(
+            SoundEffectID.MYQ6_WYRD_SCREECH_GROWL_01,
+            SoundEffectID.MYQ6_WYRD_SCREECH02_GROWL_01,
+            SoundEffectID.MYQ6_WYRD_SCREECH02_GROWL_02,
+            SoundEffectID.MYQ6_WYRD_SCREECH02_GROWL_03,
+            SoundEffectID.MYQ6_WYRD_SCREECH03_GROWL_01,
+            SoundEffectID.MYQ6_WYRD_SCREECH03_GROWL_02,
+            SoundEffectID.MYQ6_WYRD_SCREECH03_GROWL_03,
+            SoundEffectID.MYQ6_WYRD_SCREECH_HANDS_IMPACT_01,
+            SoundEffectID.MYQ6_WYRD_SCREECH_SCREAM_01,
+            SoundEffectID.MYQ6_WYRD_SCREECH_SCREAM_02,
+            SoundEffectID.MYQ6_WYRD_SCREECH_SCREAM_03
     );
 
     public static final int SPOTANIM_WYRD_MAGIC_SHIELD = SpotanimID.VFX_WYRD_MAGIC_SHIELD_01;

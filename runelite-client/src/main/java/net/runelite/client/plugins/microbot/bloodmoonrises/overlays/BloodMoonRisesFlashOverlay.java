@@ -5,6 +5,7 @@ import net.runelite.api.Player;
 import net.runelite.api.Prayer;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver;
+import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesCombatSolver.DrakanDodgePlan;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesConfig;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter;
 import net.runelite.client.plugins.microbot.bloodmoonrises.BloodMoonRisesEncounter.DrakanPhase;
@@ -66,6 +67,7 @@ public class BloodMoonRisesFlashOverlay extends Overlay
         Player local = client.getLocalPlayer();
         WorldPoint playerTile = local != null ? local.getWorldLocation() : null;
 
+        boolean drakanDodgeFlash = false;
         if (plugin.getDrakanMagicThreatTicks() > 0 && !client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC))
         {
             baseColor = new Color(255, 30, 80);
@@ -76,7 +78,7 @@ public class BloodMoonRisesFlashOverlay extends Overlay
             baseColor = new Color(255, 45, 45);
             banner = "SCREECH! TURN OFF OVERHEAD PRAYERS NOW!";
         }
-        else if (plugin.getWyrdCycleStep() == WyrdCycleStep.BLOODY_SCREECH && plugin.getWyrdBloodyScreechTicks() > 0)
+        else if (plugin.isWyrdBloodPoolPhaseActive())
         {
             baseColor = new Color(255, 70, 20);
             banner = "BLOODY SCREECH! PRAYERS OFF & RUN OUT!";
@@ -89,10 +91,23 @@ public class BloodMoonRisesFlashOverlay extends Overlay
             baseColor = new Color(255, 45, 45);
             banner = "RE-ENABLE PROTECT FROM MELEE!";
         }
-        else if (plugin.getDrakanRedGlowTicks() > 0 && !plugin.getDrakanComboQueueSnapshot().isEmpty())
+        else if (plugin.isDrakanDodgeWindowActive() && !plugin.getDrakanComboQueueSnapshot().isEmpty())
         {
-            baseColor = new Color(255, 195, 0);
-            banner = "DODGE NOW! " + plugin.getDrakanComboQueueSnapshot().get(0).getCallout();
+            drakanDodgeFlash = true;
+            DrakanDodgePlan plan = plugin.getDrakanDodgePlan();
+            int stepNum = Math.max(1, plugin.getDrakanComboCompletedSteps() + 1);
+            int total = Math.max(stepNum, plugin.getDrakanComboTotalSteps());
+            if (plan != null && plan.isStayAdjacent())
+            {
+                baseColor = new Color(0, 220, 255);
+                banner = "SLAM! (" + stepNum + "/" + total + ") STAY NEXT TO BOSS!";
+            }
+            else
+            {
+                baseColor = new Color(0, 230, 118);
+                String hint = plan != null ? plan.getActionHint() : plugin.getDrakanComboQueueSnapshot().get(0).getCallout();
+                banner = "CLICK GREEN TILE! (" + stepNum + "/" + total + ") " + hint;
+            }
         }
         else if (plugin.getMaxillaThreatLevel() == MaxillaThreatLevel.RUN_HEARD
                 || plugin.getMaxillaThreatLevel() == MaxillaThreatLevel.IMMEDIATE_KNOCKDOWN)
@@ -124,7 +139,7 @@ public class BloodMoonRisesFlashOverlay extends Overlay
         }
 
         double pulse = (Math.sin(System.currentTimeMillis() / 130.0) + 1.0) / 2.0;
-        int fillAlpha = (int) (18 + pulse * 44);
+        int fillAlpha = drakanDodgeFlash ? (int) (pulse * 10) : (int) (18 + pulse * 44);
         int borderAlpha = (int) (125 + pulse * 125);
 
         Rectangle bounds = graphics.getClipBounds();
