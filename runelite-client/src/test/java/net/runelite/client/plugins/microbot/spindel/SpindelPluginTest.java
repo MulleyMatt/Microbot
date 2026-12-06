@@ -1,8 +1,16 @@
 package net.runelite.client.plugins.microbot.spindel;
 
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.NPC;
+import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
+import net.runelite.api.Skill;
 import net.runelite.api.SpriteID;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
@@ -11,16 +19,22 @@ import net.runelite.client.plugins.microbot.spindel.overlays.SpindelPrayerMarker
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class SpindelPluginTest
 {
@@ -212,5 +226,115 @@ public class SpindelPluginTest
         assertEquals(Integer.valueOf(10), missing.get(ItemID.BLIGHTED_4DOSE2RESTORE));
         assertEquals(Integer.valueOf(38), missing.get(ItemID.BLIGHTED_MANTARAY));
         assertFalse(missing.containsKey(ItemID.LOOTING_BAG));
+    }
+
+    @Test
+    public void testProjectileSpamDoesNotDoubleToggleOrDoubleCountRotation() throws Exception
+    {
+        SpindelPlugin plugin = new SpindelPlugin();
+        Client client = mock(Client.class);
+        SpindelGrandExchangeInterface geInterface = mock(SpindelGrandExchangeInterface.class);
+        when(geInterface.isAtGrandExchange()).thenReturn(false);
+        when(geInterface.isActive()).thenReturn(false);
+
+        SpindelConfig config = new SpindelConfig()
+        {
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean soundAlerts()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean lowPrayerSoundAlert()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSeedPodOnPker()
+            {
+                return false;
+            }
+        };
+
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", config);
+        injectField(plugin, "geInterface", geInterface);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+
+        NPC spindel = mock(NPC.class);
+        when(spindel.getId()).thenReturn(NpcID.VENENATIS_SINGLES);
+        when(spindel.isDead()).thenReturn(false);
+        injectField(plugin, "spindelNpc", spindel);
+
+        AtomicInteger serverTick = new AtomicInteger(200);
+        AtomicInteger hp = new AtomicInteger(99);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getNpcs()).thenReturn(Collections.singletonList(spindel));
+        when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenAnswer(inv -> hp.get());
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC)).thenReturn(false);
+
+        AtomicInteger remainingCycles = new AtomicInteger(40);
+        Projectile magicProj = mock(Projectile.class);
+        when(magicProj.getId()).thenReturn(SpindelPlugin.PROJ_MAGIC);
+        when(magicProj.getTargetActor()).thenReturn(local);
+        when(magicProj.getRemainingCycles()).thenAnswer(inv -> remainingCycles.get());
+
+        ProjectileMoved pm = new ProjectileMoved();
+        pm.setProjectile(magicProj);
+        for (int i = 0; i < 30; i++)
+        {
+            remainingCycles.set(40 - i);
+            if (i == 10 || i == 20)
+            {
+                serverTick.incrementAndGet();
+                plugin.onGameTick(new GameTick());
+            }
+            nowMs.addAndGet(15L);
+            plugin.onProjectileMoved(pm);
+        }
+
+        assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_MAGIC), toggles);
+        assertEquals(SpindelPhase.MAGIC, plugin.getCurrentPhase());
+        assertEquals(1, plugin.getAttacksInCurrentPhase());
+
+        // When HP drops to 0, further attacks / ticks do not toggle prayers
+        hp.set(0);
+        nowMs.addAndGet(1_000L);
+        serverTick.incrementAndGet();
+        Projectile secondProj = mock(Projectile.class);
+        when(secondProj.getId()).thenReturn(SpindelPlugin.PROJ_RANGED);
+        when(secondProj.getTargetActor()).thenReturn(local);
+        when(secondProj.getRemainingCycles()).thenReturn(30);
+        ProjectileMoved pm2 = new ProjectileMoved();
+        pm2.setProjectile(secondProj);
+        plugin.onProjectileMoved(pm2);
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, toggles.size());
+    }
+
+    private static void injectField(Object target, String fieldName, Object value) throws Exception
+    {
+        Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }

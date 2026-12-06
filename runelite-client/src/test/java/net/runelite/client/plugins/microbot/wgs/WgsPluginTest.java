@@ -1,8 +1,17 @@
 package net.runelite.client.plugins.microbot.wgs;
 
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.HeadIcon;
+import net.runelite.api.NPC;
+import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
+import net.runelite.api.Skill;
 import net.runelite.api.SpriteID;
+import net.runelite.api.events.AnimationChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ItemID;
@@ -13,14 +22,21 @@ import net.runelite.client.plugins.microbot.wgs.overlays.WgsPrayerHelperOverlay;
 import net.runelite.client.plugins.microbot.wgs.overlays.WgsWidgetOverlay;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class WgsPluginTest
 {
@@ -265,5 +281,146 @@ public class WgsPluginTest
         assertTrue(tdReqs.stream().anyMatch(r -> r.getPrimaryItemId() == ItemID.MANTARAY && r.getSingleTripQuantity() == 12));
         assertTrue(tdReqs.stream().anyMatch(r -> r.getPrimaryItemId() == ItemID.TBWT_COOKED_KARAMBWAN && r.getSingleTripQuantity() == 4));
         assertTrue(tdReqs.stream().anyMatch(r -> r.getPrimaryItemId() == ItemID._4DOSE2RESTORE && r.getSingleTripQuantity() == 4));
+    }
+
+    @Test
+    public void testProjectileSpamAndSameTickCallbacksDebouncePrayers() throws Exception
+    {
+        WgsPlugin plugin = new WgsPlugin();
+        Client client = mock(Client.class);
+        WgsConfig config = new WgsConfig()
+        {
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean soundAlerts()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean lowPrayerSoundAlert()
+            {
+                return false;
+            }
+        };
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", config);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+
+        AtomicInteger serverTick = new AtomicInteger(300);
+        AtomicInteger hp = new AtomicInteger(99);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenAnswer(inv -> hp.get());
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.isPrayerActive(Prayer.PROTECT_FROM_MISSILES)).thenReturn(false);
+
+        // 1. Balance Elemental: 30 repeated ProjectileMoved frames + AnimationChanged + GameTick
+        NPC balance = mock(NPC.class);
+        when(balance.getId()).thenReturn(NpcID.WGS_BALANCE_ELEMENTAL);
+        when(balance.isDead()).thenReturn(false);
+        when(balance.getAnimation()).thenReturn(AnimationID.NPC_BALANCE_ELEMENTAL_FIRE_ATTACK01);
+        when(balance.getPoseAnimation()).thenReturn(AnimationID.NPC_BALANCE_ELEMENTAL_FIRE_IDLE01);
+        when(balance.getHealthRatio()).thenReturn(30);
+        when(balance.getHealthScale()).thenReturn(30);
+        when(balance.getOverheadSpriteIds()).thenReturn(new short[0]);
+        when(client.getNpcs()).thenReturn(Collections.singletonList(balance));
+        injectField(plugin, "balanceNpc", balance);
+        injectField(plugin, "activeStage", WgsBossStage.BALANCE_ELEMENTAL);
+
+        AnimationChanged balanceAnim = new AnimationChanged();
+        balanceAnim.setActor(balance);
+        plugin.onAnimationChanged(balanceAnim);
+
+        AtomicInteger balanceRem = new AtomicInteger(40);
+        Projectile balanceProj = mock(Projectile.class);
+        when(balanceProj.getId()).thenReturn(SpotanimID.VFX_BALANCE_ELEMENTAL_FIRE_ATTACK01_PROJANIM);
+        when(balanceProj.getTargetActor()).thenReturn(local);
+        when(balanceProj.getRemainingCycles()).thenAnswer(inv -> balanceRem.get());
+        ProjectileMoved balancePm = new ProjectileMoved();
+        balancePm.setProjectile(balanceProj);
+        for (int i = 0; i < 30; i++)
+        {
+            balanceRem.set(40 - i);
+            nowMs.addAndGet(15L);
+            plugin.onProjectileMoved(balancePm);
+        }
+
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(2L);
+        plugin.onGameTick(new GameTick());
+
+        assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_RANGE), toggles);
+        assertEquals(1, plugin.getBalanceAttacksInStyle());
+
+        // 2. Tormented Demon stage: 30 repeated ProjectileMoved frames -> single toggle
+        plugin.reset();
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+        toggles.clear();
+        nowMs.addAndGet(2_000L);
+        serverTick.incrementAndGet();
+
+        NPC td = mock(NPC.class);
+        when(td.getId()).thenReturn(NpcID.TORMENTED_DEMON_QUEST_1);
+        when(td.isDead()).thenReturn(false);
+        when(td.getInteracting()).thenReturn(local);
+        when(td.getOverheadSpriteIds()).thenReturn(new short[0]);
+        when(td.getHealthRatio()).thenReturn(30);
+        when(client.getNpcs()).thenReturn(Collections.singletonList(td));
+        plugin.getTormentedDemons().put(td, new WgsPlugin.TormentedDemonState(td));
+        injectField(plugin, "primaryTormentedDemon", td);
+        injectField(plugin, "activeStage", WgsBossStage.TORMENTED_DEMONS);
+
+        AtomicInteger tdRem = new AtomicInteger(40);
+        Projectile tdProj = mock(Projectile.class);
+        when(tdProj.getId()).thenReturn(SpotanimID.LUC2_RIB_BONE_SHARD_PROJECTILE);
+        when(tdProj.getTargetActor()).thenReturn(local);
+        when(tdProj.getRemainingCycles()).thenAnswer(inv -> tdRem.get());
+        ProjectileMoved tdPm = new ProjectileMoved();
+        tdPm.setProjectile(tdProj);
+        for (int i = 0; i < 30; i++)
+        {
+            tdRem.set(40 - i);
+            nowMs.addAndGet(15L);
+            plugin.onProjectileMoved(tdPm);
+        }
+
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(2L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_RANGE), toggles);
+
+        // 3. When HP drops to 0, subsequent attacks/ticks produce zero toggles
+        hp.set(0);
+        nowMs.addAndGet(1_000L);
+        serverTick.incrementAndGet();
+        when(td.getAnimation()).thenReturn(AnimationID.LUC2_UNDEAD_DEMON_FIREY_BALLS);
+        AnimationChanged tdMagicAnim = new AnimationChanged();
+        tdMagicAnim.setActor(td);
+        plugin.onAnimationChanged(tdMagicAnim);
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, toggles.size());
+    }
+
+    private static void injectField(Object target, String fieldName, Object value) throws Exception
+    {
+        Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }

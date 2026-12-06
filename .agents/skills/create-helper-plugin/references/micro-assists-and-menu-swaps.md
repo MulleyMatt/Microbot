@@ -15,23 +15,29 @@ Helper plugins react instantaneously inside `@Subscribe onGameTick`, `onPlayerSp
 
 ## Pattern 1: Client-Thread-Safe Auto-Prayer Switching
 
-Used in [`MuspahPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/muspah/MuspahPlugin.java#L870-L959) and `SpindelPlugin`:
+Used in [`BloodMoonRisesPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/bloodmoonrises/BloodMoonRisesPlugin.java#L3019-L3041), [`TormentedDemonPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/tormenteddemons/TormentedDemonPlugin.java), [`SpindelPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/spindel/SpindelPlugin.java), and [`WgsPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/wgs/WgsPlugin.java):
 
-- Always guard with `client.getBoostedSkillLevel(Skill.PRAYER) > 0`, `client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()`, and `!client.isPrayerActive(targetOverhead)`.
-- Call single-argument `Rs2Prayer.toggle(targetRs2Prayer)` (no `sleepUntil`).
+- **NEVER** call raw `Rs2Prayer.toggle(...)` directly from `onProjectileMoved`, `onAnimationChanged`, or `onGameTick` without debouncing. `ProjectileMoved` fires every client cycle while an actor-targeted projectile is in flight, and `Rs2Prayer.toggle` is an asynchronous blind toggle that cancels itself out and hijacks `Microbot.targetMenu` if queued multiple times before the next server tick.
+- Always route prayer toggles (and post-kill `disableActivePrayers`) through [`HelperPrayerDebouncer`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/helpercommon/HelperPrayerDebouncer.java), which enforces per-prayer tick + 650ms cooldowns (`DEFAULT_SAME_PRAYER_COOLDOWN_MS = 650L`) while allowing immediate switches to a *different* prayer or direction (`on` vs `off`).
+- Always guard with `HelperPrayerDebouncer.isPlayerAlive(client)` (local player non-null, `!isDead()`, and `Skill.HITPOINTS > 0`), `client.getBoostedSkillLevel(Skill.PRAYER) > 0`, and `client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()`.
+- Deduplicate `onProjectileMoved` with an `IdentityHashMap`-backed `handledProjectiles` set: remove/ignore projectiles with `getRemainingCycles() <= 0`, return early if `!handledProjectiles.add(projectile)`, clear on `reset()` / `GameState.LOADING`, and prune `p == null || p.getRemainingCycles() <= 0` in `onGameTick()`.
 - Provide clear config toggles:
   - `autoSwitchPrayers()` (overhead protection)
   - `autoOffensivePrayer()` (e.g., `Rs2Prayer.getBestRangePrayer()`)
-  - `autoDisablePrayersOnKill()` (loops `Rs2PrayerEnum.values()` when boss dies/despawns to stop prayer drain while looting)
+  - `autoDisablePrayersOnKill()` (`prayerDebouncer.disableActivePrayers(client, tick)` when boss dies/despawns to stop prayer drain while looting)
 
 ```java
 // Extract pure static decision helper for unit testing:
-Prayer targetOverhead = resolveAutoOverheadPrayer(currentForm, magicAttackTicks, attackTicks, config.autoSmiteShieldPhase());
+if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0) {
+    return;
+}
+Prayer targetOverhead = resolveAutoOverheadPrayer(...);
 Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
 if (targetRs2Prayer != null
-        && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()
-        && !client.isPrayerActive(targetOverhead)) {
-    Rs2Prayer.toggle(targetRs2Prayer);
+        && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()) {
+    boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, targetRs2Prayer);
+    int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+    prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
 }
 ```
 

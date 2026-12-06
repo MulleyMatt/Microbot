@@ -1,13 +1,22 @@
 package net.runelite.client.plugins.microbot.tormenteddemons;
 
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.HeadIcon;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
+import net.runelite.api.Player;
 import net.runelite.api.Prayer;
+import net.runelite.api.Projectile;
+import net.runelite.api.Skill;
 import net.runelite.api.SpriteID;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.AnimationChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
@@ -20,8 +29,14 @@ import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -236,5 +251,152 @@ public class TormentedDemonPluginTest
         state.onPlayerHitConsumedShield(2);
         state.onDefencelessDetected();
         assertEquals("100%", TormentedDemonPrayerHelperOverlay.resolveBoxTag(false, state));
+    }
+
+    @Test
+    public void testProjectileMovedAndSameTickCallbacksTogglePrayerOnce() throws Exception
+    {
+        TormentedDemonPlugin plugin = new TormentedDemonPlugin();
+        Client client = mock(Client.class);
+        TormentedDemonConfig config = new TormentedDemonConfig()
+        {
+            @Override
+            public boolean autoCastThrall()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean soundAlerts()
+            {
+                return false;
+            }
+        };
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", config);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+
+        Player local = mock(Player.class);
+        Player otherPlayer = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+
+        NPC demon = mock(NPC.class);
+        when(demon.getId()).thenReturn(NpcID.TORMENTED_DEMON_1);
+        when(demon.isDead()).thenReturn(false);
+        when(demon.getInteracting()).thenReturn(local);
+        when(demon.getOverheadSpriteIds()).thenReturn(new short[0]);
+        when(demon.getHealthRatio()).thenReturn(30);
+        when(demon.getHealthScale()).thenReturn(30);
+
+        NPC otherDemon = mock(NPC.class);
+        when(otherDemon.getId()).thenReturn(NpcID.TORMENTED_DEMON_2);
+        when(otherDemon.isDead()).thenReturn(false);
+        when(otherDemon.getInteracting()).thenReturn(otherPlayer);
+
+        List<NPC> npcs = new ArrayList<>();
+        npcs.add(demon);
+        npcs.add(otherDemon);
+
+        AtomicInteger serverTick = new AtomicInteger(100);
+        AtomicInteger hp = new AtomicInteger(99);
+        AtomicInteger activeMagicVarbit = new AtomicInteger(0);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getNpcs()).thenReturn(npcs);
+        when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenAnswer(inv -> hp.get());
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.isPrayerActive(Prayer.PROTECT_FROM_MISSILES)).thenReturn(false);
+        when(client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC)).thenAnswer(inv -> activeMagicVarbit.get() == 1);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MAGIC.getVarbit())).thenAnswer(inv -> activeMagicVarbit.get());
+
+        // 1. Ranged attack animation + 30 repeated ProjectileMoved frames + immediate GameTick
+        when(demon.getAnimation()).thenReturn(AnimationID.LUC2_UNDEAD_DEMON_SPARE_RIBS);
+        AnimationChanged rangedAnim = new AnimationChanged();
+        rangedAnim.setActor(demon);
+        plugin.onAnimationChanged(rangedAnim);
+
+        AtomicInteger remainingCycles = new AtomicInteger(40);
+        Projectile rangedProj = mock(Projectile.class);
+        when(rangedProj.getId()).thenReturn(SpotanimID.LUC2_RIB_BONE_SHARD_PROJECTILE);
+        when(rangedProj.getSourceActor()).thenReturn(demon);
+        when(rangedProj.getTargetActor()).thenReturn(local);
+        when(rangedProj.getRemainingCycles()).thenAnswer(inv -> remainingCycles.get());
+
+        ProjectileMoved pm = new ProjectileMoved();
+        pm.setProjectile(rangedProj);
+        for (int i = 0; i < 30; i++)
+        {
+            remainingCycles.set(40 - i);
+            nowMs.addAndGet(15L);
+            plugin.onProjectileMoved(pm);
+        }
+
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(2L);
+        plugin.onGameTick(new GameTick());
+        assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_RANGE), toggles);
+
+        // 2. Immediate style switch to Magic on the same tick succeeds with 0ms delay
+        when(demon.getAnimation()).thenReturn(AnimationID.LUC2_UNDEAD_DEMON_FIREY_BALLS);
+        AnimationChanged magicAnim = new AnimationChanged();
+        magicAnim.setActor(demon);
+        plugin.onAnimationChanged(magicAnim);
+        assertEquals(2, toggles.size());
+        assertEquals(Rs2PrayerEnum.PROTECT_MAGIC, toggles.get(1));
+        activeMagicVarbit.set(1);
+
+        // 3. Another player's Tormented Demon does not hijack required prayer or trigger toggles
+        when(otherDemon.getAnimation()).thenReturn(AnimationID.LUC2_UNDEAD_DEMON_MELEE);
+        AnimationChanged otherAnim = new AnimationChanged();
+        otherAnim.setActor(otherDemon);
+        plugin.onAnimationChanged(otherAnim);
+
+        Projectile otherProj = mock(Projectile.class);
+        when(otherProj.getId()).thenReturn(SpotanimID.LUC2_RIB_BONE_SHARD_PROJECTILE);
+        when(otherProj.getSourceActor()).thenReturn(otherDemon);
+        when(otherProj.getTargetActor()).thenReturn(otherPlayer);
+        when(otherProj.getRemainingCycles()).thenReturn(30);
+        ProjectileMoved otherPm = new ProjectileMoved();
+        otherPm.setProjectile(otherProj);
+        plugin.onProjectileMoved(otherPm);
+        assertEquals(Prayer.PROTECT_FROM_MAGIC, plugin.getRequiredOverheadPrayer());
+        assertEquals(2, toggles.size());
+
+        // 4. When HP drops to 0, subsequent attacks/ticks produce zero toggles
+        hp.set(0);
+        activeMagicVarbit.set(0);
+        nowMs.addAndGet(1_000L);
+        serverTick.incrementAndGet();
+        when(demon.getAnimation()).thenReturn(AnimationID.LUC2_UNDEAD_DEMON_SPARE_RIBS);
+        plugin.onAnimationChanged(rangedAnim);
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, toggles.size());
+
+        // 5. Repeated death signals disable an active prayer at most once
+        hp.set(99);
+        activeMagicVarbit.set(1);
+        serverTick.incrementAndGet();
+        nowMs.addAndGet(1_000L);
+        when(demon.getAnimation()).thenReturn(AnimationID.LUC2_UNDEAD_DEMON_DEATH);
+        AnimationChanged deathAnim = new AnimationChanged();
+        deathAnim.setActor(demon);
+        plugin.onAnimationChanged(deathAnim);
+        NpcDespawned despawned = new NpcDespawned(demon);
+        plugin.onNpcDespawned(despawned);
+        assertEquals(3, toggles.size());
+        assertEquals(Rs2PrayerEnum.PROTECT_MAGIC, toggles.get(2));
+    }
+
+    private static void injectField(Object target, String fieldName, Object value) throws Exception
+    {
+        Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }

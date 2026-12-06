@@ -55,6 +55,7 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.spindel.overlays.SpindelFlashOverlay;
 import net.runelite.client.plugins.microbot.spindel.overlays.SpindelHudOverlay;
 import net.runelite.client.plugins.microbot.spindel.overlays.SpindelPrayerHelperOverlay;
@@ -75,6 +76,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -228,6 +230,14 @@ public class SpindelPlugin extends Plugin
     @Getter
     private final List<Player> detectedThreatPlayers = new ArrayList<>();
 
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final Set<Projectile> handledProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
+
     @Provides
     SpindelConfig provideConfig(ConfigManager configManager)
     {
@@ -292,6 +302,8 @@ public class SpindelPlugin extends Plugin
         caveExitObjects.clear();
         spiderlings.clear();
         detectedThreatPlayers.clear();
+        handledProjectiles.clear();
+        prayerDebouncer.reset();
     }
 
     private void scanExistingEntities()
@@ -390,6 +402,7 @@ public class SpindelPlugin extends Plugin
             caveExitObjects.clear();
             spiderlings.clear();
             detectedThreatPlayers.clear();
+            handledProjectiles.clear();
         }
     }
 
@@ -502,6 +515,15 @@ public class SpindelPlugin extends Plugin
         {
             return;
         }
+        if (projectile.getRemainingCycles() <= 0)
+        {
+            handledProjectiles.remove(projectile);
+            return;
+        }
+        if (!handledProjectiles.add(projectile))
+        {
+            return;
+        }
 
         int id = projectile.getId();
         if (id == PROJ_WEB)
@@ -518,6 +540,12 @@ public class SpindelPlugin extends Plugin
         }
         else if ((id == PROJ_RANGED || id == PROJ_MAGIC) && spindelNpc != null)
         {
+            Player local = client != null ? client.getLocalPlayer() : null;
+            Actor target = projectile.getTargetActor();
+            if (local != null && target != null && target != local)
+            {
+                return;
+            }
             int syntheticAnim = (id == PROJ_RANGED) ? ANIM_RANGED : ANIM_MAGIC;
             recordBossAttack(syntheticAnim);
             handleAutoPrayers();
@@ -642,6 +670,11 @@ public class SpindelPlugin extends Plugin
             detectedThreatPlayers.clear();
             seedPodTriggeredThisEncounter = false;
             lastWebAlertTick = -WEB_ALERT_COOLDOWN_TICKS;
+        }
+
+        if (!handledProjectiles.isEmpty())
+        {
+            handledProjectiles.removeIf(p -> p == null || p.getRemainingCycles() <= 0);
         }
 
         // 2. Boss tick & prayer handling
@@ -820,29 +853,33 @@ public class SpindelPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (!HelperPrayerDebouncer.isPlayerAlive(client) || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
+
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
 
         if (config.autoSwitchPrayers())
         {
             Prayer requiredOverhead = currentPhase.getDefaultPrayer();
             Rs2PrayerEnum targetPrayer = toRs2PrayerEnum(requiredOverhead);
             if (targetPrayer != null
-                    && client.getRealSkillLevel(Skill.PRAYER) >= targetPrayer.getLevel()
-                    && !client.isPrayerActive(requiredOverhead))
+                    && client.getRealSkillLevel(Skill.PRAYER) >= targetPrayer.getLevel())
             {
-                Rs2Prayer.toggle(targetPrayer);
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, requiredOverhead, targetPrayer);
+                prayerDebouncer.tryToggle(targetPrayer, true, active, tick);
             }
         }
 
         if (config.autoOffensivePrayer())
         {
             Rs2PrayerEnum bestOffensive = resolveBestOffensivePrayer(config.offensivePrayerStyle());
-            if (bestOffensive != null && !Rs2Prayer.isPrayerActive(bestOffensive))
+            if (bestOffensive != null
+                    && client.getRealSkillLevel(Skill.PRAYER) >= bestOffensive.getLevel())
             {
-                Rs2Prayer.toggle(bestOffensive);
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, bestOffensive);
+                prayerDebouncer.tryToggle(bestOffensive, true, active, tick);
             }
         }
     }
@@ -876,13 +913,8 @@ public class SpindelPlugin extends Plugin
             return;
         }
 
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
         postKillPrayerReminder = false;
     }
 

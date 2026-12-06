@@ -53,6 +53,7 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
@@ -69,6 +70,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -249,6 +251,14 @@ public class WgsPlugin extends Plugin
     private int lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
     private int lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
 
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final Set<Projectile> handledProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
+
     @Provides
     WgsConfig provideConfig(ConfigManager configManager)
     {
@@ -324,6 +334,8 @@ public class WgsPlugin extends Plugin
         postKillPrayerReminder = false;
         lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
         lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
+        handledProjectiles.clear();
+        prayerDebouncer.reset();
     }
 
     private void scanExistingEntities()
@@ -810,6 +822,7 @@ public class WgsPlugin extends Plugin
             strongWarriors.clear();
             agileWarriors.clear();
             surgeOrbs.clear();
+            handledProjectiles.clear();
         }
     }
 
@@ -968,12 +981,27 @@ public class WgsPlugin extends Plugin
         {
             return;
         }
+        if (projectile.getRemainingCycles() <= 0)
+        {
+            handledProjectiles.remove(projectile);
+            return;
+        }
+        if (!handledProjectiles.add(projectile))
+        {
+            return;
+        }
         int projId = projectile.getId();
 
         // Balance Elemental projectiles as secondary verification
         WgsBalanceElementalStyle balanceProjStyle = WgsBalanceElementalStyle.fromSpotanimOrProjectileId(projId);
         if (balanceProjStyle != null && balanceNpc != null)
         {
+            Player local = client != null ? client.getLocalPlayer() : null;
+            Actor target = projectile.getTargetActor();
+            if (local != null && target != null && target != local)
+            {
+                return;
+            }
             if (balanceProjStyle != balanceStyle)
             {
                 balanceStyle = balanceProjStyle;
@@ -1006,8 +1034,14 @@ public class WgsPlugin extends Plugin
         Prayer tdPrayer = resolveTormentedDemonPrayerFromProjectile(projId);
         if (tdPrayer != null && !tormentedDemons.isEmpty())
         {
+            Player local = client != null ? client.getLocalPlayer() : null;
+            Actor target = projectile.getTargetActor();
+            if (local != null && target != null && target != local)
+            {
+                return;
+            }
             TormentedDemonState primary = getPrimaryTormentedDemonState();
-            if (primary != null && primary.requiredPrayer == null)
+            if (primary != null)
             {
                 primary.requiredPrayer = tdPrayer;
                 handleAutoPrayers();
@@ -1157,6 +1191,11 @@ public class WgsPlugin extends Plugin
                 && client.getLocalPlayer().getOverheadIcon() == null)
         {
             postKillPrayerReminder = false;
+        }
+
+        if (!handledProjectiles.isEmpty())
+        {
+            handledProjectiles.removeIf(p -> p == null || p.getRemainingCycles() <= 0);
         }
 
         handleAutoPrayers();
@@ -1351,20 +1390,24 @@ public class WgsPlugin extends Plugin
         {
             return;
         }
-        if (activeStage == null || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        if (activeStage == null
+                || !HelperPrayerDebouncer.isPlayerAlive(client)
+                || client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
         {
             return;
         }
+
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
 
         if (config.autoSwitchPrayers())
         {
             Prayer requiredOverhead = getRequiredOverheadPrayer();
             Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(requiredOverhead);
             if (targetRs2Prayer != null
-                    && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()
-                    && !client.isPrayerActive(requiredOverhead))
+                    && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
             {
-                Rs2Prayer.toggle(targetRs2Prayer);
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, requiredOverhead, targetRs2Prayer);
+                prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
             }
         }
 
@@ -1379,9 +1422,11 @@ public class WgsPlugin extends Plugin
                     overheads
             );
             Rs2PrayerEnum offensivePrayer = getBestOffensivePrayer(resolvedStyle);
-            if (offensivePrayer != null && !Rs2Prayer.isPrayerActive(offensivePrayer))
+            if (offensivePrayer != null
+                    && client.getRealSkillLevel(Skill.PRAYER) >= offensivePrayer.getLevel())
             {
-                Rs2Prayer.toggle(offensivePrayer);
+                boolean active = HelperPrayerDebouncer.isPrayerActive(client, offensivePrayer);
+                prayerDebouncer.tryToggle(offensivePrayer, true, active, tick);
             }
         }
     }
@@ -1397,13 +1442,8 @@ public class WgsPlugin extends Plugin
             return;
         }
 
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
         postKillPrayerReminder = false;
     }
 

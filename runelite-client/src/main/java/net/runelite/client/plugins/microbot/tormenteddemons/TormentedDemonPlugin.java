@@ -69,6 +69,7 @@ import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDemonFlashOverlay;
 import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDemonHudOverlay;
 import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDemonPrayerHelperOverlay;
@@ -82,7 +83,6 @@ import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
-import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -93,6 +93,7 @@ import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -238,6 +239,14 @@ public class TormentedDemonPlugin extends Plugin
     private int lastFireBombAlertTick = -ALERT_COOLDOWN_TICKS;
     private int lastJackpotAlertTick = -ALERT_COOLDOWN_TICKS;
 
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final Set<Projectile> handledProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    HelperPrayerDebouncer getPrayerDebouncer()
+    {
+        return prayerDebouncer;
+    }
+
     @Provides
     TormentedDemonConfig provideConfig(ConfigManager configManager)
     {
@@ -301,6 +310,8 @@ public class TormentedDemonPlugin extends Plugin
         lastLowResourceAlertTick = -ALERT_COOLDOWN_TICKS;
         lastFireBombAlertTick = -ALERT_COOLDOWN_TICKS;
         lastJackpotAlertTick = -ALERT_COOLDOWN_TICKS;
+        handledProjectiles.clear();
+        prayerDebouncer.reset();
     }
 
     public void resetSessionTracker()
@@ -866,6 +877,7 @@ public class TormentedDemonPlugin extends Plugin
             fireBombDangerTiles.clear();
             groundDrops.clear();
             tormentedDemons.clear();
+            handledProjectiles.clear();
             primaryDemon = null;
         }
     }
@@ -916,6 +928,10 @@ public class TormentedDemonPlugin extends Plugin
         }
 
         Player local = client != null ? client.getLocalPlayer() : null;
+        if (local != null && npc.getInteracting() != null && npc.getInteracting() != local && local.getInteracting() != npc)
+        {
+            return;
+        }
         boolean targetedAtPlayer = local != null && (npc.getInteracting() == local || local.getInteracting() == npc || state.isInCombatWithPlayer());
 
         if (animId == AnimationID.LUC2_UNDEAD_DEMON_EXPLOSION_FIRE)
@@ -954,6 +970,15 @@ public class TormentedDemonPlugin extends Plugin
         {
             return;
         }
+        if (projectile.getRemainingCycles() <= 0)
+        {
+            handledProjectiles.remove(projectile);
+            return;
+        }
+        if (!handledProjectiles.add(projectile))
+        {
+            return;
+        }
         int projId = projectile.getId();
 
         if (projId == SpotanimID.LUC2_UNDEAD_DEMON_FIREBALL_LARGE_PROJ)
@@ -989,15 +1014,18 @@ public class TormentedDemonPlugin extends Plugin
         {
             NPC demon = (NPC) source;
             TormentedDemonState state = tormentedDemons.get(demon);
-            state.onConfirmedAttack(projPrayer, totalTicks);
-            primaryDemon = demon;
-            postKillPrayerReminder = false;
-            handleAutoPrayers();
+            if (local == null || target == local || isDemonEngagedWithPlayer(state, local))
+            {
+                state.onConfirmedAttack(projPrayer, totalTicks);
+                primaryDemon = demon;
+                postKillPrayerReminder = false;
+                handleAutoPrayers();
+            }
         }
         else
         {
             TormentedDemonState primary = getPrimaryDemonState();
-            if (primary != null)
+            if (primary != null && (local == null || target == local || isDemonEngagedWithPlayer(primary, local)))
             {
                 primary.onConfirmedAttack(projPrayer, totalTicks);
                 handleAutoPrayers();
@@ -1286,6 +1314,11 @@ public class TormentedDemonPlugin extends Plugin
             postKillPrayerReminder = false;
         }
 
+        if (!handledProjectiles.isEmpty())
+        {
+            handledProjectiles.removeIf(p -> p == null || p.getRemainingCycles() <= 0);
+        }
+
         handleAutoPrayers();
         handleAutoThrall();
         handleAlerts();
@@ -1511,7 +1544,9 @@ public class TormentedDemonPlugin extends Plugin
         {
             return;
         }
-        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0 || !hasAnyEngagedDemon())
+        if (!HelperPrayerDebouncer.isPlayerAlive(client)
+                || client.getBoostedSkillLevel(Skill.PRAYER) <= 0
+                || !hasAnyEngagedDemon())
         {
             return;
         }
@@ -1519,10 +1554,11 @@ public class TormentedDemonPlugin extends Plugin
         Prayer requiredOverhead = getRequiredOverheadPrayer();
         Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(requiredOverhead);
         if (targetRs2Prayer != null
-                && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel()
-                && !client.isPrayerActive(requiredOverhead))
+                && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
         {
-            Rs2Prayer.toggle(targetRs2Prayer);
+            boolean active = HelperPrayerDebouncer.isPrayerActive(client, requiredOverhead, targetRs2Prayer);
+            int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+            prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
         }
     }
 
@@ -1532,13 +1568,8 @@ public class TormentedDemonPlugin extends Plugin
         {
             return;
         }
-        for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
-        {
-            if (Rs2Prayer.isPrayerActive(prayer))
-            {
-                Rs2Prayer.toggle(prayer);
-            }
-        }
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        prayerDebouncer.disableActivePrayers(client, tick);
         postKillPrayerReminder = false;
     }
 
