@@ -330,6 +330,30 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
 - **Real-Mouse Hover Tracking Gotcha (`BotEventGuard.isSynthetic()` + `StretchMapper.toCanvas()`)**:
   - Never read `client.getMouseCanvasPosition()` for hover-to-click triggers: synthetic `Microbot.doInvokeQuick` clicks overwrite the client's tracked mouse position. Attach AWT `MouseListener` / `MouseMotionListener` / `FocusListener` directly on `client.getCanvas()`, drop events whenever `BotEventGuard.isSynthetic()` is true, and convert coordinates via `StretchMapper.toCanvas(e.getX(), e.getY())`.
 
+---
+
+## 16. Sailing 1-62 Helper (`sailinghelper`)
+
+- **Boat Slot & Sidepanel Varbits (`net.runelite.api.gameval.VarbitID`)**:
+  - Boat fleet slots `1..5`: `SAILING_BOAT_{1..5}_OWNED`, `SAILING_BOAT_{1..5}_TYPE` (`0` = Raft, `1` = Skiff, `2` = Sloop), `SAILING_BOAT_{1..5}_STEERING` (`1` = Iron, `3` = Mithril), `SAILING_BOAT_{1..5}_SAIL` (`1` = Oak & Linen), `SAILING_BOAT_{1..5}_HULL` (`2` = Teak), `SAILING_BOAT_{1..5}_HOTSPOT_5` (`1` = Inoculation Station on Skiff).
+  - Boarded / sidepanel state: `SAILING_BOARDED_BOAT = 19136`, `SAILING_BOARDED_BOAT_TYPE = 19137`, `SAILING_SIDEPANEL_BOAT_MOVE_MODE = 19175` (`2` = forward), `SAILING_SIDEPANEL_BOAT_WIND_CHARGES = 19178`, `SAILING_SIDEPANEL_BOAT_MAX_WIND_CHARGES = 11629`, `SAILING_SIDEPANEL_BOAT_WIND_CATCHER_ENABLED = 19179`, `SAILING_SIDEPANEL_BOAT_FETIDWATER_RESISTANT = 19252`, `SAILING_SIDEPANEL_WHIRLPOOL_SURPRISE_ACTIVE = 19180`.
+  - Crew onboard slots: `SAILING_CREW_SLOT_1..5 = 19468..19472` (must all be `0` before starting The Tempor Tantrum).
+  - Barracuda Trials: `SAILING_BT_IN_TRIAL = 18410`, `SAILING_BT_TEMPOR_TANTRUM_{SWORDFISH,SHARK,MARLIN}_FIRST = 18429..18431`, `SAILING_BT_TEMPOR_TANTRUM_PB_{SWORDFISH,SHARK,MARLIN} = 18544..18546`, `SAILING_BT_JUBBLY_JIVE_{SWORDFISH,SHARK,MARLIN}_FIRST = 18434..18436`, `SAILING_BT_JUBBLY_JIVE_PB_{SWORDFISH,SHARK,MARLIN} = 18547..18549`.
+- **Key NPCs, Objects & Interfaces (`NpcID` / `ObjectID1` / `InterfaceID` / `SpriteID`)**:
+  - NPCs: Will/Anne (`SAILING_INTRO_WILL_SARIM = 14957`, `SAILING_INTRO_ANNE_SARIM = 14962`), Junior Jim (`JUNIOR_JIM = 14972`, `JUNIOR_JIM_SHIPYARD = 14973`, `JUNIOR_JIM_1OP = 14974`, `JUNIOR_JIM_4OPS = 14975`), Rum-dashed Ralph (`SAILING_BT_TRIAL_MASTER_1_PARENT = 15094`), Gurtob (`SAILING_BT_TRIAL_MASTER_2_PARENT = 15098`), Steve Beanie (`STEVE_BEANIE = 14967`), Shipwright Soraya (`SAILING_SHIPWRIGHT_CORSAIR_COVE = 15373`).
+  - Objects: Shipyard schematics `SAILING_SHIPYARD_SCHEMATICS = 59718`, workbenches `SHIPWRIGHT_WORKBENCH = 59723` / `SMALL = 59724`, Wind Catcher `SAILING_WIND_CATCHER_ACTIVATED = 59683` / `DEACTIVATED = 59684`, Whirlpool Keg `SAILING_KEG_WHIRLPOOL_SURPRISE = 59694`, Large Shipwreck `SAILING_LARGE_SHIPWRECK = 60470` / `STUMP = 60471`, Rum boats `SAILING_BT_TEMPOR_TANTRUM_NORTH_LOC_PARENT = 59237` / `SOUTH = 59240`, Toad supply boat `SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_PARENT = 59169`, Toad pillars `SAILING_BT_JUBBLY_JIVE_PILLAR_{0..7}_PARENT` (`59121..59163`) & `CLICKBOX_{0..7}_PARENT` (`59124..59166`).
+  - Interfaces & Sprites: `InterfaceID.SailingSidepanel.FACILITIES_ROWS`, `InterfaceID.SailingBtHud` (rank sprites `7027` Swordfish, `7028` Shark, `7029` Marlin; partial sprites `7022` Rum, `7024` Toads; Wind Mote active sprite `7075`), `InterfaceID.PortTaskBoard.CONTAINER`, `InterfaceID.PortTaskInfo.WINDOW`, and `SpriteID.Staticons2.SAILING`.
+- **Verified Skiff Shipyard Recipes & ItemID Gotchas (`ItemID`)**:
+  - Steel nails constant is `ItemID.NAILS` (`1539`, NOT `NAILS_STEEL`); planks are `PLANK_OAK = 8778`, `PLANK_TEAK = 8780`, `PLANK_MAHOGANY = 8782`; Air runes are `AIRRUNE = 556`.
+  - **Iron Helm (Skiff, 17 Sailing / 14 Con)**: `3x PLANK_OAK`, `6x IRON_BAR`.
+  - **Oak Mast & Linen Sails (Skiff, 24 Sailing / 11 Con)**: `10x OAK_LOGS`, `40x NAILS_IRON`, `5x BOLT_OF_LINEN`.
+  - **Teak Hull (Skiff, 31 Sailing / 23 Con)**: `10x SAILING_BOAT_HULL_PART_TEAK` (made at Shipwrights' Workbench from `50x PLANK_TEAK`), `300x NAILS` (Steel), `20x SWAMP_TAR`, `5x LEAD_BAR`.
+  - **Whirlpool Surprise Keg (33 Sailing / 25 Con)**: `5x PLANK_OAK`, `20x NAILS_IRON`, `BARREL_STAND` (Tempor Shark), `25x WHIRLPOOL_SURPRISE` (300 gp each at Pandemonium pub).
+  - **Inoculation Station (40 Sailing / 37 Con + partial *Zogre Flesh Eaters*)**: `8x PLANK_TEAK`, `32x NAILS` (Steel), `6x RELICYMS_BALM4`.
+  - **Mithril Helm (Skiff, 55 Sailing / 47 Con)**: `3x PLANK_MAHOGANY`, `6x MITHRIL_BAR`.
+  - **Wind Catcher (53 Sailing / 47 Con + Jubbly Shark)**: `4x PLANK_TEAK`, `16x NAILS` (Steel), `8x STEEL_BAR`, `4x LEAD_BAR`, `10000x AIRRUNE`, `CAPTURED_WIND_MOTE`.
+
+
 
 
 

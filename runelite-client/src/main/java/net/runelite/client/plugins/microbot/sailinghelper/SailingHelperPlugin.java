@@ -1,0 +1,1253 @@
+package net.runelite.client.plugins.microbot.sailinghelper;
+
+import com.google.common.collect.ImmutableSet;
+import com.google.inject.Provides;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.ChatMessageType;
+import net.runelite.api.Client;
+import net.runelite.api.GameObject;
+import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.MenuAction;
+import net.runelite.api.NPC;
+import net.runelite.api.ObjectComposition;
+import net.runelite.api.Player;
+import net.runelite.api.Skill;
+import net.runelite.api.WorldEntity;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameObjectDespawned;
+import net.runelite.api.events.GameObjectSpawned;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.GrandExchangeSearched;
+import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.MenuOptionClicked;
+import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.events.PostMenuSort;
+import net.runelite.api.events.ScriptCallbackEvent;
+import net.runelite.api.events.ScriptPostFired;
+import net.runelite.api.events.ScriptPreFired;
+import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.events.WidgetClosed;
+import net.runelite.api.events.WidgetLoaded;
+import net.runelite.api.events.WorldViewUnloaded;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.NpcID;
+import net.runelite.api.gameval.ObjectID1;
+import net.runelite.api.widgets.Widget;
+import net.runelite.client.callback.ClientThread;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.game.ItemManager;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.api.boat.data.LedgerID;
+import net.runelite.client.plugins.microbot.api.boat.data.PortLocation;
+import net.runelite.client.plugins.microbot.sailinghelper.overlays.SailingFlashOverlay;
+import net.runelite.client.plugins.microbot.sailinghelper.overlays.SailingHudOverlay;
+import net.runelite.client.plugins.microbot.sailinghelper.overlays.SailingSceneOverlay;
+import net.runelite.client.plugins.microbot.sailinghelper.overlays.SailingWidgetOverlay;
+import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
+import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
+import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
+import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.util.Text;
+
+import javax.inject.Inject;
+import java.awt.Rectangle;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
+
+/**
+ * Interactive helper plugin guiding the fastest 1-62 Sailing leveling route with:
+ * - Phase 1-5 HUD progression, checklist, warnings, and XP/hr tracker
+ * - Barracuda Trial 3D course lines, rum/toad boat & pillar highlights, Wind Mote hotspots
+ * - Notice Board 2x Retrieval highlights, nearby Sea Charting beacons, Large Shipwreck areas
+ * - 1-click Bank & Grand Exchange supply filters
+ * - Opt-in, client-thread-safe Auto-Trim Sails, Auto-Release Wind Mote, and Menu Entry Swaps
+ */
+@Slf4j
+@PluginDescriptor(
+        name = "Sailing 1-62 Helper",
+        description = "Interactive 1-62 Sailing route helper with trial lines, charting beacons, Bank/GE filters, and sail/mote micro-assists",
+        tags = {"user", "sailing", "barracuda", "trials", "courier", "charting", "helper", "microbot"},
+        enabledByDefault = false
+)
+public class SailingHelperPlugin extends Plugin
+{
+    public static final int WIND_MOTE_ACTIVE_SPRITE_ID = 7075;
+    private static final int TRIM_EXPIRY_TICKS = 18;
+    private static final int TRIM_DEBOUNCE_TICKS = 2;
+    private static final int WIND_MOTE_DEBOUNCE_TICKS = 5;
+    private static final int WIND_MOTE_ALWAYS_COOLDOWN_TICKS = 8;
+    private static final long ALERT_COOLDOWN_MS = 3500L;
+
+    private static final Set<Integer> ALL_SAIL_OBJECT_IDS = ImmutableSet.of(
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_WOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_OAK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_TEAK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_MAHOGANY,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_CAMPHOR,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_IRONWOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_ROSEWOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_WOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_OAK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_TEAK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_MAHOGANY,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_CAMPHOR,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_IRONWOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_ROSEWOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_WOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_OAK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_TEAK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_MAHOGANY,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_CAMPHOR,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_IRONWOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_ROSEWOOD,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_FREMENNIK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_1X3_GHOST,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_FREMENNIK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_GHOST,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_FREMENNIK,
+            ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_GHOST,
+            ObjectID1.SAILING_BOAT_SAILS_COLOSSAL_REGULAR
+    );
+
+    private static final Set<Integer> WIND_CATCHER_OBJECT_IDS = ImmutableSet.of(
+            ObjectID1.SAILING_WIND_CATCHER_ACTIVATED,
+            ObjectID1.SAILING_WIND_CATCHER_DEACTIVATED,
+            ObjectID1.SAILING_GALE_CATCHER_ACTIVATED,
+            ObjectID1.SAILING_GALE_CATCHER_DEACTIVATED
+    );
+
+    private static final Set<Integer> KEG_OBJECT_IDS = ImmutableSet.of(
+            ObjectID1.SAILING_KEG_EMPTY,
+            ObjectID1.SAILING_KEG_GROG,
+            ObjectID1.SAILING_KEG_CIDER,
+            ObjectID1.SAILING_KEG_WHIRLPOOL_SURPRISE,
+            ObjectID1.SAILING_KEG_KRAKEN_INK_STOUT,
+            ObjectID1.SAILING_KEG_PERILDANCE_BITTER,
+            ObjectID1.SAILING_KEG_TRAWLERS_TRUST,
+            ObjectID1.SAILING_KEG_HORIZONS_LURE
+    );
+
+    private static final Set<Integer> TRACKED_NPC_IDS = ImmutableSet.of(
+            NpcID.SAILING_INTRO_WILL_SARIM,
+            NpcID.SAILING_INTRO_WILL_BOAT,
+            NpcID.SAILING_INTRO_WILL_VIS,
+            NpcID.SAILING_INTRO_ANNE_SARIM,
+            NpcID.SAILING_INTRO_ANNE_BOAT,
+            NpcID.SAILING_INTRO_ANNE_VIS,
+            NpcID.JUNIOR_JIM,
+            NpcID.JUNIOR_JIM_SHIPYARD,
+            NpcID.JUNIOR_JIM_1OP,
+            NpcID.JUNIOR_JIM_4OPS,
+            NpcID.STEVE_BEANIE,
+            NpcID.STEVE_BEANIE_1OP,
+            NpcID.STEVE_BEANIE_2OPS,
+            NpcID.SAILING_BT_TRIAL_MASTER_1_PARENT,
+            NpcID.SAILING_BT_TRIAL_MASTER_1_1OP,
+            NpcID.SAILING_BT_TRIAL_MASTER_1_3OP,
+            NpcID.SAILING_BT_TRIAL_MASTER_2_PARENT,
+            NpcID.SAILING_BT_TRIAL_MASTER_2_1OP,
+            NpcID.SAILING_BT_TRIAL_MASTER_2_3OP,
+            NpcID.SAILING_SHIPWRIGHT_CORSAIR_COVE
+    );
+
+    private static final Set<Integer> LEDGER_OBJECT_IDS = buildLedgerIdSet();
+
+    private static Set<Integer> buildLedgerIdSet()
+    {
+        Set<Integer> ids = new HashSet<>();
+        for (PortLocation port : PortLocation.values())
+        {
+            if (port == PortLocation.EMPTY)
+            {
+                continue;
+            }
+            Integer id = LedgerID.getObjectIdByName(port.getName());
+            if (id != null)
+            {
+                ids.add(id);
+            }
+        }
+        ids.add(ObjectID1.DOCK_LOADING_BAY_LEDGER_TABLE);
+        ids.add(ObjectID1.DOCK_LOADING_BAY_LEDGER_TABLE_WITHDRAW);
+        ids.add(ObjectID1.DOCK_LOADING_BAY_LEDGER_TABLE_DEPOSIT);
+        return Collections.unmodifiableSet(ids);
+    }
+
+    @Inject
+    private Client client;
+
+    @Inject
+    private ClientThread clientThread;
+
+    @Inject
+    private OverlayManager overlayManager;
+
+    @Inject
+    private ItemManager itemManager;
+
+    @Inject
+    private SailingHelperConfig config;
+
+    @Inject
+    private SailingBankInterface bankInterface;
+
+    @Inject
+    private SailingGrandExchangeInterface geInterface;
+
+    @Inject
+    private SailingHudOverlay hudOverlay;
+
+    @Inject
+    private SailingSceneOverlay sceneOverlay;
+
+    @Inject
+    private SailingWidgetOverlay widgetOverlay;
+
+    @Inject
+    private SailingFlashOverlay flashOverlay;
+
+    private BiConsumer<NewMenuEntry, Rectangle> invokeAction = Microbot::doInvokeQuick;
+
+    @Getter
+    private SailingSnapshot currentSnapshot = SailingSnapshot.builder()
+            .sailingLevel(1)
+            .boostedSailingLevel(1)
+            .constructionLevel(1)
+            .build();
+
+    @Getter
+    private SailingRouteSolver.RouteAdvice currentAdvice = SailingRouteSolver.evaluate(currentSnapshot, null);
+
+    @Getter
+    private List<SailingCourierAdvisor.ActiveCourierTask> activeCourierTasks = Collections.emptyList();
+
+    @Getter
+    private List<SailingChartingCatalog.ChartingSpot> activeChartingSpots = Collections.emptyList();
+
+    @Getter
+    private List<String> missingSupplyLines = Collections.emptyList();
+
+    @Getter
+    private Set<Integer> cachedInventoryItemIds = Collections.emptySet();
+
+    @Getter
+    private final SailingTrialTracker trialTracker = new SailingTrialTracker();
+
+    @Getter
+    private boolean needsSailTrim = false;
+
+    @Getter
+    private GameObject sailGameObject;
+
+    @Getter
+    private GameObject windCatcherObject;
+
+    @Getter
+    private GameObject kegObject;
+
+    @Getter
+    private GameObject rumNorthBoat;
+
+    @Getter
+    private GameObject rumSouthBoat;
+
+    @Getter
+    private GameObject toadSupplyBoat;
+
+    @Getter
+    private final Map<Integer, List<GameObject>> toadFlagObjects = new HashMap<>();
+
+    @Getter
+    private final List<GameObject> largeShipwrecks = new ArrayList<>();
+
+    @Getter
+    private final List<GameObject> largeShipwreckStumps = new ArrayList<>();
+
+    @Getter
+    private final List<GameObject> schematicsObjects = new ArrayList<>();
+
+    @Getter
+    private final List<GameObject> workbenchObjects = new ArrayList<>();
+
+    @Getter
+    private final Map<Integer, GameObject> noticeBoardsById = new HashMap<>();
+
+    @Getter
+    private final List<GameObject> ledgerTables = new ArrayList<>();
+
+    @Getter
+    private final Map<Integer, GameObject> gangplanksById = new HashMap<>();
+
+    @Getter
+    private final List<NPC> trackedNpcs = new ArrayList<>();
+
+    @Getter
+    private Instant sessionStartTime;
+
+    @Getter
+    private int sessionStartXp = -1;
+
+    @Getter
+    private int sessionXpGained = 0;
+
+    private SailingBoatStateReader.QuestProgress cachedQuestProgress;
+    private boolean questDirty = true;
+    private boolean latchedWindCatcher = false;
+    private boolean latchedWhirlpoolKeg = false;
+    private SailingRouteStep lastStep;
+    private int totalTicks = 0;
+    private int trimRequestedTick = -100;
+    private int lastTrimDispatchTick = -100;
+    private int lastWindMoteDispatchTick = -100;
+    private long lastAlertMillis = 0L;
+
+    // Package-private test seams
+    void setInvokeActionForTest(BiConsumer<NewMenuEntry, Rectangle> invokeAction)
+    {
+        if (invokeAction != null)
+        {
+            this.invokeAction = invokeAction;
+        }
+    }
+
+    void setSnapshotForTest(SailingSnapshot snapshot)
+    {
+        this.currentSnapshot = snapshot;
+        this.currentAdvice = SailingRouteSolver.evaluate(snapshot, config);
+        if (bankInterface != null)
+        {
+            bankInterface.updateContext(snapshot, currentAdvice.getStep());
+        }
+        if (geInterface != null)
+        {
+            geInterface.updateContext(snapshot, currentAdvice.getStep());
+        }
+    }
+
+    void setNeedsSailTrimForTest(boolean needsSailTrim)
+    {
+        this.needsSailTrim = needsSailTrim;
+        this.trimRequestedTick = needsSailTrim ? totalTicks : -100;
+    }
+
+    @Provides
+    SailingHelperConfig provideConfig(ConfigManager configManager)
+    {
+        return configManager.getConfig(SailingHelperConfig.class);
+    }
+
+    @Override
+    protected void startUp()
+    {
+        resetRuntimeState();
+
+        if (overlayManager != null)
+        {
+            overlayManager.add(hudOverlay);
+            overlayManager.add(sceneOverlay);
+            overlayManager.add(widgetOverlay);
+            overlayManager.add(flashOverlay);
+        }
+
+        if (clientThread != null)
+        {
+            clientThread.invokeLater(() ->
+            {
+                refreshStateOnClientThread(true);
+                if (bankInterface != null && bankInterface.isBankOpen())
+                {
+                    bankInterface.init();
+                }
+                if (geInterface != null && geInterface.isAtGrandExchange())
+                {
+                    geInterface.init();
+                }
+            });
+        }
+    }
+
+    @Override
+    protected void shutDown()
+    {
+        if (overlayManager != null)
+        {
+            overlayManager.remove(hudOverlay);
+            overlayManager.remove(sceneOverlay);
+            overlayManager.remove(widgetOverlay);
+            overlayManager.remove(flashOverlay);
+        }
+
+        if (clientThread != null)
+        {
+            clientThread.invokeLater(() ->
+            {
+                if (bankInterface != null)
+                {
+                    bankInterface.destroy();
+                }
+                if (geInterface != null)
+                {
+                    geInterface.destroy();
+                }
+                if (client != null)
+                {
+                    client.clearHintArrow();
+                }
+            });
+        }
+
+        resetRuntimeState();
+    }
+
+    private void resetRuntimeState()
+    {
+        totalTicks = 0;
+        needsSailTrim = false;
+        trimRequestedTick = -100;
+        lastTrimDispatchTick = -100;
+        lastWindMoteDispatchTick = -100;
+        lastStep = null;
+        questDirty = true;
+        cachedQuestProgress = null;
+        latchedWindCatcher = false;
+        latchedWhirlpoolKeg = false;
+        sessionStartTime = null;
+        sessionStartXp = -1;
+        sessionXpGained = 0;
+        activeCourierTasks = Collections.emptyList();
+        activeChartingSpots = Collections.emptyList();
+        missingSupplyLines = Collections.emptyList();
+        cachedInventoryItemIds = Collections.emptySet();
+        trialTracker.reset();
+        clearSceneCaches();
+    }
+
+    private void clearSceneCaches()
+    {
+        sailGameObject = null;
+        windCatcherObject = null;
+        kegObject = null;
+        rumNorthBoat = null;
+        rumSouthBoat = null;
+        toadSupplyBoat = null;
+        toadFlagObjects.clear();
+        largeShipwrecks.clear();
+        largeShipwreckStumps.clear();
+        schematicsObjects.clear();
+        workbenchObjects.clear();
+        noticeBoardsById.clear();
+        ledgerTables.clear();
+        gangplanksById.clear();
+        trackedNpcs.clear();
+    }
+
+    @Subscribe
+    public void onGameStateChanged(GameStateChanged event)
+    {
+        if (event.getGameState() == GameState.LOADING)
+        {
+            clearSceneCaches();
+            needsSailTrim = false;
+        }
+        else if (event.getGameState() == GameState.LOGIN_SCREEN)
+        {
+            resetRuntimeState();
+        }
+    }
+
+    @Subscribe
+    public void onVarbitChanged(VarbitChanged event)
+    {
+        questDirty = true;
+    }
+
+    @Subscribe
+    public void onChatMessage(ChatMessage event)
+    {
+        if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM)
+        {
+            return;
+        }
+        String msg = Text.removeTags(event.getMessage()).toLowerCase(Locale.ROOT);
+        if (msg.contains("you feel a gust of wind"))
+        {
+            needsSailTrim = true;
+            trimRequestedTick = totalTicks;
+            if (config != null && !config.autoTrimSails() && config.enableSoundAlerts())
+            {
+                triggerDebouncedSound();
+            }
+        }
+        else if (msg.contains("you trim the sails") || msg.contains("the wind dies down"))
+        {
+            needsSailTrim = false;
+        }
+    }
+
+    @Subscribe(priority = -1)
+    public void onPostMenuSort(PostMenuSort event)
+    {
+        if (config == null || !config.enableMenuSwaps() || client == null)
+        {
+            return;
+        }
+        if (client.isMenuOpen() || client.isWidgetSelected())
+        {
+            return;
+        }
+        SailingRouteStep step = currentAdvice != null ? currentAdvice.getStep() : null;
+        SailingMenuSwapper.swapIfApplicable(
+                client.getMenu(),
+                step,
+                needsSailTrim,
+                currentSnapshot != null && currentSnapshot.getWindCharges() > 0
+        );
+    }
+
+    @Subscribe
+    public void onGameTick(GameTick event)
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+
+        totalTicks++;
+        if (needsSailTrim && (totalTicks - trimRequestedTick > TRIM_EXPIRY_TICKS))
+        {
+            needsSailTrim = false;
+        }
+
+        boolean refreshQuests = questDirty || totalTicks % 5 == 0;
+        refreshStateOnClientThread(refreshQuests);
+
+        if (!currentSnapshot.isBoardedBoat())
+        {
+            needsSailTrim = false;
+        }
+
+        WorldPoint boatPos = resolvePlayerWorldPoint();
+        trialTracker.update(client, boatPos, currentSnapshot.isInTrial());
+
+        if (currentAdvice != null && lastStep != null && lastStep != currentAdvice.getStep())
+        {
+            if (config != null && config.enableSoundAlerts())
+            {
+                triggerDebouncedSound();
+            }
+        }
+        lastStep = currentAdvice != null ? currentAdvice.getStep() : null;
+
+        tryAutoTrimSails();
+        tryAutoReleaseWindMote(boatPos);
+    }
+
+    private void refreshStateOnClientThread(boolean refreshQuests)
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+
+        if (refreshQuests || cachedQuestProgress == null)
+        {
+            cachedQuestProgress = SailingBoatStateReader.readQuestProgress(client);
+            questDirty = false;
+        }
+
+        if (windCatcherObject != null)
+        {
+            latchedWindCatcher = true;
+        }
+        if (kegObject != null && kegObject.getId() == ObjectID1.SAILING_KEG_WHIRLPOOL_SURPRISE)
+        {
+            latchedWhirlpoolKeg = true;
+        }
+
+        currentSnapshot = SailingBoatStateReader.readSnapshot(
+                client,
+                cachedQuestProgress,
+                latchedWindCatcher,
+                latchedWhirlpoolKeg
+        );
+        currentAdvice = SailingRouteSolver.evaluate(currentSnapshot, config);
+
+        if (sessionStartTime == null)
+        {
+            sessionStartTime = Instant.now();
+            sessionStartXp = currentSnapshot.getSailingXp();
+        }
+        sessionXpGained = Math.max(0, currentSnapshot.getSailingXp() - sessionStartXp);
+
+        activeCourierTasks = SailingCourierAdvisor.readActiveTasks(client);
+        activeChartingSpots = SailingChartingCatalog.getActiveUncompletedSpots(
+                client,
+                currentSnapshot.getSailingLevel(),
+                currentSnapshot.isPryingTimesDone(),
+                currentSnapshot.isCurrentAffairsDone()
+        );
+        missingSupplyLines = SailingSupplyCalculator.getMissingSupplyLines(
+                client,
+                itemManager,
+                currentSnapshot,
+                currentAdvice.getStep(),
+                config
+        );
+        refreshCachedInventoryIds();
+
+        if (bankInterface != null)
+        {
+            bankInterface.updateContext(currentSnapshot, currentAdvice.getStep());
+        }
+        if (geInterface != null)
+        {
+            geInterface.updateContext(currentSnapshot, currentAdvice.getStep());
+        }
+    }
+
+    private void refreshCachedInventoryIds()
+    {
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        if (inv == null || inv.getItems() == null)
+        {
+            cachedInventoryItemIds = Collections.emptySet();
+            return;
+        }
+        Set<Integer> ids = new HashSet<>();
+        for (Item item : inv.getItems())
+        {
+            if (item != null && item.getId() > 0 && item.getQuantity() > 0)
+            {
+                ids.add(item.getId());
+            }
+        }
+        cachedInventoryItemIds = Collections.unmodifiableSet(ids);
+    }
+
+    /**
+     * Client-thread-safe Sail Trim micro-assist via {@code Microbot::doInvokeQuick}.
+     */
+    boolean tryAutoTrimSails()
+    {
+        if (client == null || config == null || !config.autoTrimSails())
+        {
+            return false;
+        }
+        if (!needsSailTrim || !currentSnapshot.isBoardedBoat() || isBlockingUiOpen())
+        {
+            return false;
+        }
+        if (totalTicks - lastTrimDispatchTick < TRIM_DEBOUNCE_TICKS)
+        {
+            return false;
+        }
+
+        if (invokeFacilityRowAction("trim"))
+        {
+            lastTrimDispatchTick = totalTicks;
+            needsSailTrim = false;
+            return true;
+        }
+
+        if (sailGameObject != null && invokeGameObjectAction(sailGameObject, "trim"))
+        {
+            lastTrimDispatchTick = totalTicks;
+            needsSailTrim = false;
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Pure Wind Mote release decision helper for unit testing and runtime gating.
+     */
+    public static boolean shouldAutoReleaseWindMote(
+            SailingSnapshot snapshot,
+            SailingHelperConfig.WindMoteMode mode,
+            boolean nearTrialHotspot,
+            int currentTick,
+            int lastReleaseTick)
+    {
+        if (snapshot == null || mode == null)
+        {
+            return false;
+        }
+        if (!snapshot.isBoardedBoat() || !snapshot.isMovingForward() || snapshot.getWindCharges() <= 0)
+        {
+            return false;
+        }
+        if (currentTick - lastReleaseTick < WIND_MOTE_DEBOUNCE_TICKS)
+        {
+            return false;
+        }
+        switch (mode)
+        {
+            case TRIAL_HOTSPOTS_ONLY:
+                return nearTrialHotspot;
+            case TRIAL_HOTSPOTS_AND_FULL:
+                return nearTrialHotspot
+                        || (snapshot.getMaxWindCharges() > 0 && snapshot.getWindCharges() >= snapshot.getMaxWindCharges());
+            case ALWAYS_WHEN_MOVING:
+                return currentTick - lastReleaseTick >= WIND_MOTE_ALWAYS_COOLDOWN_TICKS;
+            default:
+                return false;
+        }
+    }
+
+    boolean tryAutoReleaseWindMote(WorldPoint boatPos)
+    {
+        if (client == null || config == null || !config.autoReleaseWindMote() || isBlockingUiOpen())
+        {
+            return false;
+        }
+        boolean nearHotspot = trialTracker.isNearWindMoteHotspot(boatPos);
+        if (!shouldAutoReleaseWindMote(currentSnapshot, config.windMoteMode(), nearHotspot, totalTicks, lastWindMoteDispatchTick))
+        {
+            return false;
+        }
+
+        if (invokeWindMoteFacilityWidget() || (windCatcherObject != null && invokeGameObjectAction(windCatcherObject, "release-mote")))
+        {
+            lastWindMoteDispatchTick = totalTicks;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean invokeFacilityRowAction(String actionSubstring)
+    {
+        Widget rows = client.getWidget(InterfaceID.SailingSidepanel.FACILITIES_ROWS);
+        if (rows == null || rows.isHidden())
+        {
+            return false;
+        }
+        Widget[] children = rows.getDynamicChildren();
+        if (children == null)
+        {
+            return false;
+        }
+        for (int i = 0; i < children.length; i++)
+        {
+            Widget child = children[i];
+            if (child == null || child.isHidden())
+            {
+                continue;
+            }
+            String[] actions = child.getActions();
+            if (actions == null)
+            {
+                continue;
+            }
+            for (int a = 0; a < actions.length; a++)
+            {
+                String act = actions[a];
+                if (act != null && Text.removeTags(act).toLowerCase(Locale.ROOT).contains(actionSubstring))
+                {
+                    Rectangle bounds = resolveSafeBounds(child);
+                    int param0 = child.getIndex() >= 0 ? child.getIndex() : i;
+                    NewMenuEntry entry = new NewMenuEntry()
+                            .option(Text.removeTags(act))
+                            .target("")
+                            .identifier(a + 1)
+                            .type(MenuAction.CC_OP)
+                            .param0(param0)
+                            .param1(child.getId())
+                            .itemId(-1);
+                    invokeAction.accept(entry, bounds);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean invokeWindMoteFacilityWidget()
+    {
+        Widget rows = client.getWidget(InterfaceID.SailingSidepanel.FACILITIES_ROWS);
+        if (rows == null || rows.isHidden())
+        {
+            return false;
+        }
+        Widget[] children = rows.getDynamicChildren();
+        if (children == null)
+        {
+            return false;
+        }
+        for (int i = 0; i < children.length; i++)
+        {
+            Widget child = children[i];
+            if (child == null || child.isHidden())
+            {
+                continue;
+            }
+            String[] actions = child.getActions();
+            boolean isMoteSprite = child.getSpriteId() == WIND_MOTE_ACTIVE_SPRITE_ID;
+            if (actions != null)
+            {
+                for (int a = 0; a < actions.length; a++)
+                {
+                    String act = actions[a];
+                    if (act != null && Text.removeTags(act).toLowerCase(Locale.ROOT).contains("release"))
+                    {
+                        Rectangle bounds = resolveSafeBounds(child);
+                        int param0 = child.getIndex() >= 0 ? child.getIndex() : i;
+                        NewMenuEntry entry = new NewMenuEntry()
+                                .option(Text.removeTags(act))
+                                .target("")
+                                .identifier(a + 1)
+                                .type(MenuAction.CC_OP)
+                                .param0(param0)
+                                .param1(child.getId())
+                                .itemId(-1);
+                        invokeAction.accept(entry, bounds);
+                        return true;
+                    }
+                }
+                if (isMoteSprite && actions.length > 0 && actions[0] != null)
+                {
+                    Rectangle bounds = resolveSafeBounds(child);
+                    int param0 = child.getIndex() >= 0 ? child.getIndex() : i;
+                    NewMenuEntry entry = new NewMenuEntry()
+                            .option(Text.removeTags(actions[0]))
+                            .target("")
+                            .identifier(1)
+                            .type(MenuAction.CC_OP)
+                            .param0(param0)
+                            .param1(child.getId())
+                            .itemId(-1);
+                    invokeAction.accept(entry, bounds);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean invokeGameObjectAction(GameObject obj, String targetAction)
+    {
+        if (obj == null || client == null)
+        {
+            return false;
+        }
+        ObjectComposition comp = client.getObjectDefinition(obj.getId());
+        if (comp != null && comp.getImpostorIds() != null)
+        {
+            try
+            {
+                comp = comp.getImpostor();
+            }
+            catch (RuntimeException ignored)
+            {
+            }
+        }
+        if (comp == null || comp.getActions() == null)
+        {
+            return false;
+        }
+
+        MenuAction[] opTypes = {
+                MenuAction.GAME_OBJECT_FIRST_OPTION,
+                MenuAction.GAME_OBJECT_SECOND_OPTION,
+                MenuAction.GAME_OBJECT_THIRD_OPTION,
+                MenuAction.GAME_OBJECT_FOURTH_OPTION,
+                MenuAction.GAME_OBJECT_FIFTH_OPTION
+        };
+
+        String[] actions = comp.getActions();
+        for (int i = 0; i < actions.length && i < opTypes.length; i++)
+        {
+            String act = actions[i];
+            if (act != null && Text.removeTags(act).toLowerCase(Locale.ROOT).contains(targetAction))
+            {
+                if (obj.getSceneMinLocation() == null)
+                {
+                    return false;
+                }
+                int worldViewId = obj.getWorldView() != null ? obj.getWorldView().getId() : -1;
+                NewMenuEntry entry = new NewMenuEntry()
+                        .option(Text.removeTags(act))
+                        .target(comp.getName() != null ? comp.getName() : "")
+                        .identifier(obj.getId())
+                        .type(opTypes[i])
+                        .param0(obj.getSceneMinLocation().getX())
+                        .param1(obj.getSceneMinLocation().getY())
+                        .worldViewId(worldViewId);
+                Rectangle bounds = defaultBounds();
+                invokeAction.accept(entry, bounds);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Rectangle resolveSafeBounds(Widget widget)
+    {
+        if (widget != null && !widget.isHidden())
+        {
+            Rectangle bounds = widget.getBounds();
+            if (bounds != null && bounds.width > 0 && bounds.height > 0)
+            {
+                return bounds;
+            }
+        }
+        return defaultBounds();
+    }
+
+    private Rectangle defaultBounds()
+    {
+        try
+        {
+            return Rs2UiHelper.getDefaultRectangle();
+        }
+        catch (RuntimeException ex)
+        {
+            return new Rectangle(1, 1, 1, 1);
+        }
+    }
+
+    private boolean isBlockingUiOpen()
+    {
+        if (client == null)
+        {
+            return true;
+        }
+        if (client.isMenuOpen() || client.isWidgetSelected())
+        {
+            return true;
+        }
+        return bankInterface != null && bankInterface.isBankOpen();
+    }
+
+    private void triggerDebouncedSound()
+    {
+        long now = System.currentTimeMillis();
+        if (now - lastAlertMillis < ALERT_COOLDOWN_MS)
+        {
+            return;
+        }
+        lastAlertMillis = now;
+        int vol = config != null ? config.alertVolume() : 70;
+        Rs2SoundAlert.triggerAlert(vol);
+    }
+
+    public WorldPoint resolvePlayerWorldPoint()
+    {
+        if (client == null || client.getLocalPlayer() == null)
+        {
+            return null;
+        }
+        Player player = client.getLocalPlayer();
+        WorldView wv = player.getWorldView();
+        WorldView top = client.getTopLevelWorldView();
+        if (wv != null && !wv.isTopLevel() && top != null)
+        {
+            WorldEntity boat = top.worldEntities().byIndex(wv.getId());
+            if (boat != null && boat.getLocalLocation() != null)
+            {
+                return WorldPoint.fromLocalInstance(client, boat.getLocalLocation());
+            }
+        }
+        LocalPoint local = player.getLocalLocation();
+        return local != null ? WorldPoint.fromLocalInstance(client, local) : null;
+    }
+
+    // --- Scene & NPC tracking ---
+
+    @Subscribe
+    public void onGameObjectSpawned(GameObjectSpawned event)
+    {
+        GameObject obj = event.getGameObject();
+        if (obj == null)
+        {
+            return;
+        }
+        int id = obj.getId();
+
+        if (ALL_SAIL_OBJECT_IDS.contains(id))
+        {
+            sailGameObject = obj;
+        }
+        if (WIND_CATCHER_OBJECT_IDS.contains(id))
+        {
+            windCatcherObject = obj;
+            latchedWindCatcher = true;
+        }
+        if (KEG_OBJECT_IDS.contains(id))
+        {
+            kegObject = obj;
+            if (id == ObjectID1.SAILING_KEG_WHIRLPOOL_SURPRISE)
+            {
+                latchedWhirlpoolKeg = true;
+            }
+        }
+        if (id == ObjectID1.SAILING_BT_TEMPOR_TANTRUM_NORTH_LOC_PARENT)
+        {
+            rumNorthBoat = obj;
+        }
+        else if (id == ObjectID1.SAILING_BT_TEMPOR_TANTRUM_SOUTH_LOC_PARENT)
+        {
+            rumSouthBoat = obj;
+        }
+        else if (id == ObjectID1.SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_PARENT)
+        {
+            toadSupplyBoat = obj;
+        }
+
+        if (SailingTrialRoutes.ALL_TOAD_FLAG_OBJECT_IDS.contains(id))
+        {
+            toadFlagObjects.computeIfAbsent(id, k -> new ArrayList<>()).add(obj);
+        }
+
+        if (id == ObjectID1.SAILING_LARGE_SHIPWRECK)
+        {
+            largeShipwrecks.add(obj);
+        }
+        else if (id == ObjectID1.SAILING_LARGE_SHIPWRECK_STUMP)
+        {
+            largeShipwreckStumps.add(obj);
+        }
+        else if (id == ObjectID1.SAILING_SHIPYARD_SCHEMATICS)
+        {
+            schematicsObjects.add(obj);
+        }
+        else if (id == ObjectID1.SHIPWRIGHT_WORKBENCH || id == ObjectID1.SHIPWRIGHT_WORKBENCH_SMALL)
+        {
+            workbenchObjects.add(obj);
+        }
+
+        if (PortLocation.isNoticeboard(id))
+        {
+            noticeBoardsById.put(id, obj);
+        }
+        if (PortLocation.isGangplank(id))
+        {
+            gangplanksById.put(id, obj);
+        }
+        if (LEDGER_OBJECT_IDS.contains(id))
+        {
+            ledgerTables.add(obj);
+        }
+    }
+
+    @Subscribe
+    public void onGameObjectDespawned(GameObjectDespawned event)
+    {
+        GameObject obj = event.getGameObject();
+        if (obj == null)
+        {
+            return;
+        }
+        int id = obj.getId();
+        if (sailGameObject == obj)
+        {
+            sailGameObject = null;
+        }
+        if (windCatcherObject == obj)
+        {
+            windCatcherObject = null;
+        }
+        if (kegObject == obj)
+        {
+            kegObject = null;
+        }
+        if (rumNorthBoat == obj)
+        {
+            rumNorthBoat = null;
+        }
+        if (rumSouthBoat == obj)
+        {
+            rumSouthBoat = null;
+        }
+        if (toadSupplyBoat == obj)
+        {
+            toadSupplyBoat = null;
+        }
+        List<GameObject> flags = toadFlagObjects.get(id);
+        if (flags != null)
+        {
+            flags.remove(obj);
+            if (flags.isEmpty())
+            {
+                toadFlagObjects.remove(id);
+            }
+        }
+        largeShipwrecks.remove(obj);
+        largeShipwreckStumps.remove(obj);
+        schematicsObjects.remove(obj);
+        workbenchObjects.remove(obj);
+        if (noticeBoardsById.get(id) == obj)
+        {
+            noticeBoardsById.remove(id);
+        }
+        if (gangplanksById.get(id) == obj)
+        {
+            gangplanksById.remove(id);
+        }
+        ledgerTables.remove(obj);
+    }
+
+    @Subscribe
+    public void onWorldViewUnloaded(WorldViewUnloaded event)
+    {
+        WorldView wv = event.getWorldView();
+        if (wv == null)
+        {
+            return;
+        }
+        if (sailGameObject != null && sailGameObject.getWorldView() == wv)
+        {
+            sailGameObject = null;
+        }
+        if (windCatcherObject != null && windCatcherObject.getWorldView() == wv)
+        {
+            windCatcherObject = null;
+        }
+        if (kegObject != null && kegObject.getWorldView() == wv)
+        {
+            kegObject = null;
+        }
+        if (rumNorthBoat != null && rumNorthBoat.getWorldView() == wv)
+        {
+            rumNorthBoat = null;
+        }
+        if (rumSouthBoat != null && rumSouthBoat.getWorldView() == wv)
+        {
+            rumSouthBoat = null;
+        }
+        if (toadSupplyBoat != null && toadSupplyBoat.getWorldView() == wv)
+        {
+            toadSupplyBoat = null;
+        }
+        for (List<GameObject> list : toadFlagObjects.values())
+        {
+            list.removeIf(o -> o.getWorldView() == wv);
+        }
+        toadFlagObjects.entrySet().removeIf(e -> e.getValue().isEmpty());
+        largeShipwrecks.removeIf(o -> o.getWorldView() == wv);
+        largeShipwreckStumps.removeIf(o -> o.getWorldView() == wv);
+        schematicsObjects.removeIf(o -> o.getWorldView() == wv);
+        workbenchObjects.removeIf(o -> o.getWorldView() == wv);
+        noticeBoardsById.values().removeIf(o -> o.getWorldView() == wv);
+        gangplanksById.values().removeIf(o -> o.getWorldView() == wv);
+        ledgerTables.removeIf(o -> o.getWorldView() == wv);
+    }
+
+    @Subscribe
+    public void onNpcSpawned(NpcSpawned event)
+    {
+        NPC npc = event.getNpc();
+        if (npc != null && TRACKED_NPC_IDS.contains(npc.getId()) && !trackedNpcs.contains(npc))
+        {
+            trackedNpcs.add(npc);
+        }
+    }
+
+    @Subscribe
+    public void onNpcDespawned(NpcDespawned event)
+    {
+        trackedNpcs.remove(event.getNpc());
+    }
+
+    // --- Bank & Grand Exchange filter event forwarding ---
+
+    @Subscribe
+    public void onWidgetLoaded(WidgetLoaded event)
+    {
+        if (bankInterface != null)
+        {
+            bankInterface.onWidgetLoaded(event);
+        }
+    }
+
+    @Subscribe
+    public void onWidgetClosed(WidgetClosed event)
+    {
+        if (bankInterface != null)
+        {
+            bankInterface.onWidgetClosed(event);
+        }
+    }
+
+    @Subscribe(priority = -1)
+    public void onScriptCallbackEvent(ScriptCallbackEvent event)
+    {
+        if (bankInterface != null)
+        {
+            bankInterface.onScriptCallbackEvent(event);
+        }
+    }
+
+    @Subscribe
+    public void onScriptPreFired(ScriptPreFired event)
+    {
+        if (bankInterface != null)
+        {
+            bankInterface.onScriptPreFired(event);
+        }
+    }
+
+    @Subscribe
+    public void onScriptPostFired(ScriptPostFired event)
+    {
+        if (bankInterface != null)
+        {
+            bankInterface.onScriptPostFired(event);
+        }
+        if (geInterface != null)
+        {
+            geInterface.onScriptPostFired(event);
+        }
+    }
+
+    @Subscribe
+    public void onMenuOptionClicked(MenuOptionClicked event)
+    {
+        if (bankInterface != null)
+        {
+            bankInterface.handleClick(event);
+        }
+    }
+
+    @Subscribe
+    public void onItemContainerChanged(ItemContainerChanged event)
+    {
+        if (bankInterface != null)
+        {
+            bankInterface.onItemContainerChanged(event);
+        }
+        if (event.getContainerId() == InventoryID.INV && client != null && client.getGameState() == GameState.LOGGED_IN)
+        {
+            refreshCachedInventoryIds();
+        }
+    }
+
+    @Subscribe
+    public void onGrandExchangeSearched(GrandExchangeSearched event)
+    {
+        if (geInterface != null)
+        {
+            geInterface.onGrandExchangeSearched(event);
+        }
+    }
+}
