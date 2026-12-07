@@ -596,6 +596,12 @@ public class VardorvisPluginTest
             }
 
             @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
+            }
+
+            @Override
             public boolean autoSwitchPrayers()
             {
                 return false;
@@ -736,6 +742,12 @@ public class VardorvisPluginTest
             public boolean automateFight()
             {
                 return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
             }
         });
 

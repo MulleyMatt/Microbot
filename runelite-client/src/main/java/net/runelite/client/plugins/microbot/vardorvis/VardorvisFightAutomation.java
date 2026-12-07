@@ -29,18 +29,23 @@ import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
+import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.helpercommon.HelperRunePouchUtil;
 import net.runelite.client.plugins.microbot.util.combat.Rs2Combat;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.Runes;
+import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
+import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
+import net.runelite.client.plugins.microbot.vardorvis.VardorvisConfig.HumanizationProfile;
 
 import java.awt.Rectangle;
 import java.awt.Shape;
@@ -213,8 +218,54 @@ public final class VardorvisFightAutomation
     private int lastVialDropTick = -10;
     private int lastEmergencyTeleportTick = -20;
     private int lastKillTick = -20;
+    private int lastThrallTick = -VardorvisPlugin.THRALL_RECAST_DEBOUNCE_TICKS;
+    private int lastPrayerPotionTick = -VardorvisPlugin.PRAYER_POTION_DRINK_COOLDOWN_TICKS;
+    private int lastHoverTick = -10;
+
+    private boolean killInitialized = false;
+    private int postKillLootWaitTicks = 2;
+    private int currentLootIntervalTicks = 2;
+    private int postKillPrayerDisableTick = -1;
+    private int betweenKillIdleDuration = 0;
+    private int betweenKillIdleUntilTick = -1;
+    private boolean betweenKillIdleStarted = false;
+    private int killsSinceCameraNudge = 0;
+    private boolean reattackHesitationPending = false;
+    private int hesitateUntilTick = -1;
+    private int deferredTendrilTick = -10;
+    private int thrallDriftReadyTick = -1;
+    private int specDriftReadyTick = -1;
+    private int deathChargeDriftReadyTick = -1;
+    private VardorvisHumanizer.BetweenKillPrepOrder betweenKillPrepOrder =
+            VardorvisHumanizer.BetweenKillPrepOrder.LOOT_FIRST;
+    private boolean skipSparseVialThisKill = false;
+    private boolean staggerStartAttack = false;
+    private int startKillPrayerArmedTick = -1;
+    private int lastQuickPrayerOrbTick = -10;
 
     private final Map<Integer, Integer> sporeClickedTick = new HashMap<>();
+    private final VardorvisHumanizer humanizer = new VardorvisHumanizer();
+    private final VardorvisHumanizedInput humanizedInput = new VardorvisHumanizedInput();
+    private final HelperPrayerDebouncer humanizedPrayerDebouncer = new HelperPrayerDebouncer(950L);
+
+    {
+        humanizedPrayerDebouncer.setToggleActionForTest(p -> {});
+    }
+
+    public VardorvisHumanizer getHumanizer()
+    {
+        return humanizer;
+    }
+
+    public VardorvisHumanizedInput getHumanizedInput()
+    {
+        return humanizedInput;
+    }
+
+    HelperPrayerDebouncer getHumanizedPrayerDebouncer()
+    {
+        return humanizedPrayerDebouncer;
+    }
 
     private BiConsumer<NewMenuEntry, Rectangle> menuInvoker = Microbot::doInvokeQuick;
     private Consumer<Rectangle> rawBoundsClicker = bounds -> {
@@ -272,6 +323,11 @@ public final class VardorvisFightAutomation
 
     public void reset()
     {
+        reset(false);
+    }
+
+    public void reset(boolean preserveEscapeTeleport)
+    {
         statusLabel = "Idle";
         activeMoveTarget = null;
         lastFoodEatTick = -FOOD_EAT_COOLDOWN_TICKS;
@@ -286,7 +342,48 @@ public final class VardorvisFightAutomation
         lastVialDropTick = -10;
         lastEmergencyTeleportTick = -20;
         lastKillTick = -20;
+        lastThrallTick = -VardorvisPlugin.THRALL_RECAST_DEBOUNCE_TICKS;
+        lastPrayerPotionTick = -VardorvisPlugin.PRAYER_POTION_DRINK_COOLDOWN_TICKS;
+        lastHoverTick = -10;
+        killInitialized = false;
+        postKillLootWaitTicks = 2;
+        currentLootIntervalTicks = 2;
+        postKillPrayerDisableTick = -1;
+        betweenKillIdleDuration = 0;
+        betweenKillIdleUntilTick = -1;
+        betweenKillIdleStarted = false;
+        killsSinceCameraNudge = 0;
+        reattackHesitationPending = false;
+        hesitateUntilTick = -1;
+        deferredTendrilTick = -10;
+        thrallDriftReadyTick = -1;
+        specDriftReadyTick = -1;
+        deathChargeDriftReadyTick = -1;
+        betweenKillPrepOrder = VardorvisHumanizer.BetweenKillPrepOrder.LOOT_FIRST;
+        skipSparseVialThisKill = false;
+        staggerStartAttack = false;
+        startKillPrayerArmedTick = -1;
+        lastQuickPrayerOrbTick = -10;
         sporeClickedTick.clear();
+        humanizedPrayerDebouncer.reset();
+        humanizedInput.cancelPending(preserveEscapeTeleport);
+    }
+
+    public void shutdown()
+    {
+        reset(false);
+        humanizer.resetSession();
+        humanizedInput.shutdown();
+    }
+
+    public void onHumanizationConfigChanged(VardorvisConfig config)
+    {
+        humanizedInput.cancelPending(false);
+        if (config != null)
+        {
+            humanizer.rollTripRestockMinFood(config);
+            humanizer.rollKillThresholds(config);
+        }
     }
 
     public void resetFightOnly()
@@ -297,14 +394,90 @@ public final class VardorvisFightAutomation
         lastAttackTick = -10;
         lastSpecToggleTick = -10;
         lastDeathChargeTick = -DEATH_CHARGE_COOLDOWN_TICKS;
+        lastThrallTick = -VardorvisPlugin.THRALL_RECAST_DEBOUNCE_TICKS;
+        lastHoverTick = -10;
+        killInitialized = false;
+        reattackHesitationPending = false;
+        hesitateUntilTick = -1;
+        deferredTendrilTick = -10;
+        thrallDriftReadyTick = -1;
+        specDriftReadyTick = -1;
+        deathChargeDriftReadyTick = -1;
+        startKillPrayerArmedTick = -1;
         sporeClickedTick.clear();
+        humanizedPrayerDebouncer.reset();
+        humanizedInput.cancelPending(false);
     }
 
     public void onBossDefeated(int totalTicks)
     {
+        onBossDefeated(totalTicks, null);
+    }
+
+    public void onBossDefeated(int totalTicks, VardorvisConfig config)
+    {
         resetFightOnly();
         lastKillTick = totalTicks;
         statusLabel = "Loot Wait";
+        HumanizationProfile profile = resolveProfile(config);
+        postKillLootWaitTicks = humanizer.rollPostKillLootWaitTicks(profile);
+        currentLootIntervalTicks = humanizer.rollLootClickIntervalTicks(profile);
+        postKillPrayerDisableTick = totalTicks + humanizer.rollPostKillPrayerDisableDelayTicks(profile);
+        betweenKillIdleDuration = humanizer.rollBetweenKillIdlePauseTicks(profile);
+        betweenKillIdleUntilTick = -1;
+        betweenKillIdleStarted = false;
+        betweenKillPrepOrder = humanizer.rollBetweenKillPrepOrder(profile);
+        skipSparseVialThisKill = false;
+        staggerStartAttack = humanizer.shouldStaggerStartAttackOneTick(profile);
+        startKillPrayerArmedTick = -1;
+        killsSinceCameraNudge++;
+        humanizer.maybeRotateArenaSideForTrip(profile);
+    }
+
+    private static HumanizationProfile resolveProfile(VardorvisConfig config)
+    {
+        return config != null && config.humanizationProfile() != null
+                ? config.humanizationProfile()
+                : HumanizationProfile.BALANCED;
+    }
+
+    public boolean tryHumanizedPrayerToggle(
+            Client client,
+            ClientThread clientThread,
+            VardorvisConfig config,
+            Rs2PrayerEnum prayer,
+            boolean desiredActive,
+            boolean currentlyActive,
+            int tick,
+            boolean isHeadGazeSwitch,
+            VardorvisVariant variant,
+            BooleanSupplier activeGuard)
+    {
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile == HumanizationProfile.OFF || prayer == null)
+        {
+            return false;
+        }
+        if (!humanizedPrayerDebouncer.tryToggle(prayer, desiredActive, currentlyActive, tick))
+        {
+            return false;
+        }
+        int delayMs = isHeadGazeSwitch
+                ? humanizer.sampleHeadGazeDelayMs(profile, variant)
+                : humanizer.sampleCombatActionDelayMs(profile);
+        humanizedInput.schedulePrayerToggle(
+                client,
+                clientThread,
+                config,
+                humanizer,
+                prayer,
+                desiredActive,
+                delayMs,
+                isHeadGazeSwitch,
+                !isHeadGazeSwitch,
+                activeGuard
+        );
+        return true;
     }
 
     public boolean canDrinkPotion(int currentTick)
@@ -339,6 +512,21 @@ public final class VardorvisFightAutomation
         {
             return;
         }
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            Player local = client.getLocalPlayer();
+            humanizer.ensurePersonalityForAccount(local != null ? local.getName() : null);
+            humanizedInput.ensureCombatMouseSpeed(profile);
+            BooleanSupplier strangleGuard = () -> client.getGameState() == GameState.LOGGED_IN
+                    && HelperPrayerDebouncer.isPlayerAlive(client)
+                    && !scriptPausedSupplier.getAsBoolean()
+                    && plugin.isFullAutomationActive()
+                    && plugin.isStrangleActive();
+            humanizedInput.scheduleStrangleSequence(
+                    client, plugin.getClientThread(), humanizer, config, plugin.getVariant(), strangleGuard);
+            return;
+        }
         popActiveStrangleSpores(client, clientInvoker, totalTicks);
     }
 
@@ -371,6 +559,33 @@ public final class VardorvisFightAutomation
             return;
         }
 
+        HumanizationProfile profile = resolveProfile(config);
+        boolean humanized = profile != HumanizationProfile.OFF;
+        Player local = client.getLocalPlayer();
+        if (humanized)
+        {
+            humanizer.ensurePersonalityForAccount(local != null ? local.getName() : null);
+            humanizedInput.ensureCombatMouseSpeed(profile);
+            if (!killInitialized)
+            {
+                humanizer.onKillStart(config);
+                killInitialized = true;
+            }
+            humanizer.onFightTick(totalTicks, config);
+        }
+        else
+        {
+            humanizedInput.restoreMouseSpeed();
+        }
+
+        VardorvisHumanizer.FuzzyThresholds thresholds = humanizer.getOrRollThresholds(config);
+        int eatThreshold = humanized ? thresholds.getEatHp() : config.eatHpThreshold();
+        int comboThreshold = humanized ? thresholds.getComboEatHp() : config.comboEatHpThreshold();
+        BooleanSupplier combatGuard = () -> client.getGameState() == GameState.LOGGED_IN
+                && HelperPrayerDebouncer.isPlayerAlive(client)
+                && !scriptPausedSupplier.getAsBoolean()
+                && plugin.isFullAutomationActive();
+
         ItemContainer inv = client.getItemContainer(InventoryID.INV);
         Item[] invItems = inv != null ? inv.getItems() : new Item[0];
 
@@ -384,7 +599,7 @@ public final class VardorvisFightAutomation
                 config.autoEmergencyTeleport(),
                 currentHp,
                 config.emergencyTeleportHp(),
-                config.eatHpThreshold(),
+                eatThreshold,
                 totalFood,
                 currentPrayer,
                 prayerDoses,
@@ -400,10 +615,20 @@ public final class VardorvisFightAutomation
         // 2. Strangle QTE auto-pop (player is rooted until spores clear)
         if (plugin.isStrangleActive())
         {
-            popActiveStrangleSpores(client, clientInvoker, totalTicks);
-            if (currentHp <= config.eatHpThreshold())
+            if (humanized)
             {
-                tryEatFood(client, config, clientInvoker, invItems, currentHp, totalTicks);
+                BooleanSupplier strangleGuard = () -> combatGuard.getAsBoolean() && plugin.isStrangleActive();
+                humanizedInput.scheduleStrangleSequence(
+                        client, plugin.getClientThread(), humanizer, config, plugin.getVariant(), strangleGuard);
+            }
+            else
+            {
+                popActiveStrangleSpores(client, clientInvoker, totalTicks);
+            }
+            if (currentHp <= eatThreshold)
+            {
+                tryEatFood(client, config, plugin, clientInvoker, invItems, currentHp,
+                        eatThreshold, comboThreshold, false, totalTicks, combatGuard);
             }
             statusLabel = "Strangle QTE (" + plugin.getActiveSporeCount() + ")";
             return;
@@ -413,14 +638,19 @@ public final class VardorvisFightAutomation
             sporeClickedTick.clear();
         }
 
-        // 3. Keep Run toggled on for fast axe/spike dodging
-        ensureRunEnabled(client, clientInvoker, totalTicks);
+        boolean criticalActionThisTick = false;
+        int routineActionsThisTick = 0;
+        int maxRoutineActions = humanizer.getMaxRoutineActionsPerTick(profile);
 
-        // 4. Eat hard food + Karambwan combo-eat
-        tryEatFood(client, config, clientInvoker, invItems, currentHp, totalTicks);
+        // 3. Eat hard food + Karambwan combo-eat
+        if (tryEatFood(client, config, plugin, clientInvoker, invItems, currentHp,
+                eatThreshold, comboThreshold, false, totalTicks, combatGuard))
+        {
+            criticalActionThisTick = true;
+            reattackHesitationPending = true;
+        }
 
-        // 5. Hazard dodging (prioritized over attacking; never walk and attack on the same tick)
-        Player local = client.getLocalPlayer();
+        // 4. Hazard dodging (prioritized over attacking; never walk and attack on the same tick)
         WorldPoint playerTemplate = local != null ? plugin.toTemplateWorldPoint(local.getLocalLocation()) : null;
         WorldPoint bossSw = plugin.toTemplateWorldPoint(boss.getWorldLocation());
         int bossSize = boss.getTransformedComposition() != null
@@ -443,6 +673,27 @@ public final class VardorvisFightAutomation
         boolean needsDodge = playerTemplate != null && (plugin.isPlayerInHazardDanger()
                 || axeImminentTiles.contains(playerTemplate)
                 || standingUnderBoss);
+
+        if (humanized && needsDodge && !standingUnderBoss && totalTicks - deferredTendrilTick > 1)
+        {
+            boolean standingOnSpikeOrMovingAxe = spikeTiles.contains(playerTemplate)
+                    || isPlayerOnMovingOrOlderAxe(plugin, playerTemplate);
+            if (!standingOnSpikeOrMovingAxe && isPlayerOnFreshTendril(plugin, playerTemplate))
+            {
+                if (humanizer.shouldDeferFreshTendrilDodge(
+                        profile,
+                        config.allowSafeMinorMistakes(),
+                        plugin.getVariant(),
+                        currentHp,
+                        plugin.getBleedTicksRemaining(),
+                        plugin.isStrangleActive(),
+                        false))
+                {
+                    deferredTendrilTick = totalTicks;
+                    needsDodge = false;
+                }
+            }
+        }
 
         boolean issuedMoveThisTick = false;
         if (needsDodge)
@@ -475,12 +726,20 @@ public final class VardorvisFightAutomation
                         axePathTiles,
                         walkable,
                         plugin.getVariant() == VardorvisVariant.AWAKENED,
-                        5
+                        5,
+                        humanized ? humanizer.getCurrentArenaSide() : null,
+                        humanized ? humanizer.getArenaAnchorBias(profile) : 0,
+                        humanized ? humanizer.getSafeTileScoreBand(profile) : 0,
+                        humanized ? humanizer.getRandom() : null
                 );
-                WorldPoint chosen = pickAndWalkFirstClickableTile(client, plugin, candidates, totalTicks);
+                boolean urgentHazard = standingUnderBoss || (playerTemplate != null && immediateDanger.contains(playerTemplate));
+                WorldPoint chosen = pickAndWalkFirstClickableTile(
+                        client, config, plugin, candidates, totalTicks, urgentHazard, combatGuard);
                 if (chosen != null)
                 {
                     issuedMoveThisTick = true;
+                    criticalActionThisTick = true;
+                    reattackHesitationPending = true;
                     activeMoveTarget = chosen;
                     statusLabel = "Dodging";
                 }
@@ -491,66 +750,159 @@ public final class VardorvisFightAutomation
             activeMoveTarget = null;
         }
 
-        // 6. Combat boost, Stamina, and Haemostatic dressing (shares 3-tick cooldown with prayer pot)
-        if (canDrinkPotion(totalTicks))
+        // 5. Critical low-prayer sip (in humanized mode; instant mode runs in VardorvisPlugin)
+        boolean drankPrayerCritical = false;
+        if (humanized && currentPrayer < 10 && !needsDodge && canDrinkPotion(totalTicks))
         {
-            if (tryDrinkCombatOrStaminaOrDressing(client, config, plugin, clientInvoker, invItems, currentHp, true, totalTicks))
+            if (tryDrinkPrayerPotionHumanized(client, config, plugin, invItems,
+                    thresholds.getPrayerDrinkThreshold(), totalTicks, combatGuard))
             {
-                recordPotionDrinkTick(totalTicks);
+                drankPrayerCritical = true;
+                criticalActionThisTick = true;
             }
         }
 
-        // 7. Death Charge & Special Attack
-        tryCastDeathCharge(client, config, plugin, clientInvoker, boss, totalTicks);
-        tryActivateSpecialAttack(client, config, plugin, clientInvoker, boss, totalTicks);
+        // 6. Routine actions (throttled by per-tick human action budget when humanized)
+        boolean canRunRoutine = !humanized || (!criticalActionThisTick && routineActionsThisTick < maxRoutineActions);
 
-        // 8. Attack / Re-attack Vardorvis (never on same tick as a walk command)
+        if (humanized && !drankPrayerCritical && canRunRoutine && canDrinkPotion(totalTicks))
+        {
+            if (tryDrinkPrayerPotionHumanized(client, config, plugin, invItems,
+                    thresholds.getPrayerDrinkThreshold(), totalTicks, combatGuard))
+            {
+                routineActionsThisTick++;
+                canRunRoutine = routineActionsThisTick < maxRoutineActions;
+            }
+        }
+
+        if (canRunRoutine && canDrinkPotion(totalTicks))
+        {
+            if (tryDrinkCombatOrStaminaOrDressing(
+                    client, config, plugin, clientInvoker, invItems, currentHp, true, totalTicks,
+                    eatThreshold,
+                    humanized ? thresholds.getCombatReboostThreshold() : config.combatReboostThreshold(),
+                    humanized ? thresholds.getStaminaThreshold() : config.staminaEnergyThreshold(),
+                    combatGuard))
+            {
+                recordPotionDrinkTick(totalTicks);
+                routineActionsThisTick++;
+                canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
+            }
+        }
+
+        if (humanized && canRunRoutine)
+        {
+            if (tryCastThrallHumanized(client, config, plugin, totalTicks, combatGuard))
+            {
+                routineActionsThisTick++;
+                canRunRoutine = routineActionsThisTick < maxRoutineActions;
+            }
+        }
+
+        if (canRunRoutine && tryCastDeathCharge(
+                client, config, plugin, clientInvoker, boss, totalTicks,
+                humanized ? thresholds.getDeathChargeHp() : config.deathChargeHpThreshold(), combatGuard))
+        {
+            routineActionsThisTick++;
+            canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
+        }
+
+        if (canRunRoutine && tryActivateSpecialAttack(client, config, plugin, clientInvoker, boss, totalTicks, combatGuard))
+        {
+            routineActionsThisTick++;
+            canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
+        }
+
+        if (canRunRoutine && ensureRunEnabled(client, config, plugin, clientInvoker, totalTicks, combatGuard))
+        {
+            routineActionsThisTick++;
+            canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
+        }
+
+        // 7. Attack / Re-attack Vardorvis (never on same tick as a walk command)
+        boolean attackedThisTick = false;
         if (!issuedMoveThisTick && VardorvisPlugin.ACTIVE_VARDORVIS_IDS.contains(boss.getId()))
         {
             boolean interactingBoss = local != null && local.getInteracting() == boss;
             if (!interactingBoss && totalTicks - lastAttackTick >= 2)
             {
-                boolean safeApproach = playerTemplate != null && VardorvisArenaSolver.hasSafeMeleeApproach(
-                        playerTemplate, bossSw, bossSize, weaponRange, immediateDanger, walkable);
-                if (safeApproach)
+                if (humanized && reattackHesitationPending)
                 {
-                    if (tryAttackVardorvis(client, boss, totalTicks))
+                    reattackHesitationPending = false;
+                    if (humanizer.shouldHesitateReAttack(profile))
                     {
-                        statusLabel = "Fighting";
+                        hesitateUntilTick = totalTicks + 1;
+                    }
+                }
+                if (!humanized || totalTicks >= hesitateUntilTick)
+                {
+                    boolean safeApproach = playerTemplate != null && VardorvisArenaSolver.hasSafeMeleeApproach(
+                            playerTemplate, bossSw, bossSize, weaponRange, immediateDanger, walkable);
+                    if (safeApproach)
+                    {
+                        if (tryAttackVardorvis(client, config, plugin, boss, totalTicks, combatGuard))
+                        {
+                            attackedThisTick = true;
+                            statusLabel = "Fighting";
+                        }
+                    }
+                    else
+                    {
+                        WorldPoint meleeStep = findSafeMeleeRangeStepTile(
+                                playerTemplate, bossSw, bossSize, weaponRange,
+                                spikeTiles, axeCurrentTiles, axeImminentTiles, axePathTiles, walkable,
+                                plugin.getVariant() == VardorvisVariant.AWAKENED);
+                        if (meleeStep != null && tryWalkToTemplateTile(
+                                client, config, plugin, meleeStep, totalTicks, false, combatGuard))
+                        {
+                            issuedMoveThisTick = true;
+                            activeMoveTarget = meleeStep;
+                            statusLabel = "Repositioning";
+                        }
+                        else
+                        {
+                            statusLabel = "Waiting Safe";
+                        }
                     }
                 }
                 else
                 {
-                    WorldPoint meleeStep = findSafeMeleeRangeStepTile(
-                            playerTemplate, bossSw, bossSize, weaponRange,
-                            spikeTiles, axeCurrentTiles, axeImminentTiles, axePathTiles, walkable,
-                            plugin.getVariant() == VardorvisVariant.AWAKENED);
-                    if (meleeStep != null && tryWalkToTemplateTile(client, plugin, meleeStep, totalTicks))
-                    {
-                        issuedMoveThisTick = true;
-                        activeMoveTarget = meleeStep;
-                        statusLabel = "Repositioning";
-                    }
-                    else
-                    {
-                        statusLabel = "Waiting Safe";
-                    }
+                    statusLabel = "Fighting";
                 }
             }
             else if (interactingBoss)
             {
+                reattackHesitationPending = false;
                 statusLabel = "Fighting";
             }
         }
 
-        // 9. Drop empty vials only if inventory is full and no movement happened
-        if (config.autoDropEmptyVials()
+        // 8. Drop empty vials only if inventory is full and no movement happened
+        if (canRunRoutine
+                && config.autoDropEmptyVials()
                 && !needsDodge
                 && !issuedMoveThisTick
                 && countEmptySlots(invItems) == 0
                 && totalTicks - lastVialDropTick >= 3)
         {
-            tryDropEmptyVial(client, clientInvoker, invItems, totalTicks);
+            if (tryDropEmptyVial(client, config, plugin, clientInvoker, invItems, totalTicks, combatGuard))
+            {
+                routineActionsThisTick++;
+            }
+        }
+
+        // 9. Anticipatory hovering on quiet active fight ticks
+        if (humanized
+                && config.enableCameraAndHover()
+                && !criticalActionThisTick
+                && !issuedMoveThisTick
+                && !attackedThisTick
+                && routineActionsThisTick == 0
+                && totalTicks - lastHoverTick >= 4
+                && humanizer.shouldAnticipatoryHover(profile))
+        {
+            scheduleAnticipatoryHover(client, config, plugin, boss, invItems, currentHp, eatThreshold, combatGuard);
+            lastHoverTick = totalTicks;
         }
     }
 
@@ -589,12 +941,31 @@ public final class VardorvisFightAutomation
             return;
         }
 
+        HumanizationProfile profile = resolveProfile(config);
+        boolean humanized = profile != HumanizationProfile.OFF;
+        if (humanized)
+        {
+            humanizer.ensurePersonalityForAccount(local != null ? local.getName() : null);
+            humanizedInput.ensureCombatMouseSpeed(profile);
+        }
+        else
+        {
+            humanizedInput.restoreMouseSpeed();
+        }
+
+        VardorvisHumanizer.FuzzyThresholds thresholds = humanizer.getOrRollThresholds(config);
+        BooleanSupplier combatGuard = () -> client.getGameState() == GameState.LOGGED_IN
+                && HelperPrayerDebouncer.isPlayerAlive(client)
+                && !scriptPausedSupplier.getAsBoolean()
+                && plugin.isFullAutomationActive();
+
         int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
 
-        // Wait briefly for drops to appear right after boss death
-        if (totalTicks - lastKillTick < 2)
+        // Variable post-kill wait for drops to appear
+        int lootWaitTicks = humanized ? postKillLootWaitTicks : 2;
+        if (totalTicks - lastKillTick < lootWaitTicks)
         {
-            disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
+            disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
             statusLabel = "Loot Wait";
             return;
         }
@@ -607,126 +978,165 @@ public final class VardorvisFightAutomation
         int currentPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
         int maxPrayer = client.getRealSkillLevel(Skill.PRAYER);
 
-        // 1. Loot drops & Temple Key
-        if (config.autoLootDrops())
+        if (humanized && !skipSparseVialThisKill && emptySlots >= 8 && countEmptyVials(invItems) == 1)
         {
-            GroundLootCandidate loot = findBestGroundLoot(client, config, plugin, itemManager, invItems, emptySlots);
-            if (loot != null)
-            {
-                disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
-                if (emptySlots == 0 && !loot.isStackableInInv())
-                {
-                    if (config.autoDropEmptyVials() && tryDropEmptyVial(client, clientInvoker, invItems, totalTicks))
-                    {
-                        statusLabel = "Making Space";
-                        return;
-                    }
-                    if (loot.isAlwaysLoot() && tryEatAnyAvailableFood(client, config, clientInvoker, invItems, totalTicks))
-                    {
-                        statusLabel = "Making Space";
-                        return;
-                    }
-                }
-                else if (totalTicks - lastLootTick >= 2 && tryLootGroundItem(client, loot, totalTicks))
-                {
-                    statusLabel = "Looting";
-                    return;
-                }
-                else if (totalTicks - lastLootTick < 2)
-                {
-                    statusLabel = "Looting";
-                    return;
-                }
-            }
+            skipSparseVialThisKill = humanizer.shouldSkipSparseVialDrop(profile, emptySlots, 1);
         }
 
-        // 2. Drop empty vials between kills
-        if (config.autoDropEmptyVials() && totalTicks - lastVialDropTick >= 2)
-        {
-            if (tryDropEmptyVial(client, clientInvoker, invItems, totalTicks))
-            {
-                disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
-                statusLabel = "Dropping Vial";
-                return;
-            }
-        }
-
-        // 3. Restock check before starting next kill
         int totalFood = countTotalFood(invItems);
         int prayerDoses = countPrayerPotionDoses(invItems);
-        if (shouldRestockTeleportBetweenKills(
-                config.autoEmergencyTeleport(),
-                totalFood,
-                config.minFoodForNextKill(),
-                currentPrayer,
-                prayerDoses,
-                totalTicks,
-                lastEmergencyTeleportTick))
-        {
-            disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
-            if (tryInvokeEmergencyTeleport(client, config, plugin, clientInvoker, invItems, totalTicks, "Restock Teleport"))
-            {
-                return;
-            }
-        }
+        int minFoodNeeded = humanized ? thresholds.getRestockMinFood() : config.minFoodForNextKill();
+        int rawHealTarget = humanized ? thresholds.getBetweenKillHealHp() : config.betweenKillHealHp();
+        int targetBetweenHp = maxHp > 0 ? Math.min(rawHealTarget, Math.max(20, maxHp - 5)) : rawHealTarget;
+        int rawPrayTarget = humanized
+                ? thresholds.getBetweenKillPrayerTarget()
+                : Math.max(config.autoDrinkPrayerThreshold(), 35);
+        int targetPrayer = maxPrayer > 0 ? Math.min(rawPrayTarget, maxPrayer - 1) : rawPrayTarget;
+        int eatThresh = humanized ? thresholds.getEatHp() : config.eatHpThreshold();
+        int reboostThresh = humanized ? thresholds.getCombatReboostThreshold() : config.combatReboostThreshold();
+        int stamThresh = humanized ? thresholds.getStaminaThreshold() : config.staminaEnergyThreshold();
 
-        // 4. Heal between kills (wait out eat cooldown before starting next kill)
-        int targetBetweenHp = maxHp > 0 ? Math.min(config.betweenKillHealHp(), Math.max(20, maxHp - 5)) : config.betweenKillHealHp();
-        if (currentHp < targetBetweenHp && totalFood > 0)
+        // Always secure high-value / unique ("alwaysLoot") drops first regardless of prep order
+        if (config.autoLootDrops())
         {
-            disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
-            tryEatAnyAvailableFood(client, config, clientInvoker, invItems, totalTicks);
-            statusLabel = "Healing";
-            return;
-        }
-
-        // 5. Restore prayer & pre-pot between kills (wait out potion cooldown before starting next kill)
-        int targetPrayer = maxPrayer > 0 ? Math.min(Math.max(config.autoDrinkPrayerThreshold(), 35), maxPrayer - 1) : 35;
-        if (currentPrayer < targetPrayer)
-        {
-            VardorvisPlugin.PrayerPotionSlot potSlot = VardorvisPlugin.findBestPrayerPotionSlot(invItems);
-            if (potSlot != null)
+            GroundLootCandidate loot = findBestGroundLoot(client, config, plugin, itemManager, invItems, emptySlots, profile);
+            if (loot != null && loot.isAlwaysLoot())
             {
-                disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
-                if (canDrinkPotion(totalTicks)
-                        && invokeItemAction(client, clientInvoker, potSlot.getSlot(), potSlot.getItemId(), "Drink", 2))
+                String lootStatus = handleBetweenKillLootCandidate(
+                        client, config, plugin, clientInvoker, prayerDebouncer, invItems, emptySlots, loot,
+                        tick, totalTicks, humanized, profile, combatGuard);
+                if (lootStatus != null)
                 {
-                    recordPotionDrinkTick(totalTicks);
+                    statusLabel = lootStatus;
+                    return;
                 }
-                statusLabel = "Restoring Prayer";
-                return;
             }
         }
 
-        if (needsBetweenKillPrePot(client, config, invItems, currentHp))
+        VardorvisHumanizer.BetweenKillPrepOrder prepOrder = humanized
+                ? betweenKillPrepOrder
+                : VardorvisHumanizer.BetweenKillPrepOrder.LOOT_FIRST;
+
+        String prepStatus = executeBetweenKillPrepByOrder(
+                prepOrder,
+                client, config, plugin, clientInvoker, prayerDebouncer, itemManager,
+                invItems, emptySlots, totalFood, prayerDoses, minFoodNeeded,
+                currentHp, targetBetweenHp, currentPrayer, targetPrayer,
+                eatThresh, reboostThresh, stamThresh,
+                tick, totalTicks, humanized, profile, combatGuard);
+        if (prepStatus != null)
         {
-            disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
-            if (canDrinkPotion(totalTicks)
-                    && tryDrinkCombatOrStaminaOrDressing(client, config, plugin, clientInvoker, invItems, currentHp, false, totalTicks))
-            {
-                recordPotionDrinkTick(totalTicks);
-            }
-            statusLabel = "Pre-Potting";
+            statusLabel = prepStatus;
             return;
         }
 
-        ensureRunEnabled(client, clientInvoker, totalTicks);
+        ensureRunEnabled(client, config, plugin, clientInvoker, totalTicks, combatGuard);
 
-        // 6. Auto-start next kill when Vardorvis is available
+        // Auto-start next kill when Vardorvis is available (with optional idle pause / micro-break)
         NPC boss = plugin.getVardorvisNpc();
         if (boss != null && !boss.isDead() && hasAttackOption(client, boss))
         {
+            if (humanized && betweenKillIdleDuration > 0)
+            {
+                if (!betweenKillIdleStarted)
+                {
+                    betweenKillIdleStarted = true;
+                    betweenKillIdleUntilTick = totalTicks + betweenKillIdleDuration;
+                    disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
+                    if (config.enableCameraAndHover())
+                    {
+                        if (humanizer.shouldTriggerBetweenKillCameraNudge(profile, killsSinceCameraNudge))
+                        {
+                            killsSinceCameraNudge = 0;
+                            humanizedInput.scheduleCameraArrowNudge(
+                                    humanizer.sampleCameraYawHoldMs(profile),
+                                    humanizer.sampleCameraPitchHoldMs(profile, 320),
+                                    humanizer.sampleLogNormalMs(120, 420, 1.0),
+                                    combatGuard);
+                        }
+                        else if (betweenKillIdleDuration >= 15 && humanizer.shouldGlanceHarmlessTabDuringPause(profile))
+                        {
+                            InterfaceTab home = humanizer.getPersonality() != null
+                                    ? humanizer.getPersonality().getPreferredHomeTab()
+                                    : InterfaceTab.INVENTORY;
+                            humanizedInput.scheduleHarmlessTabGlance(
+                                    client,
+                                    plugin.getClientThread(),
+                                    config,
+                                    humanizer,
+                                    humanizer.pickHarmlessGlanceTab(),
+                                    home,
+                                    humanizer.sampleLogNormalMs(220, 650, 1.0),
+                                    combatGuard);
+                        }
+                        else if (humanizer.shouldDriftOffCanvasDuringWait(profile))
+                        {
+                            humanizedInput.scheduleOffCanvasDrift(
+                                    humanizer.sampleLogNormalMs(180, 500, 1.0), combatGuard);
+                        }
+                    }
+                }
+                if (totalTicks < betweenKillIdleUntilTick)
+                {
+                    statusLabel = betweenKillIdleDuration >= 15 ? "Micro-Break" : "Idle Pause";
+                    return;
+                }
+            }
+            else if (humanized && config.enableCameraAndHover()
+                    && humanizer.shouldTriggerBetweenKillCameraNudge(profile, killsSinceCameraNudge))
+            {
+                killsSinceCameraNudge = 0;
+                humanizedInput.scheduleCameraArrowNudge(
+                        humanizer.sampleCameraYawHoldMs(profile),
+                        humanizer.sampleCameraPitchHoldMs(profile, 320),
+                        humanizer.sampleLogNormalMs(80, 260, 1.0),
+                        combatGuard);
+            }
+
             if (totalTicks - lastAttackTick >= 3)
             {
-                if (prayerDebouncer != null
-                        && client.getBoostedSkillLevel(Skill.PRAYER) > 0
+                if (client.getBoostedSkillLevel(Skill.PRAYER) > 0
                         && client.getRealSkillLevel(Skill.PRAYER) >= Rs2PrayerEnum.PROTECT_MELEE.getLevel())
                 {
                     boolean meleeActive = HelperPrayerDebouncer.isPrayerActive(
                             client, Prayer.PROTECT_FROM_MELEE, Rs2PrayerEnum.PROTECT_MELEE);
-                    prayerDebouncer.tryToggle(Rs2PrayerEnum.PROTECT_MELEE, true, meleeActive, tick);
+                    if (humanized)
+                    {
+                        if (!meleeActive
+                                && VardorvisHumanizedInput.canSafelyUseQuickPrayersForMeleeStart(client)
+                                && client.getVarbitValue(VarbitID.QUICKPRAYER_ACTIVE) == 0
+                                && humanizer.shouldUseQuickPrayersOrb(profile))
+                        {
+                            if (totalTicks - lastQuickPrayerOrbTick >= 2)
+                            {
+                                humanizedInput.scheduleQuickPrayerOrbToggle(
+                                        client,
+                                        plugin.getClientThread(),
+                                        true,
+                                        humanizer.sampleCombatActionDelayMs(profile),
+                                        combatGuard);
+                                lastQuickPrayerOrbTick = totalTicks;
+                            }
+                        }
+                        else
+                        {
+                            tryHumanizedPrayerToggle(
+                                    client, plugin.getClientThread(), config, Rs2PrayerEnum.PROTECT_MELEE,
+                                    true, meleeActive, tick, false, plugin.getVariant(), combatGuard);
+                        }
+                    }
+                    else if (prayerDebouncer != null)
+                    {
+                        prayerDebouncer.tryToggle(Rs2PrayerEnum.PROTECT_MELEE, true, meleeActive, tick);
+                    }
                 }
-                if (tryAttackVardorvis(client, boss, totalTicks))
+                if (humanized && staggerStartAttack && startKillPrayerArmedTick < 0)
+                {
+                    startKillPrayerArmedTick = totalTicks;
+                    statusLabel = "Starting Kill";
+                    return;
+                }
+                if (tryAttackVardorvis(client, config, plugin, boss, totalTicks, combatGuard))
                 {
                     statusLabel = "Starting Kill";
                     return;
@@ -736,27 +1146,300 @@ public final class VardorvisFightAutomation
             return;
         }
 
-        disablePrayersIfIdle(client, prayerDebouncer, tick, totalTicks);
+        disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
         statusLabel = "Waiting Respawn";
+    }
+
+    private String executeBetweenKillPrepByOrder(
+            VardorvisHumanizer.BetweenKillPrepOrder order,
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            HelperClientInvoker clientInvoker,
+            HelperPrayerDebouncer prayerDebouncer,
+            ItemManager itemManager,
+            Item[] invItems,
+            int emptySlots,
+            int totalFood,
+            int prayerDoses,
+            int minFoodNeeded,
+            int currentHp,
+            int targetBetweenHp,
+            int currentPrayer,
+            int targetPrayer,
+            int eatThresh,
+            int reboostThresh,
+            int stamThresh,
+            int tick,
+            int totalTicks,
+            boolean humanized,
+            HumanizationProfile profile,
+            BooleanSupplier combatGuard)
+    {
+        String[] sequence;
+        switch (order)
+        {
+            case HEAL_BEFORE_LOOT:
+                sequence = new String[]{"RESTOCK", "HEAL", "LOOT", "VIAL", "PRAYER", "PREPOT"};
+                break;
+            case PRAYER_BEFORE_HEAL:
+                sequence = new String[]{"LOOT", "RESTOCK", "PRAYER", "HEAL", "VIAL", "PREPOT"};
+                break;
+            case PREPOT_EARLY:
+                sequence = new String[]{"LOOT", "RESTOCK", "PREPOT", "PRAYER", "HEAL", "VIAL"};
+                break;
+            case LOOT_FIRST:
+            default:
+                sequence = new String[]{"LOOT", "VIAL", "RESTOCK", "HEAL", "PRAYER", "PREPOT"};
+                break;
+        }
+
+        for (String step : sequence)
+        {
+            String result = null;
+            if ("LOOT".equals(step))
+            {
+                if (config.autoLootDrops())
+                {
+                    GroundLootCandidate loot = findBestGroundLoot(
+                            client, config, plugin, itemManager, invItems, emptySlots, profile);
+                    if (loot != null)
+                    {
+                        result = handleBetweenKillLootCandidate(
+                                client, config, plugin, clientInvoker, prayerDebouncer, invItems, emptySlots, loot,
+                                tick, totalTicks, humanized, profile, combatGuard);
+                    }
+                }
+            }
+            else if ("VIAL".equals(step))
+            {
+                if (config.autoDropEmptyVials()
+                        && totalTicks - lastVialDropTick >= 2
+                        && !(humanized && skipSparseVialThisKill && emptySlots >= 8 && countEmptyVials(invItems) == 1))
+                {
+                    if (tryDropEmptyVial(client, config, plugin, clientInvoker, invItems, totalTicks, combatGuard))
+                    {
+                        disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
+                        result = "Dropping Vial";
+                    }
+                }
+            }
+            else if ("RESTOCK".equals(step))
+            {
+                if (shouldRestockTeleportBetweenKills(
+                        config.autoEmergencyTeleport(),
+                        totalFood,
+                        minFoodNeeded,
+                        currentPrayer,
+                        prayerDoses,
+                        totalTicks,
+                        lastEmergencyTeleportTick))
+                {
+                    disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
+                    if (tryInvokeEmergencyTeleport(
+                            client, config, plugin, clientInvoker, invItems, totalTicks, "Restock Teleport"))
+                    {
+                        result = statusLabel;
+                    }
+                }
+            }
+            else if ("HEAL".equals(step))
+            {
+                if (currentHp < targetBetweenHp && totalFood > 0)
+                {
+                    disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
+                    tryEatAnyAvailableFood(client, config, plugin, clientInvoker, invItems, totalTicks, combatGuard);
+                    result = "Healing";
+                }
+            }
+            else if ("PRAYER".equals(step))
+            {
+                if (currentPrayer < targetPrayer)
+                {
+                    VardorvisPlugin.PrayerPotionSlot potSlot = selectPrayerPotionSlot(client, invItems, profile);
+                    if (potSlot != null)
+                    {
+                        disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
+                        if (canDrinkPotion(totalTicks)
+                                && invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                                potSlot.getSlot(), potSlot.getItemId(), "Drink", 2, false, false, totalTicks, combatGuard))
+                        {
+                            recordPotionDrinkTick(totalTicks);
+                        }
+                        result = "Restoring Prayer";
+                    }
+                }
+            }
+            else if ("PREPOT".equals(step))
+            {
+                if (needsBetweenKillPrePot(client, config, invItems, currentHp, eatThresh, reboostThresh, stamThresh))
+                {
+                    disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
+                    if (canDrinkPotion(totalTicks)
+                            && tryDrinkCombatOrStaminaOrDressing(
+                            client, config, plugin, clientInvoker, invItems, currentHp, false, totalTicks,
+                            eatThresh, reboostThresh, stamThresh, combatGuard))
+                    {
+                        recordPotionDrinkTick(totalTicks);
+                    }
+                    result = "Pre-Potting";
+                }
+            }
+            if (result != null)
+            {
+                return result;
+            }
+        }
+        return null;
+    }
+
+    private String handleBetweenKillLootCandidate(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            HelperClientInvoker clientInvoker,
+            HelperPrayerDebouncer prayerDebouncer,
+            Item[] invItems,
+            int emptySlots,
+            GroundLootCandidate loot,
+            int tick,
+            int totalTicks,
+            boolean humanized,
+            HumanizationProfile profile,
+            BooleanSupplier combatGuard)
+    {
+        disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
+        int lootInterval = humanized ? currentLootIntervalTicks : 2;
+        if (emptySlots == 0 && !loot.isStackableInInv())
+        {
+            if (config.autoDropEmptyVials()
+                    && tryDropEmptyVial(client, config, plugin, clientInvoker, invItems, totalTicks, combatGuard))
+            {
+                return "Making Space";
+            }
+            if (loot.isAlwaysLoot()
+                    && tryEatAnyAvailableFood(client, config, plugin, clientInvoker, invItems, totalTicks, combatGuard))
+            {
+                return "Making Space";
+            }
+            return null;
+        }
+        if (totalTicks - lastLootTick >= lootInterval
+                && tryLootGroundItem(client, config, plugin, loot, totalTicks, combatGuard))
+        {
+            if (humanized)
+            {
+                currentLootIntervalTicks = humanizer.rollLootClickIntervalTicks(profile);
+            }
+            return "Looting";
+        }
+        if (totalTicks - lastLootTick < lootInterval)
+        {
+            return "Looting";
+        }
+        return null;
     }
 
     private void disablePrayersIfIdle(
             Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
             HelperPrayerDebouncer prayerDebouncer,
             int tick,
-            int totalTicks)
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
-        if (prayerDebouncer != null && totalTicks - lastAttackTick >= 4)
+        if (totalTicks - lastAttackTick < 4)
+        {
+            return;
+        }
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            if (postKillPrayerDisableTick > 0 && totalTicks < postKillPrayerDisableTick)
+            {
+                return;
+            }
+            if (client.getVarbitValue(VarbitID.QUICKPRAYER_ACTIVE) == 1 && humanizer.shouldUseQuickPrayersOrb(profile))
+            {
+                if (totalTicks - lastQuickPrayerOrbTick >= 2)
+                {
+                    humanizedInput.scheduleQuickPrayerOrbToggle(
+                            client,
+                            plugin.getClientThread(),
+                            false,
+                            humanizer.sampleCombatActionDelayMs(profile),
+                            combatGuard);
+                    lastQuickPrayerOrbTick = totalTicks;
+                }
+                return;
+            }
+            List<Rs2PrayerEnum> activePrayers = new ArrayList<>();
+            for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
+            {
+                if (HelperPrayerDebouncer.isPrayerActive(client, prayer))
+                {
+                    activePrayers.add(prayer);
+                }
+            }
+            if (activePrayers.isEmpty())
+            {
+                return;
+            }
+            Collections.shuffle(activePrayers, humanizer.getRandom());
+            int cumulativeDelay = humanizer.sampleCombatActionDelayMs(profile);
+            for (int i = 0; i < activePrayers.size(); i++)
+            {
+                Rs2PrayerEnum prayer = activePrayers.get(i);
+                if (humanizedPrayerDebouncer.tryToggle(prayer, false, true, tick))
+                {
+                    humanizedInput.schedulePrayerToggle(
+                            client,
+                            plugin.getClientThread(),
+                            config,
+                            humanizer,
+                            prayer,
+                            false,
+                            cumulativeDelay,
+                            false,
+                            i == activePrayers.size() - 1,
+                            combatGuard);
+                    cumulativeDelay += humanizer.sampleLogNormalMs(95, 200, 1.0);
+                }
+            }
+            return;
+        }
+        if (prayerDebouncer != null)
         {
             prayerDebouncer.disableActivePrayers(client, tick);
         }
+    }
+
+    private static int countEmptyVials(Item[] items)
+    {
+        if (items == null)
+        {
+            return 0;
+        }
+        int count = 0;
+        for (Item item : items)
+        {
+            if (item != null && item.getQuantity() > 0 && item.getId() == ItemID.VIAL_EMPTY)
+            {
+                count += item.getQuantity();
+            }
+        }
+        return count;
     }
 
     private boolean needsBetweenKillPrePot(
             Client client,
             VardorvisConfig config,
             Item[] invItems,
-            int currentHp)
+            int currentHp,
+            int eatThreshold,
+            int reboostThreshold,
+            int staminaThreshold)
     {
         ItemSlot combatSlot = findBestCombatPotionSlot(invItems);
         if (combatSlot != null)
@@ -766,10 +1449,10 @@ public final class VardorvisFightAutomation
                     config.autoDrinkCombatPotion(),
                     isDivine,
                     currentHp,
-                    config.eatHpThreshold(),
+                    eatThreshold,
                     client.getBoostedSkillLevel(Skill.STRENGTH),
                     client.getRealSkillLevel(Skill.STRENGTH),
-                    config.combatReboostThreshold(),
+                    reboostThreshold,
                     client.getVarbitValue(VarbitID.DIVINESTRENGTH_POTION_TIME),
                     false))
             {
@@ -778,7 +1461,7 @@ public final class VardorvisFightAutomation
         }
         int runPct = client.getEnergy() / 100;
         boolean staminaActive = client.getVarbitValue(VarbitID.STAMINA_ACTIVE) != 0;
-        return shouldDrinkStamina(config.autoDrinkStamina(), runPct, config.staminaEnergyThreshold(), staminaActive)
+        return shouldDrinkStamina(config.autoDrinkStamina(), runPct, staminaThreshold, staminaActive)
                 && findBestStaminaPotionSlot(invItems) != null;
     }
 
@@ -829,39 +1512,127 @@ public final class VardorvisFightAutomation
         }
     }
 
-    private void ensureRunEnabled(Client client, HelperClientInvoker clientInvoker, int totalTicks)
+    private boolean ensureRunEnabled(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            HelperClientInvoker clientInvoker,
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
         if (client.getVarpValue(VarPlayerID.OPTION_RUN) == 1
                 || client.getEnergy() < 500
                 || totalTicks - lastRunToggleTick < 3)
         {
-            return;
+            return false;
         }
         int runComponentId = resolveRunOrbComponentId(client);
-        if (runComponentId > 0 && clientInvoker.invokeWidgetOp(client, runComponentId, 1, "Toggle Run", ""))
+        if (runComponentId <= 0)
+        {
+            return false;
+        }
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            humanizedInput.scheduleOrbClick(
+                    client,
+                    plugin.getClientThread(),
+                    runComponentId,
+                    1,
+                    "Toggle Run",
+                    "",
+                    humanizer.sampleCombatActionDelayMs(profile),
+                    combatGuard);
+            lastRunToggleTick = totalTicks;
+            return true;
+        }
+        if (clientInvoker.invokeWidgetOp(client, runComponentId, 1, "Toggle Run", ""))
         {
             lastRunToggleTick = totalTicks;
+            return true;
         }
+        return false;
     }
 
     private boolean tryEatFood(
             Client client,
             VardorvisConfig config,
+            VardorvisPlugin plugin,
             HelperClientInvoker clientInvoker,
             Item[] invItems,
             int currentHp,
-            int totalTicks)
+            int eatThreshold,
+            int comboThreshold,
+            boolean urgentDodgeDelay,
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
-        if (currentHp > config.eatHpThreshold())
+        if (currentHp > eatThreshold)
         {
             return false;
         }
 
+        HumanizationProfile profile = resolveProfile(config);
         int preferredId = config.foodType() != null ? config.foodType().getItemId() : -1;
-        ItemSlot hardFood = findBestHardFoodSlot(invItems, preferredId);
-        boolean ateSomething = false;
+        ItemSlot hardFood = selectHardFoodSlot(client, invItems, preferredId, profile);
+        boolean canEatHard = hardFood != null && totalTicks - lastFoodEatTick >= FOOD_EAT_COOLDOWN_TICKS;
+        boolean shouldCombo = currentHp <= comboThreshold || hardFood == null;
+        ItemSlot karambwan = shouldCombo && totalTicks - lastKarambwanEatTick >= KARAMBWAN_EAT_COOLDOWN_TICKS
+                ? selectKarambwanSlot(client, invItems, profile)
+                : null;
 
-        if (hardFood != null && totalTicks - lastFoodEatTick >= FOOD_EAT_COOLDOWN_TICKS)
+        if (profile != HumanizationProfile.OFF)
+        {
+            if (canEatHard && karambwan != null)
+            {
+                int initialDelay = urgentDodgeDelay
+                        ? humanizer.sampleDodgeDelayMs(profile, true)
+                        : humanizer.sampleCombatActionDelayMs(profile);
+                int comboGap = humanizer.sampleComboFollowupDelayMs(profile);
+                humanizedInput.scheduleComboEat(
+                        client,
+                        plugin.getClientThread(),
+                        config,
+                        hardFood.getSlot(),
+                        hardFood.getItemId(),
+                        karambwan.getSlot(),
+                        karambwan.getItemId(),
+                        initialDelay,
+                        comboGap,
+                        combatGuard);
+                lastFoodEatTick = totalTicks;
+                lastKarambwanEatTick = totalTicks;
+                humanizer.rerollEatThresholds(config);
+                return true;
+            }
+            boolean ate = false;
+            if (canEatHard)
+            {
+                if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                        hardFood.getSlot(), hardFood.getItemId(), "Eat", 2, true, false, totalTicks, combatGuard))
+                {
+                    lastFoodEatTick = totalTicks;
+                    ate = true;
+                }
+            }
+            if (karambwan != null)
+            {
+                if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                        karambwan.getSlot(), karambwan.getItemId(), "Eat", 2, true, false, totalTicks, combatGuard))
+                {
+                    lastKarambwanEatTick = totalTicks;
+                    ate = true;
+                }
+            }
+            if (ate)
+            {
+                humanizer.rerollEatThresholds(config);
+            }
+            return ate;
+        }
+
+        boolean ateSomething = false;
+        if (canEatHard)
         {
             if (invokeItemAction(client, clientInvoker, hardFood.getSlot(), hardFood.getItemId(), "Eat", 2))
             {
@@ -869,49 +1640,176 @@ public final class VardorvisFightAutomation
                 ateSomething = true;
             }
         }
-
-        boolean shouldCombo = currentHp <= config.comboEatHpThreshold() || hardFood == null;
-        if (shouldCombo && totalTicks - lastKarambwanEatTick >= KARAMBWAN_EAT_COOLDOWN_TICKS)
+        if (karambwan != null
+                && invokeItemAction(client, clientInvoker, karambwan.getSlot(), karambwan.getItemId(), "Eat", 2))
         {
-            ItemSlot karambwan = findKarambwanSlot(invItems);
-            if (karambwan != null
-                    && invokeItemAction(client, clientInvoker, karambwan.getSlot(), karambwan.getItemId(), "Eat", 2))
-            {
-                lastKarambwanEatTick = totalTicks;
-                ateSomething = true;
-            }
+            lastKarambwanEatTick = totalTicks;
+            ateSomething = true;
         }
-
         return ateSomething;
     }
 
     private boolean tryEatAnyAvailableFood(
             Client client,
             VardorvisConfig config,
+            VardorvisPlugin plugin,
             HelperClientInvoker clientInvoker,
             Item[] invItems,
-            int totalTicks)
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
+        HumanizationProfile profile = resolveProfile(config);
         int preferredId = config.foodType() != null ? config.foodType().getItemId() : -1;
-        ItemSlot hardFood = findBestHardFoodSlot(invItems, preferredId);
+        ItemSlot hardFood = selectHardFoodSlot(client, invItems, preferredId, profile);
         if (hardFood != null && totalTicks - lastFoodEatTick >= FOOD_EAT_COOLDOWN_TICKS)
         {
-            if (invokeItemAction(client, clientInvoker, hardFood.getSlot(), hardFood.getItemId(), "Eat", 2))
+            if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                    hardFood.getSlot(), hardFood.getItemId(), "Eat", 2, false, false, totalTicks, combatGuard))
             {
                 lastFoodEatTick = totalTicks;
                 return true;
             }
         }
-        ItemSlot karambwan = findKarambwanSlot(invItems);
+        ItemSlot karambwan = selectKarambwanSlot(client, invItems, profile);
         if (karambwan != null && totalTicks - lastKarambwanEatTick >= KARAMBWAN_EAT_COOLDOWN_TICKS)
         {
-            if (invokeItemAction(client, clientInvoker, karambwan.getSlot(), karambwan.getItemId(), "Eat", 2))
+            if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                    karambwan.getSlot(), karambwan.getItemId(), "Eat", 2, false, false, totalTicks, combatGuard))
             {
                 lastKarambwanEatTick = totalTicks;
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean tryDrinkPrayerPotionHumanized(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            Item[] invItems,
+            int threshold,
+            int totalTicks,
+            BooleanSupplier combatGuard)
+    {
+        int currentPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
+        int maxPrayer = client.getRealSkillLevel(Skill.PRAYER);
+        if (!VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true,
+                plugin.isInActiveFight(),
+                HelperPrayerDebouncer.isPlayerAlive(client),
+                plugin.getVardorvisNpc() != null && plugin.getVardorvisNpc().isDead(),
+                plugin.isStrangleActive(),
+                client.isMenuOpen() || client.isWidgetSelected(),
+                currentPrayer,
+                maxPrayer,
+                threshold,
+                totalTicks,
+                lastPrayerPotionTick))
+        {
+            return false;
+        }
+        HumanizationProfile profile = resolveProfile(config);
+        VardorvisPlugin.PrayerPotionSlot potSlot = selectPrayerPotionSlot(client, invItems, profile);
+        if (potSlot == null)
+        {
+            return false;
+        }
+        boolean urgent = currentPrayer < 10;
+        int delayMs = urgent
+                ? humanizer.sampleDodgeDelayMs(profile, true)
+                : humanizer.sampleCombatActionDelayMs(profile);
+        humanizedInput.scheduleInventoryAction(
+                client,
+                plugin.getClientThread(),
+                config,
+                potSlot.getSlot(),
+                potSlot.getItemId(),
+                "Drink",
+                2,
+                delayMs,
+                urgent,
+                false,
+                combatGuard);
+        lastPrayerPotionTick = totalTicks;
+        recordPotionDrinkTick(totalTicks);
+        humanizer.rerollPrayerThreshold(config);
+        return true;
+    }
+
+    private boolean tryCastThrallHumanized(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            int totalTicks,
+            BooleanSupplier combatGuard)
+    {
+        if (plugin.getVardorvisNpc() == null)
+        {
+            return false;
+        }
+        boolean thrallActiveOrCooldown = client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_ACTIVE) == 1
+                || client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_COOLDOWN) >= 1;
+        int spellbookVarbit = client.getVarbitValue(VarbitID.SPELLBOOK);
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        ItemContainer equip = client.getItemContainer(InventoryID.WORN);
+        boolean hasBookOfTheDead = HelperRunePouchUtil.countItemInContainer(inv, ItemID.BOOK_OF_THE_DEAD) > 0
+                || HelperRunePouchUtil.countItemInContainer(equip, ItemID.BOOK_OF_THE_DEAD) > 0;
+
+        if (!VardorvisPlugin.shouldAttemptThrallCast(
+                plugin.isInActiveFight(),
+                plugin.getVardorvisNpc().isDead(),
+                plugin.isStrangleActive(),
+                thrallActiveOrCooldown,
+                spellbookVarbit,
+                hasBookOfTheDead,
+                totalTicks,
+                lastThrallTick))
+        {
+            return false;
+        }
+
+        ThrallType desiredType = config.thrallStyle() != null
+                ? config.thrallStyle().getThrallType()
+                : ThrallType.RANGED;
+        Rs2Thrall targetThrall = VardorvisPlugin.resolveBestThrall(
+                desiredType,
+                client.getBoostedSkillLevel(Skill.MAGIC),
+                client.getBoostedSkillLevel(Skill.PRAYER),
+                plugin.thrallRuneChecker
+        );
+        if (targetThrall == null)
+        {
+            return false;
+        }
+        int componentId = VardorvisPlugin.thrallToComponentId(targetThrall);
+        if (componentId == -1)
+        {
+            return false;
+        }
+
+        HumanizationProfile profile = resolveProfile(config);
+        if (thrallDriftReadyTick < 0)
+        {
+            thrallDriftReadyTick = totalTicks + humanizer.rollThrallRecastDriftTicks(profile);
+        }
+        if (totalTicks < thrallDriftReadyTick)
+        {
+            return false;
+        }
+
+        humanizedInput.scheduleSpellCast(
+                client,
+                plugin.getClientThread(),
+                config,
+                humanizer,
+                componentId,
+                targetThrall.getName(),
+                humanizer.sampleCombatActionDelayMs(profile),
+                combatGuard);
+        lastThrallTick = totalTicks;
+        thrallDriftReadyTick = -1;
+        return true;
     }
 
     private boolean tryDrinkCombatOrStaminaOrDressing(
@@ -922,9 +1820,14 @@ public final class VardorvisFightAutomation
             Item[] invItems,
             int currentHp,
             boolean inActiveFight,
-            int totalTicks)
+            int totalTicks,
+            int eatThreshold,
+            int reboostThreshold,
+            int staminaThreshold,
+            BooleanSupplier combatGuard)
     {
-        ItemSlot combatSlot = findBestCombatPotionSlot(invItems);
+        HumanizationProfile profile = resolveProfile(config);
+        ItemSlot combatSlot = selectCombatPotionSlot(client, invItems, profile);
         if (combatSlot != null)
         {
             boolean isDivine = DIVINE_COMBAT_POTION_IDS.contains(combatSlot.getItemId());
@@ -935,14 +1838,15 @@ public final class VardorvisFightAutomation
                     config.autoDrinkCombatPotion(),
                     isDivine,
                     currentHp,
-                    config.eatHpThreshold(),
+                    eatThreshold,
                     boostedStr,
                     realStr,
-                    config.combatReboostThreshold(),
+                    reboostThreshold,
                     divineTime,
                     inActiveFight))
             {
-                if (invokeItemAction(client, clientInvoker, combatSlot.getSlot(), combatSlot.getItemId(), "Drink", 2))
+                if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                        combatSlot.getSlot(), combatSlot.getItemId(), "Drink", 2, false, false, totalTicks, combatGuard))
                 {
                     return true;
                 }
@@ -951,10 +1855,11 @@ public final class VardorvisFightAutomation
 
         int runPct = client.getEnergy() / 100;
         boolean staminaActive = client.getVarbitValue(VarbitID.STAMINA_ACTIVE) != 0;
-        if (shouldDrinkStamina(config.autoDrinkStamina(), runPct, config.staminaEnergyThreshold(), staminaActive))
+        if (shouldDrinkStamina(config.autoDrinkStamina(), runPct, staminaThreshold, staminaActive))
         {
-            ItemSlot stamSlot = findBestStaminaPotionSlot(invItems);
-            if (stamSlot != null && invokeItemAction(client, clientInvoker, stamSlot.getSlot(), stamSlot.getItemId(), "Drink", 2))
+            ItemSlot stamSlot = selectStaminaPotionSlot(client, invItems, profile);
+            if (stamSlot != null && invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                    stamSlot.getSlot(), stamSlot.getItemId(), "Drink", 2, false, false, totalTicks, combatGuard))
             {
                 return true;
             }
@@ -963,7 +1868,8 @@ public final class VardorvisFightAutomation
         if (inActiveFight && plugin.getBleedTicksRemaining() >= 6)
         {
             ItemSlot dressing = findBestHaemostaticSlot(invItems);
-            if (dressing != null && invokeItemAction(client, clientInvoker, dressing.getSlot(), dressing.getItemId(), "Use", 2))
+            if (dressing != null && invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                    dressing.getSlot(), dressing.getItemId(), "Use", 2, false, false, totalTicks, combatGuard))
             {
                 return true;
             }
@@ -972,17 +1878,19 @@ public final class VardorvisFightAutomation
         return false;
     }
 
-    private void tryCastDeathCharge(
+    private boolean tryCastDeathCharge(
             Client client,
             VardorvisConfig config,
             VardorvisPlugin plugin,
             HelperClientInvoker clientInvoker,
             NPC boss,
-            int totalTicks)
+            int totalTicks,
+            int deathChargeHpThreshold,
+            BooleanSupplier combatGuard)
     {
         if (!config.autoCastDeathCharge() || boss == null)
         {
-            return;
+            return false;
         }
         ItemContainer equip = client.getItemContainer(InventoryID.WORN);
         ItemContainer inv = client.getItemContainer(InventoryID.INV);
@@ -998,7 +1906,7 @@ public final class VardorvisFightAutomation
                 boss.isDead(),
                 plugin.isStrangleActive(),
                 plugin.getEstimatedHp(),
-                config.deathChargeHpThreshold(),
+                deathChargeHpThreshold,
                 client.getVarbitValue(VarbitID.SPELLBOOK),
                 activeOrCooldown,
                 client.getBoostedSkillLevel(Skill.MAGIC),
@@ -1006,26 +1914,54 @@ public final class VardorvisFightAutomation
                 totalTicks,
                 lastDeathChargeTick))
         {
-            return;
+            return false;
+        }
+
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            if (deathChargeDriftReadyTick < 0)
+            {
+                deathChargeDriftReadyTick = totalTicks + humanizer.rollDeathChargeDriftTicks(profile);
+            }
+            if (totalTicks < deathChargeDriftReadyTick)
+            {
+                return false;
+            }
+            humanizedInput.scheduleSpellCast(
+                    client,
+                    plugin.getClientThread(),
+                    config,
+                    humanizer,
+                    InterfaceID.MagicSpellbook.DEATH_CHARGE,
+                    "Death Charge",
+                    humanizer.sampleCombatActionDelayMs(profile),
+                    combatGuard);
+            lastDeathChargeTick = totalTicks;
+            deathChargeDriftReadyTick = -1;
+            return true;
         }
 
         if (clientInvoker.invokeSpellWidget(client, InterfaceID.MagicSpellbook.DEATH_CHARGE, "Death Charge"))
         {
             lastDeathChargeTick = totalTicks;
+            return true;
         }
+        return false;
     }
 
-    private void tryActivateSpecialAttack(
+    private boolean tryActivateSpecialAttack(
             Client client,
             VardorvisConfig config,
             VardorvisPlugin plugin,
             HelperClientInvoker clientInvoker,
             NPC boss,
-            int totalTicks)
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
         if (!config.autoSpecialAttack() || boss == null)
         {
-            return;
+            return false;
         }
         int specEnergyRaw = client.getVarpValue(VarPlayerID.SA_ENERGY);
         boolean specActive = client.getVarpValue(VarPlayerID.SA_ATTACK) == 1;
@@ -1044,21 +1980,50 @@ public final class VardorvisFightAutomation
                 totalTicks,
                 lastSpecToggleTick))
         {
-            return;
+            return false;
         }
 
         int specOrbId = resolveSpecOrbComponentId(client);
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            if (specDriftReadyTick < 0)
+            {
+                specDriftReadyTick = totalTicks + humanizer.rollSpecActivationDriftTicks(profile);
+            }
+            if (totalTicks < specDriftReadyTick)
+            {
+                return false;
+            }
+            humanizedInput.scheduleOrbClick(
+                    client,
+                    plugin.getClientThread(),
+                    specOrbId,
+                    1,
+                    "Use",
+                    "<col=00ff00>Special Attack</col>",
+                    humanizer.sampleCombatActionDelayMs(profile),
+                    combatGuard);
+            lastSpecToggleTick = totalTicks;
+            specDriftReadyTick = -1;
+            return true;
+        }
         if (clientInvoker.invokeWidgetOp(client, specOrbId, 1, "Use", "<col=00ff00>Special Attack</col>"))
         {
             lastSpecToggleTick = totalTicks;
+            return true;
         }
+        return false;
     }
 
     private WorldPoint pickAndWalkFirstClickableTile(
             Client client,
+            VardorvisConfig config,
             VardorvisPlugin plugin,
             List<WorldPoint> candidates,
-            int totalTicks)
+            int totalTicks,
+            boolean urgent,
+            BooleanSupplier combatGuard)
     {
         if (candidates == null || candidates.isEmpty())
         {
@@ -1066,7 +2031,7 @@ public final class VardorvisFightAutomation
         }
         for (WorldPoint tile : candidates)
         {
-            if (tryWalkToTemplateTile(client, plugin, tile, totalTicks))
+            if (tryWalkToTemplateTile(client, config, plugin, tile, totalTicks, urgent, combatGuard))
             {
                 return tile;
             }
@@ -1076,9 +2041,12 @@ public final class VardorvisFightAutomation
 
     private boolean tryWalkToTemplateTile(
             Client client,
+            VardorvisConfig config,
             VardorvisPlugin plugin,
             WorldPoint templateTile,
-            int totalTicks)
+            int totalTicks,
+            boolean urgent,
+            BooleanSupplier combatGuard)
     {
         if (templateTile == null)
         {
@@ -1108,6 +2076,20 @@ public final class VardorvisFightAutomation
             }
         }
 
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            int delayMs = urgent
+                    ? humanizer.sampleDodgeDelayMs(profile, true)
+                    : humanizer.sampleCombatActionDelayMs(profile);
+            boolean doubleClick = urgent && humanizer.shouldDoubleClickDodge(profile);
+            humanizedInput.scheduleWalkTile(
+                    client, plugin.getClientThread(), plugin, templateTile, humanizer, profile,
+                    delayMs, urgent, doubleClick, combatGuard);
+            lastMoveTick = totalTicks;
+            return true;
+        }
+
         Rectangle clickBounds = new Rectangle(Math.max(1, canvasPt.getX() - 2), Math.max(1, canvasPt.getY() - 2), 4, 4);
         NewMenuEntry entry = new NewMenuEntry()
                 .param0(canvasPt.getX())
@@ -1122,7 +2104,13 @@ public final class VardorvisFightAutomation
         return true;
     }
 
-    private boolean tryAttackVardorvis(Client client, NPC boss, int totalTicks)
+    private boolean tryAttackVardorvis(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            NPC boss,
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
         if (client == null || boss == null || boss.isDead())
         {
@@ -1144,6 +2132,23 @@ public final class VardorvisFightAutomation
         {
             return false;
         }
+
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            humanizedInput.scheduleNpcAttack(
+                    client,
+                    plugin.getClientThread(),
+                    boss,
+                    humanizer,
+                    profile,
+                    humanizer.sampleCombatActionDelayMs(profile),
+                    humanizer.shouldDoubleClickAttack(profile),
+                    combatGuard);
+            lastAttackTick = totalTicks;
+            return true;
+        }
+
         Rectangle bounds = resolveNpcClickBounds(boss);
         int worldViewId = boss.getWorldView() != null ? boss.getWorldView().getId() : WorldView.TOPLEVEL;
         String targetName = boss.getName() != null ? boss.getName() : "Vardorvis";
@@ -1184,7 +2189,8 @@ public final class VardorvisFightAutomation
             VardorvisPlugin plugin,
             ItemManager itemManager,
             Item[] invItems,
-            int emptySlots)
+            int emptySlots,
+            HumanizationProfile profile)
     {
         WorldView wv = client.getTopLevelWorldView();
         if (wv == null)
@@ -1262,7 +2268,7 @@ public final class VardorvisFightAutomation
                     long totalValue = unitPrice * qty;
                     GroundLootCandidate candidate = new GroundLootCandidate(
                             item, lp, name, alwaysLoot, totalValue, stackableInInv);
-                    if (isBetterLoot(candidate, best))
+                    if (isBetterLoot(candidate, best, humanizer, profile))
                     {
                         best = candidate;
                     }
@@ -1272,7 +2278,11 @@ public final class VardorvisFightAutomation
         return best;
     }
 
-    private static boolean isBetterLoot(GroundLootCandidate a, GroundLootCandidate b)
+    private static boolean isBetterLoot(
+            GroundLootCandidate a,
+            GroundLootCandidate b,
+            VardorvisHumanizer humanizer,
+            HumanizationProfile profile)
     {
         if (b == null)
         {
@@ -1282,10 +2292,26 @@ public final class VardorvisFightAutomation
         {
             return a.isAlwaysLoot();
         }
+        long diff = Math.abs(a.getTotalValue() - b.getTotalValue());
+        long maxVal = Math.max(a.getTotalValue(), b.getTotalValue());
+        if (!a.isAlwaysLoot()
+                && maxVal > 0
+                && diff <= Math.round(maxVal * 0.15)
+                && humanizer != null
+                && humanizer.shouldTieBreakLootCandidate(profile))
+        {
+            return true;
+        }
         return a.getTotalValue() > b.getTotalValue();
     }
 
-    private boolean tryLootGroundItem(Client client, GroundLootCandidate loot, int totalTicks)
+    private boolean tryLootGroundItem(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            GroundLootCandidate loot,
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
         LocalPoint lp = loot.getLocalPoint();
         WorldView wv = client.getTopLevelWorldView();
@@ -1293,6 +2319,21 @@ public final class VardorvisFightAutomation
         {
             return false;
         }
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            humanizedInput.scheduleGroundLoot(
+                    client,
+                    plugin.getClientThread(),
+                    lp,
+                    loot.getTileItem().getId(),
+                    loot.getName(),
+                    humanizer.sampleCombatActionDelayMs(profile),
+                    combatGuard);
+            lastLootTick = totalTicks;
+            return true;
+        }
+
         Rectangle bounds = new Rectangle(1, 1, 10, 10);
         Point pt = canvasPointProjector.apply(client, lp);
         if (pt != null && pt.getX() > 0 && pt.getY() > 0)
@@ -1318,16 +2359,20 @@ public final class VardorvisFightAutomation
 
     private boolean tryDropEmptyVial(
             Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
             HelperClientInvoker clientInvoker,
             Item[] invItems,
-            int totalTicks)
+            int totalTicks,
+            BooleanSupplier combatGuard)
     {
         ItemSlot vialSlot = findEmptyVialSlot(invItems);
         if (vialSlot == null)
         {
             return false;
         }
-        if (invokeItemAction(client, clientInvoker, vialSlot.getSlot(), vialSlot.getItemId(), "Drop", 7))
+        if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
+                vialSlot.getSlot(), vialSlot.getItemId(), "Drop", 7, false, false, totalTicks, combatGuard))
         {
             lastVialDropTick = totalTicks;
             return true;
@@ -1349,11 +2394,224 @@ public final class VardorvisFightAutomation
         {
             return false;
         }
-        if (invokeItemAction(client, clientInvoker, tpSlot.getSlot(), tpSlot.getItemId(), tpSlot.getAction(), 2))
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
         {
-            plugin.disableFullAutomation(reason, false);
+            BooleanSupplier teleportGuard = () -> client.getGameState() == GameState.LOGGED_IN
+                    && HelperPrayerDebouncer.isPlayerAlive(client)
+                    && !scriptPausedSupplier.getAsBoolean();
+            humanizedInput.scheduleInventoryAction(
+                    client,
+                    plugin.getClientThread(),
+                    config,
+                    tpSlot.getSlot(),
+                    tpSlot.getItemId(),
+                    tpSlot.getAction(),
+                    2,
+                    humanizer.sampleEmergencyTeleportDelayMs(profile),
+                    true,
+                    true,
+                    teleportGuard);
+            plugin.disableFullAutomation(reason, false, true);
             lastEmergencyTeleportTick = totalTicks;
             return true;
+        }
+        if (invokeItemAction(client, clientInvoker, tpSlot.getSlot(), tpSlot.getItemId(), tpSlot.getAction(), 2))
+        {
+            plugin.disableFullAutomation(reason, false, false);
+            lastEmergencyTeleportTick = totalTicks;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean invokeInventoryActionDispatch(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            HelperClientInvoker clientInvoker,
+            int slot,
+            int itemId,
+            String option,
+            int defaultIdentifier,
+            boolean urgent,
+            boolean isEscape,
+            int totalTicks,
+            BooleanSupplier activeGuard)
+    {
+        HumanizationProfile profile = resolveProfile(config);
+        if (profile != HumanizationProfile.OFF)
+        {
+            int delayMs = isEscape
+                    ? humanizer.sampleEmergencyTeleportDelayMs(profile)
+                    : (urgent ? humanizer.sampleDodgeDelayMs(profile, true) : humanizer.sampleCombatActionDelayMs(profile));
+            humanizedInput.scheduleInventoryAction(
+                    client,
+                    plugin.getClientThread(),
+                    config,
+                    slot,
+                    itemId,
+                    option,
+                    defaultIdentifier,
+                    delayMs,
+                    urgent,
+                    isEscape,
+                    activeGuard);
+            return true;
+        }
+        return invokeItemAction(client, clientInvoker, slot, itemId, option, defaultIdentifier);
+    }
+
+    private ItemSlot selectHardFoodSlot(Client client, Item[] invItems, int preferredId, HumanizationProfile profile)
+    {
+        if (profile == HumanizationProfile.OFF)
+        {
+            return findBestHardFoodSlot(invItems, preferredId);
+        }
+        Map<Integer, Point> centers = VardorvisHumanizedInput.snapshotInventorySlotCenters(client);
+        return humanizer.selectFoodSlot(
+                invItems, preferredId, HARD_FOOD_PRIORITY_IDS, centers, humanizedInput.getCursorPosition(), profile);
+    }
+
+    private ItemSlot selectKarambwanSlot(Client client, Item[] invItems, HumanizationProfile profile)
+    {
+        if (profile == HumanizationProfile.OFF)
+        {
+            return findKarambwanSlot(invItems);
+        }
+        Map<Integer, Point> centers = VardorvisHumanizedInput.snapshotInventorySlotCenters(client);
+        return humanizer.selectFoodSlot(
+                invItems, -1, KARAMBWAN_IDS, centers, humanizedInput.getCursorPosition(), profile);
+    }
+
+    private ItemSlot selectCombatPotionSlot(Client client, Item[] invItems, HumanizationProfile profile)
+    {
+        if (profile == HumanizationProfile.OFF)
+        {
+            return findBestCombatPotionSlot(invItems);
+        }
+        Map<Integer, Point> centers = VardorvisHumanizedInput.snapshotInventorySlotCenters(client);
+        return humanizer.selectPotionSlot(
+                invItems, COMBAT_POTION_PRIORITY_IDS, centers, humanizedInput.getCursorPosition(), profile);
+    }
+
+    private ItemSlot selectStaminaPotionSlot(Client client, Item[] invItems, HumanizationProfile profile)
+    {
+        if (profile == HumanizationProfile.OFF)
+        {
+            return findBestStaminaPotionSlot(invItems);
+        }
+        Map<Integer, Point> centers = VardorvisHumanizedInput.snapshotInventorySlotCenters(client);
+        return humanizer.selectPotionSlot(
+                invItems, STAMINA_POTION_PRIORITY_IDS, centers, humanizedInput.getCursorPosition(), profile);
+    }
+
+    private VardorvisPlugin.PrayerPotionSlot selectPrayerPotionSlot(
+            Client client,
+            Item[] invItems,
+            HumanizationProfile profile)
+    {
+        if (profile == HumanizationProfile.OFF)
+        {
+            return VardorvisPlugin.findBestPrayerPotionSlot(invItems);
+        }
+        Map<Integer, Point> centers = VardorvisHumanizedInput.snapshotInventorySlotCenters(client);
+        ItemSlot slot = humanizer.selectPotionSlot(
+                invItems, VardorvisPlugin.PRAYER_RESTORE_POTION_PRIORITY_IDS, centers, humanizedInput.getCursorPosition(), profile);
+        return slot != null ? new VardorvisPlugin.PrayerPotionSlot(slot.getSlot(), slot.getItemId()) : null;
+    }
+
+    private void scheduleAnticipatoryHover(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            NPC boss,
+            Item[] invItems,
+            int currentHp,
+            int eatThreshold,
+            BooleanSupplier combatGuard)
+    {
+        HumanizationProfile profile = resolveProfile(config);
+        int delay = humanizer.sampleLogNormalMs(90, 260, 1.0);
+        int currentTab = client.getVarcIntValue(net.runelite.api.gameval.VarClientID.TOPLEVEL_PANEL);
+
+        if (currentHp <= eatThreshold + 12 && currentTab == net.runelite.client.plugins.microbot.globval.enums.InterfaceTab.INVENTORY.getVarcIntIndex())
+        {
+            int preferredId = config.foodType() != null ? config.foodType().getItemId() : -1;
+            ItemSlot food = selectHardFoodSlot(client, invItems, preferredId, profile);
+            if (food != null)
+            {
+                humanizedInput.scheduleHover(client, plugin.getClientThread(), () -> {
+                    Widget invContainer = client.getWidget(InterfaceID.Inventory.ITEMS);
+                    if (invContainer == null || invContainer.isHidden())
+                    {
+                        return null;
+                    }
+                    Widget[] children = invContainer.getDynamicChildren();
+                    if (children != null && food.getSlot() < children.length && children[food.getSlot()] != null)
+                    {
+                        return children[food.getSlot()].getBounds();
+                    }
+                    return null;
+                }, humanizer, profile, delay, combatGuard);
+                return;
+            }
+        }
+
+        if (!plugin.getHeadNpcs().isEmpty()
+                && currentTab == net.runelite.client.plugins.microbot.globval.enums.InterfaceTab.PRAYER.getVarcIntIndex())
+        {
+            humanizedInput.scheduleHover(client, plugin.getClientThread(), () -> {
+                Widget w = client.getWidget(Rs2PrayerEnum.PROTECT_RANGE.getIndex());
+                return (w != null && !w.isHidden()) ? w.getBounds() : null;
+            }, humanizer, profile, delay, combatGuard);
+            return;
+        }
+
+        if (boss != null && !boss.isDead())
+        {
+            humanizedInput.scheduleHover(client, plugin.getClientThread(), () ->
+                    !boss.isDead() ? resolveNpcClickBounds(boss) : null, humanizer, profile, delay, combatGuard);
+        }
+    }
+
+    private static boolean isPlayerOnFreshTendril(VardorvisPlugin plugin, WorldPoint playerTemplate)
+    {
+        if (plugin == null || playerTemplate == null)
+        {
+            return false;
+        }
+        for (VardorvisPlugin.TrackedAxe axe : plugin.getTrackedAxes().values())
+        {
+            if (axe != null && !axe.isMoving() && axe.getTicksAlive() <= 1)
+            {
+                VardorvisArenaSolver.AxeSnapshot snap = axe.toSnapshot();
+                if (VardorvisArenaSolver.getFootprintTiles(snap.getSwTile(), snap.getSize()).contains(playerTemplate))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isPlayerOnMovingOrOlderAxe(VardorvisPlugin plugin, WorldPoint playerTemplate)
+    {
+        if (plugin == null || playerTemplate == null)
+        {
+            return false;
+        }
+        for (VardorvisPlugin.TrackedAxe axe : plugin.getTrackedAxes().values())
+        {
+            if (axe != null && (axe.isMoving() || axe.getTicksAlive() >= 2))
+            {
+                VardorvisArenaSolver.AxeSnapshot snap = axe.toSnapshot();
+                if (VardorvisArenaSolver.getFootprintTiles(snap.getSwTile(), snap.getSize()).contains(playerTemplate)
+                        || VardorvisArenaSolver.projectAxePathTiles(snap).contains(playerTemplate))
+                {
+                    return true;
+                }
+            }
         }
         return false;
     }

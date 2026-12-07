@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 /**
@@ -481,6 +482,45 @@ public final class VardorvisArenaSolver
             boolean isAwakened,
             int maxResults)
     {
+        return findCombatSafeTiles(
+                playerTemplate,
+                bossSwTemplate,
+                bossSize,
+                weaponRange,
+                spikeDangerTiles,
+                axeCurrentTiles,
+                axeImminentTiles,
+                axePathTiles,
+                walkableArenaTiles,
+                isAwakened,
+                maxResults,
+                null,
+                0,
+                0,
+                null
+        );
+    }
+
+    /**
+     * Overload supporting humanization anchor-side bias and weighted top-band safe-tile sampling.
+     */
+    public static List<WorldPoint> findCombatSafeTiles(
+            WorldPoint playerTemplate,
+            WorldPoint bossSwTemplate,
+            int bossSize,
+            int weaponRange,
+            Set<WorldPoint> spikeDangerTiles,
+            Set<WorldPoint> axeCurrentTiles,
+            Set<WorldPoint> axeImminentTiles,
+            Set<WorldPoint> axePathTiles,
+            Set<WorldPoint> walkableArenaTiles,
+            boolean isAwakened,
+            int maxResults,
+            VardorvisHumanizer.ArenaSide anchorSide,
+            int anchorBias,
+            int scoreBandMargin,
+            Random random)
+    {
         if (playerTemplate == null || maxResults <= 0)
         {
             return Collections.emptyList();
@@ -567,8 +607,67 @@ public final class VardorvisArenaSolver
                         effectiveBossSize,
                         weaponRange,
                         immediateHazards,
-                        isAwakened))
+                        isAwakened,
+                        anchorSide,
+                        anchorBias))
                 .thenComparingInt(tile -> chebyshevDistance(playerTemplate, tile)));
+
+        if (scoreBandMargin > 0 && random != null && pool.size() > 1)
+        {
+            int bestScore = scoreCombatSafeTile(
+                    pool.get(0),
+                    playerTemplate,
+                    bossSwTemplate,
+                    effectiveBossSize,
+                    weaponRange,
+                    immediateHazards,
+                    isAwakened,
+                    anchorSide,
+                    anchorBias);
+            int limit = Math.min(4, pool.size());
+            List<Integer> bandWeights = new ArrayList<>(limit);
+            int totalWeight = 0;
+            for (int i = 0; i < limit; i++)
+            {
+                int s = scoreCombatSafeTile(
+                        pool.get(i),
+                        playerTemplate,
+                        bossSwTemplate,
+                        effectiveBossSize,
+                        weaponRange,
+                        immediateHazards,
+                        isAwakened,
+                        anchorSide,
+                        anchorBias);
+                if (s - bestScore > scoreBandMargin)
+                {
+                    break;
+                }
+                int w = Math.max(1, (scoreBandMargin + 4) - (s - bestScore));
+                bandWeights.add(w);
+                totalWeight += w;
+            }
+            if (bandWeights.size() > 1 && totalWeight > 0)
+            {
+                int roll = random.nextInt(totalWeight);
+                int acc = 0;
+                int chosenIdx = 0;
+                for (int i = 0; i < bandWeights.size(); i++)
+                {
+                    acc += bandWeights.get(i);
+                    if (roll < acc)
+                    {
+                        chosenIdx = i;
+                        break;
+                    }
+                }
+                if (chosenIdx > 0)
+                {
+                    WorldPoint promoted = pool.remove(chosenIdx);
+                    pool.add(0, promoted);
+                }
+            }
+        }
 
         return pool.size() > maxResults ? new ArrayList<>(pool.subList(0, maxResults)) : pool;
     }
@@ -580,7 +679,9 @@ public final class VardorvisArenaSolver
             int bossSize,
             int weaponRange,
             Set<WorldPoint> immediateHazards,
-            boolean isAwakened)
+            boolean isAwakened,
+            VardorvisHumanizer.ArenaSide anchorSide,
+            int anchorBias)
     {
         int dist = chebyshevDistance(playerTemplate, tile);
         int score = dist * 12;
@@ -614,11 +715,36 @@ public final class VardorvisArenaSolver
                 score -= 8;
             }
         }
+        if (anchorSide != null && anchorBias > 0 && isOnArenaSide(tile, anchorSide))
+        {
+            score -= anchorBias;
+        }
         if (!isStepPathClear(playerTemplate, tile, immediateHazards))
         {
             score += 20;
         }
         return score;
+    }
+
+    public static boolean isOnArenaSide(WorldPoint tile, VardorvisHumanizer.ArenaSide side)
+    {
+        if (tile == null || side == null)
+        {
+            return false;
+        }
+        switch (side)
+        {
+            case NORTH:
+                return tile.getY() >= ARENA_CENTER.getY() + 1;
+            case SOUTH:
+                return tile.getY() <= ARENA_CENTER.getY() - 1;
+            case EAST:
+                return tile.getX() >= ARENA_CENTER.getX() + 1;
+            case WEST:
+                return tile.getX() <= ARENA_CENTER.getX() - 1;
+            default:
+                return false;
+        }
     }
 
     /**

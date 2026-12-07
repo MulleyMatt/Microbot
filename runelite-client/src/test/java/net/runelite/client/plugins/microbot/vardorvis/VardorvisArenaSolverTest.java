@@ -4,8 +4,10 @@ import net.runelite.api.coords.WorldPoint;
 import org.junit.Test;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -212,5 +214,44 @@ public class VardorvisArenaSolverTest
         blockingHazards.add(new WorldPoint(1129, 3417, 0));
         assertFalse(VardorvisArenaSolver.hasSafeMeleeApproach(
                 farPlayer, bossSw, 2, 1, blockingHazards, walkable));
+    }
+
+    @Test
+    public void testAnchorBiasAndTopBandSafeSamplingNeverPicksHazards()
+    {
+        WorldPoint player = new WorldPoint(1129, 3418, 0);
+        WorldPoint bossSw = new WorldPoint(1128, 3418, 0);
+        Set<WorldPoint> walkable = VardorvisArenaSolver.getDefaultWalkableArenaTiles();
+        Set<WorldPoint> spikes = new HashSet<>();
+        spikes.add(player);
+        spikes.add(new WorldPoint(1127, 3418, 0));
+
+        // East anchor should select an East-side tile
+        List<WorldPoint> eastCandidates = VardorvisArenaSolver.findCombatSafeTiles(
+                player, bossSw, 2, 1, spikes,
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                walkable, false, 5,
+                VardorvisHumanizer.ArenaSide.EAST, 24, 0, null);
+        assertFalse(eastCandidates.isEmpty());
+        assertTrue(eastCandidates.get(0).getX() >= VardorvisArenaSolver.ARENA_CENTER.getX());
+
+        // Top-band sampling introduces safe variety over repeated samples without ever picking spikes or boss tiles
+        Set<WorldPoint> sampledFirst = new HashSet<>();
+        Random rng = new Random(42L);
+        Set<WorldPoint> bossTiles = VardorvisArenaSolver.getFootprintTiles(bossSw, 2);
+        for (int i = 0; i < 40; i++)
+        {
+            List<WorldPoint> sampled = VardorvisArenaSolver.findCombatSafeTiles(
+                    player, bossSw, 2, 1, spikes,
+                    Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                    walkable, false, 5,
+                    VardorvisHumanizer.ArenaSide.EAST, 8, 18, rng);
+            assertFalse(sampled.isEmpty());
+            WorldPoint first = sampled.get(0);
+            assertFalse(spikes.contains(first));
+            assertFalse(bossTiles.contains(first));
+            sampledFirst.add(first);
+        }
+        assertTrue("Expected top-band sampling to pick more than 1 distinct safe tile", sampledFirst.size() > 1);
     }
 }

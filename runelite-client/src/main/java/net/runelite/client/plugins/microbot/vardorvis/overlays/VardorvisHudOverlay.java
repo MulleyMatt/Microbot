@@ -6,6 +6,7 @@ import net.runelite.api.Skill;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisBankInterface;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisConfig;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisGrandExchangeInterface;
+import net.runelite.client.plugins.microbot.vardorvis.VardorvisHumanizer;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisPlugin;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisSupplyCalculator;
 import net.runelite.client.plugins.microbot.vardorvis.VardorvisVariant;
@@ -113,6 +114,7 @@ public class VardorvisHudOverlay extends OverlayPanel
                         .right(autoStatus)
                         .rightColor(resolveAutoFightColor(autoStatus))
                         .build());
+                addHumanizerStatusLine();
             }
 
             if (config.showKillTimer() && !"--:--".equals(plugin.getFormattedFightDuration()))
@@ -190,6 +192,7 @@ public class VardorvisHudOverlay extends OverlayPanel
                     .right(autoStatus)
                     .rightColor(resolveAutoFightColor(autoStatus))
                     .build());
+            addHumanizerStatusLine();
         }
 
         int prayerPts = client.getBoostedSkillLevel(Skill.PRAYER);
@@ -199,6 +202,30 @@ public class VardorvisHudOverlay extends OverlayPanel
                 .left("Micro-Assists:")
                 .right(buildMicroAssistStatus(prayerPts))
                 .rightColor(lowPrayer ? Color.ORANGE : new Color(160, 220, 255))
+                .build());
+    }
+
+    private void addHumanizerStatusLine()
+    {
+        VardorvisConfig.HumanizationProfile profile = config.humanizationProfile();
+        String text;
+        Color color;
+        if (profile == null || profile == VardorvisConfig.HumanizationProfile.OFF)
+        {
+            text = "Off (Instant)";
+            color = Color.LIGHT_GRAY;
+        }
+        else
+        {
+            VardorvisHumanizer humanizer = plugin.getFightAutomation().getHumanizer();
+            double speed = humanizer.getCombinedSpeedMultiplier(profile);
+            text = String.format("%s (%.2fx)", profile.getDisplayName(), speed);
+            color = new Color(160, 235, 200);
+        }
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Humanizer:")
+                .right(text)
+                .rightColor(color)
                 .build());
     }
 

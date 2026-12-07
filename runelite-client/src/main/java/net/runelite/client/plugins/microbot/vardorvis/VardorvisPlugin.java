@@ -433,6 +433,9 @@ public class VardorvisPlugin extends Plugin
 
     private volatile boolean automationStoppedOverride;
     private boolean automationEngagedInArena;
+    private int lazyRevertUntilTick = -1;
+    private Prayer lazyRevertPrayer;
+    private int telegraphReadyTick = -1;
 
     private final HotkeyListener stopAutomationHotkeyListener = new HotkeyListener(
             () -> config != null ? config.stopAutomationKeybind() : Keybind.NOT_SET)
@@ -459,6 +462,11 @@ public class VardorvisPlugin extends Plugin
         return fightAutomation;
     }
 
+    ClientThread getClientThread()
+    {
+        return clientThread;
+    }
+
     HotkeyListener getStopAutomationHotkeyListener()
     {
         return stopAutomationHotkeyListener;
@@ -476,10 +484,15 @@ public class VardorvisPlugin extends Plugin
 
     public void disableFullAutomation(String reason, boolean clearPendingMenu)
     {
+        disableFullAutomation(reason, clearPendingMenu, false);
+    }
+
+    public void disableFullAutomation(String reason, boolean clearPendingMenu, boolean preserveEscapeTeleport)
+    {
         boolean wasActive = isFullAutomationActive();
         automationStoppedOverride = true;
         automationEngagedInArena = false;
-        fightAutomation.reset();
+        fightAutomation.reset(preserveEscapeTeleport);
         String label = (reason != null && !reason.isEmpty()) ? "Stopped (" + reason + ")" : "Stopped";
         fightAutomation.setStatusLabel(label);
         if (clearPendingMenu)
@@ -539,6 +552,7 @@ public class VardorvisPlugin extends Plugin
     protected void shutDown()
     {
         reset();
+        fightAutomation.shutdown();
         if (keyManager != null)
         {
             keyManager.unregisterKeyListener(stopAutomationHotkeyListener);
@@ -590,6 +604,9 @@ public class VardorvisPlugin extends Plugin
         lastWalkableArenaTiles = VardorvisArenaSolver.getDefaultWalkableArenaTiles();
         automationStoppedOverride = false;
         automationEngagedInArena = false;
+        lazyRevertUntilTick = -1;
+        lazyRevertPrayer = null;
+        telegraphReadyTick = -1;
         prayerDebouncer.reset();
         fightAutomation.reset();
     }
@@ -615,6 +632,9 @@ public class VardorvisPlugin extends Plugin
         playerInHazardDanger = false;
         headGazeTelegraphPrayer = null;
         headGazeTelegraphTicks = 0;
+        lazyRevertUntilTick = -1;
+        lazyRevertPrayer = null;
+        telegraphReadyTick = -1;
         fightStartInstant = null;
         prayerDebouncer.reset();
         fightAutomation.resetFightOnly();
@@ -836,6 +856,8 @@ public class VardorvisPlugin extends Plugin
             headProjectiles.add(new TrackedHeadProjectile(p, required, totalTicks));
             headGazeTelegraphPrayer = null;
             headGazeTelegraphTicks = 0;
+            telegraphReadyTick = -1;
+            lazyRevertPrayer = null;
             triggerMechanicSoundAlert();
             handleAutoPrayers();
         }
@@ -889,7 +911,17 @@ public class VardorvisPlugin extends Plugin
                 headGazeTelegraphTicks = 2;
             }
             triggerMechanicSoundAlert();
-            handleAutoPrayers();
+            if (isFullAutomationActive()
+                    && config != null
+                    && config.humanizationProfile() != VardorvisConfig.HumanizationProfile.OFF
+                    && fightAutomation.getHumanizer().shouldWaitOneTickOnTelegraph(config.humanizationProfile(), variant))
+            {
+                telegraphReadyTick = totalTicks + 1;
+            }
+            else
+            {
+                handleAutoPrayers();
+            }
         }
         else if (clean.contains("awakened"))
         {
@@ -970,8 +1002,14 @@ public class VardorvisPlugin extends Plugin
         if (inActiveFight)
         {
             handleAutoPrayers();
-            handleAutoDrinkPrayerPotion();
-            handleAutoThrall();
+            boolean delegatedToHumanizedAuto = isFullAutomationActive()
+                    && config != null
+                    && config.humanizationProfile() != VardorvisConfig.HumanizationProfile.OFF;
+            if (!delegatedToHumanizedAuto)
+            {
+                handleAutoDrinkPrayerPotion();
+                handleAutoThrall();
+            }
             checkLowPrayerAlert();
             if (isFullAutomationActive())
             {
@@ -1060,13 +1098,19 @@ public class VardorvisPlugin extends Plugin
             lastKillDuration = Duration.between(fightStartInstant, Instant.now());
         }
         boolean anyPrayerActive = isAnyOverheadOrMeleePrayerActive();
+        boolean deferPrayerDisable = isFullAutomationActive()
+                && config != null
+                && config.humanizationProfile() != VardorvisConfig.HumanizationProfile.OFF;
         resetFightOnly();
-        fightAutomation.onBossDefeated(totalTicks);
+        fightAutomation.onBossDefeated(totalTicks, config);
         if (anyPrayerActive)
         {
             postKillPrayerReminder = true;
         }
-        handlePostKillPrayerDisable();
+        if (!deferPrayerDisable)
+        {
+            handlePostKillPrayerDisable();
+        }
     }
 
     private void pruneAndUpdateHeadProjectiles()
@@ -1095,6 +1139,7 @@ public class VardorvisPlugin extends Plugin
         }
 
         boolean projectileLanded = false;
+        Prayer landedPrayer = null;
         Iterator<TrackedHeadProjectile> it = headProjectiles.iterator();
         while (it.hasNext())
         {
@@ -1102,6 +1147,7 @@ public class VardorvisPlugin extends Plugin
             Projectile p = tracked.getProjectile();
             if (!liveProjectiles.contains(p) || p.getRemainingCycles() <= 0)
             {
+                landedPrayer = tracked.getRequiredPrayer();
                 it.remove();
                 projectileLanded = true;
             }
@@ -1112,6 +1158,18 @@ public class VardorvisPlugin extends Plugin
             attackTicks = 2;
             headGazeTelegraphPrayer = null;
             headGazeTelegraphTicks = 0;
+            telegraphReadyTick = -1;
+            if (headProjectiles.isEmpty()
+                    && landedPrayer != null
+                    && isFullAutomationActive()
+                    && config != null
+                    && config.humanizationProfile() != VardorvisConfig.HumanizationProfile.OFF
+                    && fightAutomation.getHumanizer().shouldLazyRevertHeadGaze(
+                            config.humanizationProfile(), variant, attackTicks))
+            {
+                lazyRevertUntilTick = totalTicks + 1;
+                lazyRevertPrayer = landedPrayer;
+            }
         }
     }
 
@@ -1471,16 +1529,58 @@ public class VardorvisPlugin extends Plugin
 
         int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
         boolean autoFight = isFullAutomationActive();
+        boolean humanizedAuto = autoFight && config.humanizationProfile() != VardorvisConfig.HumanizationProfile.OFF;
+        java.util.function.BooleanSupplier combatGuard = () -> client.getGameState() == GameState.LOGGED_IN
+                && HelperPrayerDebouncer.isPlayerAlive(client)
+                && isFullAutomationActive()
+                && inActiveFight;
 
         if (config.autoSwitchPrayers() || autoFight)
         {
             Prayer targetOverhead = getRequiredOverheadPrayer();
+            if (humanizedAuto)
+            {
+                if (headProjectiles.isEmpty() && headGazeTelegraphPrayer != null && totalTicks < telegraphReadyTick)
+                {
+                    targetOverhead = Prayer.PROTECT_FROM_MELEE;
+                }
+                else if (headProjectiles.isEmpty()
+                        && lazyRevertPrayer != null
+                        && totalTicks <= lazyRevertUntilTick
+                        && attackTicks >= 2)
+                {
+                    targetOverhead = lazyRevertPrayer;
+                }
+                else if (totalTicks > lazyRevertUntilTick)
+                {
+                    lazyRevertPrayer = null;
+                }
+            }
             Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
             if (targetRs2Prayer != null
                     && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2Prayer.getLevel())
             {
                 boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, targetRs2Prayer);
-                prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
+                if (humanizedAuto)
+                {
+                    boolean isHeadGaze = targetOverhead == Prayer.PROTECT_FROM_MISSILES
+                            || targetOverhead == Prayer.PROTECT_FROM_MAGIC;
+                    fightAutomation.tryHumanizedPrayerToggle(
+                            client,
+                            clientThread,
+                            config,
+                            targetRs2Prayer,
+                            true,
+                            active,
+                            tick,
+                            isHeadGaze,
+                            variant,
+                            combatGuard);
+                }
+                else
+                {
+                    prayerDebouncer.tryToggle(targetRs2Prayer, true, active, tick);
+                }
             }
         }
 
@@ -1490,7 +1590,24 @@ public class VardorvisPlugin extends Plugin
             if (bestMelee != null && client.getRealSkillLevel(Skill.PRAYER) >= bestMelee.getLevel())
             {
                 boolean active = HelperPrayerDebouncer.isPrayerActive(client, bestMelee);
-                prayerDebouncer.tryToggle(bestMelee, true, active, tick);
+                if (humanizedAuto)
+                {
+                    fightAutomation.tryHumanizedPrayerToggle(
+                            client,
+                            clientThread,
+                            config,
+                            bestMelee,
+                            true,
+                            active,
+                            tick,
+                            false,
+                            variant,
+                            combatGuard);
+                }
+                else
+                {
+                    prayerDebouncer.tryToggle(bestMelee, true, active, tick);
+                }
             }
         }
     }
@@ -1976,6 +2093,10 @@ public class VardorvisPlugin extends Plugin
                 automationEngagedInArena = false;
                 fightAutomation.reset();
             }
+        }
+        else if (VardorvisConfig.KEY_HUMANIZATION_PROFILE.equals(event.getKey()))
+        {
+            fightAutomation.onHumanizationConfigChanged(config);
         }
     }
 }

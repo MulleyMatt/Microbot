@@ -22,6 +22,7 @@ public interface VardorvisConfig extends Config
 {
     String GROUP = "vardorvishelper";
     String KEY_AUTOMATE_FIGHT = "automateFight";
+    String KEY_HUMANIZATION_PROFILE = "humanizationProfile";
 
     @ConfigSection(
             name = "Full Fight Automation",
@@ -88,12 +89,48 @@ public interface VardorvisConfig extends Config
         return new Keybind(KeyEvent.VK_F12, 0);
     }
 
+    @ConfigItem(
+            name = "Humanization Profile",
+            keyName = KEY_HUMANIZATION_PROFILE,
+            description = "Controls natural mouse movement, F-key tab switching, log-normal reaction pacing, fuzzy thresholds, and subtle imperfections during Full Fight Automation",
+            position = 2,
+            section = fullAutomationSection
+    )
+    default HumanizationProfile humanizationProfile()
+    {
+        return HumanizationProfile.BALANCED;
+    }
+
+    @ConfigItem(
+            name = "Camera & Hover Life",
+            keyName = "enableCameraAndHover",
+            description = "Adds anticipatory cursor hovering, subtle between-kill camera nudges, and occasional off-canvas cursor drift during respawn waits",
+            position = 3,
+            section = fullAutomationSection
+    )
+    default boolean enableCameraAndHover()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            name = "Allow Safe Minor Mistakes",
+            keyName = "allowSafeMinorMistakes",
+            description = "When enabled on Normal/Quest mode, occasionally reacts 1 tick late to freshly spawning tendrils while above 75 HP and not bleeding",
+            position = 4,
+            section = fullAutomationSection
+    )
+    default boolean allowSafeMinorMistakes()
+    {
+        return false;
+    }
+
     @Range(min = 20, max = 95)
     @ConfigItem(
             name = "Eat Food Below HP",
             keyName = "eatHpThreshold",
             description = "Eats primary hard food during combat when hitpoints drop to or below this value",
-            position = 2,
+            position = 5,
             section = fullAutomationSection
     )
     default int eatHpThreshold()
@@ -106,7 +143,7 @@ public interface VardorvisConfig extends Config
             name = "Combo-Eat Karambwan Below HP",
             keyName = "comboEatHpThreshold",
             description = "Combo-eats a Cooked Karambwan on the same tick when hitpoints drop to or below this value",
-            position = 3,
+            position = 6,
             section = fullAutomationSection
     )
     default int comboEatHpThreshold()
@@ -119,7 +156,7 @@ public interface VardorvisConfig extends Config
             name = "Heal Between Kills To HP",
             keyName = "betweenKillHealHp",
             description = "Heals with food between kills until hitpoints reach at least this value (capped at max HP - 5)",
-            position = 4,
+            position = 7,
             section = fullAutomationSection
     )
     default int betweenKillHealHp()
@@ -131,7 +168,7 @@ public interface VardorvisConfig extends Config
             name = "Auto-Drink Super Combat Potion",
             keyName = "autoDrinkCombatPotion",
             description = "Automatically drinks Divine super combat or Super combat potions (lowest dose first) when Strength boost fades",
-            position = 5,
+            position = 8,
             section = fullAutomationSection
     )
     default boolean autoDrinkCombatPotion()
@@ -144,7 +181,7 @@ public interface VardorvisConfig extends Config
             name = "Re-Boost Strength Below (+Lvls)",
             keyName = "combatReboostThreshold",
             description = "Re-drinks Super combat when boosted Strength minus base Strength is at or below this bonus",
-            position = 6,
+            position = 9,
             section = fullAutomationSection
     )
     default int combatReboostThreshold()
@@ -156,7 +193,7 @@ public interface VardorvisConfig extends Config
             name = "Auto-Drink Stamina Potion",
             keyName = "autoDrinkStamina",
             description = "Automatically drinks a Stamina potion (lowest dose first) when run energy drops below threshold without Stamina active",
-            position = 7,
+            position = 10,
             section = fullAutomationSection
     )
     default boolean autoDrinkStamina()
@@ -169,7 +206,7 @@ public interface VardorvisConfig extends Config
             name = "Drink Stamina Below Run %",
             keyName = "staminaEnergyThreshold",
             description = "Drinks a Stamina potion when run energy percentage drops below this threshold",
-            position = 8,
+            position = 11,
             section = fullAutomationSection
     )
     default int staminaEnergyThreshold()
@@ -181,7 +218,7 @@ public interface VardorvisConfig extends Config
             name = "Auto-Cast Death Charge",
             keyName = "autoCastDeathCharge",
             description = "Automatically casts Death Charge near the end of each kill when on the Arceuus spellbook with runes",
-            position = 9,
+            position = 12,
             section = fullAutomationSection
     )
     default boolean autoCastDeathCharge()
@@ -194,7 +231,7 @@ public interface VardorvisConfig extends Config
             name = "Death Charge Boss HP Threshold",
             keyName = "deathChargeHpThreshold",
             description = "Casts Death Charge when Vardorvis's estimated HP drops to or below this value",
-            position = 10,
+            position = 13,
             section = fullAutomationSection
     )
     default int deathChargeHpThreshold()
@@ -206,7 +243,7 @@ public interface VardorvisConfig extends Config
             name = "Auto-Use Main Weapon Spec",
             keyName = "autoSpecialAttack",
             description = "Automatically toggles your equipped main weapon's Special Attack when energy and boss HP thresholds are met",
-            position = 11,
+            position = 14,
             section = fullAutomationSection
     )
     default boolean autoSpecialAttack()
@@ -219,7 +256,7 @@ public interface VardorvisConfig extends Config
             name = "Min Spec Energy %",
             keyName = "specialAttackMinEnergy",
             description = "Minimum special attack energy percentage required before activating Special Attack",
-            position = 12,
+            position = 15,
             section = fullAutomationSection
     )
     default int specialAttackMinEnergy()
@@ -232,7 +269,7 @@ public interface VardorvisConfig extends Config
             name = "Use Spec Below Boss HP %",
             keyName = "specialAttackBelowHpPercent",
             description = "Activates Special Attack when Vardorvis's HP percentage is at or below this value (100 = anytime)",
-            position = 13,
+            position = 16,
             section = fullAutomationSection
     )
     default int specialAttackBelowHpPercent()
@@ -244,7 +281,7 @@ public interface VardorvisConfig extends Config
             name = "Auto-Loot Drops & Temple Key",
             keyName = "autoLootDrops",
             description = "Automatically loots Temple key, uniques, clues, and drops meeting the minimum GP value after each kill",
-            position = 14,
+            position = 17,
             section = fullAutomationSection
     )
     default boolean autoLootDrops()
@@ -257,7 +294,7 @@ public interface VardorvisConfig extends Config
             name = "Minimum Loot Value (GP)",
             keyName = "minLootValue",
             description = "Minimum Grand Exchange stack value in GP required to loot standard drops between kills",
-            position = 15,
+            position = 18,
             section = fullAutomationSection
     )
     default int minLootValue()
@@ -269,7 +306,7 @@ public interface VardorvisConfig extends Config
             name = "Drop Empty Vials",
             keyName = "autoDropEmptyVials",
             description = "Automatically drops empty vials between kills or when inventory space is needed",
-            position = 16,
+            position = 19,
             section = fullAutomationSection
     )
     default boolean autoDropEmptyVials()
@@ -281,7 +318,7 @@ public interface VardorvisConfig extends Config
             name = "Emergency Escape / Restock Teleport",
             keyName = "autoEmergencyTeleport",
             description = "Automatically breaks your configured escape teleport when critical HP with no food, or between kills when out of food or prayer",
-            position = 17,
+            position = 20,
             section = fullAutomationSection
     )
     default boolean autoEmergencyTeleport()
@@ -294,7 +331,7 @@ public interface VardorvisConfig extends Config
             name = "Emergency Teleport HP (No Food)",
             keyName = "emergencyTeleportHp",
             description = "Emergency teleports mid-fight when hitpoints drop to or below this value and no food remains",
-            position = 18,
+            position = 21,
             section = fullAutomationSection
     )
     default int emergencyTeleportHp()
@@ -307,7 +344,7 @@ public interface VardorvisConfig extends Config
             name = "Min Food To Start Next Kill",
             keyName = "minFoodForNextKill",
             description = "Restock teleports between kills instead of starting a new kill if carried food is below this count",
-            position = 19,
+            position = 22,
             section = fullAutomationSection
     )
     default int minFoodForNextKill()
@@ -914,6 +951,24 @@ public interface VardorvisConfig extends Config
     // =========================================================================
     // Enums
     // =========================================================================
+
+    @Getter
+    @RequiredArgsConstructor
+    enum HumanizationProfile
+    {
+        OFF("Off (Instant)"),
+        FAST("Fast (Sweaty PvM)"),
+        BALANCED("Balanced"),
+        CAREFUL("Careful (Relaxed)");
+
+        private final String displayName;
+
+        @Override
+        public String toString()
+        {
+            return displayName;
+        }
+    }
 
     @Getter
     @RequiredArgsConstructor

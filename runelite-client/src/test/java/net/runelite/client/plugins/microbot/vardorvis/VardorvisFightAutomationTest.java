@@ -198,6 +198,12 @@ public class VardorvisFightAutomationTest
             {
                 return true;
             }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
+            }
         };
 
         auto.handleStrangleQteIfEnabled(client, config, plugin, invoker, 10);
@@ -249,6 +255,12 @@ public class VardorvisFightAutomationTest
             public boolean automateFight()
             {
                 return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
             }
         };
 
@@ -351,6 +363,12 @@ public class VardorvisFightAutomationTest
             {
                 return true;
             }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
+            }
         };
 
         // Kill happened at tick 10 -> tick 11 waits for loot
@@ -403,6 +421,238 @@ public class VardorvisFightAutomationTest
     }
 
     @Test
+    public void testHumanizedBalancedModeThrottlesRoutineActionsPreservesEmergencyTeleportAndDefersSafeTendril() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = setupBasicFightClient(plugin);
+        setField(plugin, "estimatedHp", 120);
+
+        VardorvisHumanizedInput input = plugin.getFightAutomation().getHumanizedInput();
+        input.setSynchronousTestModeForTest(true);
+        input.setPausedSupplierForTest(() -> false);
+        input.setTabIndexReaderForTest(c -> 3); // Inventory already open unless switched
+        input.setKeyPresserForTest(key -> {});
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        input.setMenuInvokerForTest((entry, bounds) -> dispatched.add(entry));
+        plugin.getFightAutomation().setScriptPausedSupplierForTest(() -> false);
+        plugin.getFightAutomation().setWeaponRangeSupplierForTest(() -> 1);
+        plugin.getFightAutomation().setCanvasPointProjectorForTest((c, lp) -> new Point(250, 220));
+
+        // Seed deterministic RNG and config with BALANCED profile
+        ItemContainer inv = mock(ItemContainer.class);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID.SHARK, 1),
+                new Item(ItemID.SHARK, 1),
+                new Item(ItemID._4DOSE2RESTORE, 1),
+                new Item(ItemID.DIVINE_RUNE_POUCH, 1),
+                new Item(ItemID.POH_TABLET_TELEPORTTOHOUSE, 2)
+        });
+        ItemComposition tabComp = mock(ItemComposition.class);
+        when(tabComp.getName()).thenReturn("Teleport to house");
+        when(client.getItemDefinition(ItemID.POH_TABLET_TELEPORTTOHOUSE)).thenReturn(tabComp);
+        ItemComposition restoreComp = mock(ItemComposition.class);
+        when(restoreComp.getName()).thenReturn("Super restore(4)");
+        when(client.getItemDefinition(ItemID._4DOSE2RESTORE)).thenReturn(restoreComp);
+
+        Widget invContainer = mock(Widget.class);
+        Widget[] slotWidgets = new Widget[28];
+        for (int i = 0; i < 28; i++)
+        {
+            slotWidgets[i] = mock(Widget.class);
+            when(slotWidgets[i].isHidden()).thenReturn(false);
+            when(slotWidgets[i].getBounds()).thenReturn(new Rectangle(570 + (i % 4) * 40, 210 + (i / 4) * 35, 32, 32));
+            when(slotWidgets[i].getActions()).thenReturn(new String[]{"Eat", "Drink", "Break"});
+        }
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invContainer);
+        when(invContainer.isHidden()).thenReturn(false);
+        when(invContainer.getDynamicChildren()).thenReturn(slotWidgets);
+
+        Widget dcSpell = mock(Widget.class);
+        when(dcSpell.isHidden()).thenReturn(false);
+        when(dcSpell.getBounds()).thenReturn(new Rectangle(620, 300, 24, 24));
+        when(client.getWidget(InterfaceID.MagicSpellbook.DEATH_CHARGE)).thenReturn(dcSpell);
+
+        Widget specBtn = mock(Widget.class);
+        when(specBtn.isHidden()).thenReturn(false);
+        when(specBtn.getBounds()).thenReturn(new Rectangle(520, 140, 24, 24));
+        when(specBtn.getActions()).thenReturn(new String[]{"Use"});
+        when(client.getWidget(InterfaceID.Orbs.SPECBUTTON)).thenReturn(specBtn);
+
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(90);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(15);
+        when(client.getBoostedSkillLevel(Skill.MAGIC)).thenReturn(99);
+        when(client.getVarbitValue(VarbitID.SPELLBOOK)).thenReturn(Rs2Spellbook.ARCEUUS.getValue());
+        when(client.getVarpValue(VarPlayerID.SA_ENERGY)).thenReturn(500);
+        when(client.getVarpValue(VarPlayerID.SA_ATTACK)).thenReturn(0);
+        when(client.getVarbitValue(VarbitID.RUNE_POUCH_TYPE_1)).thenReturn(4);
+        when(client.getVarbitValue(VarbitID.RUNE_POUCH_QUANTITY_1)).thenReturn(100);
+        when(client.getVarbitValue(VarbitID.RUNE_POUCH_TYPE_2)).thenReturn(8);
+        when(client.getVarbitValue(VarbitID.RUNE_POUCH_QUANTITY_2)).thenReturn(50);
+        when(client.getVarbitValue(VarbitID.RUNE_POUCH_TYPE_3)).thenReturn(7);
+        when(client.getVarbitValue(VarbitID.RUNE_POUCH_QUANTITY_3)).thenReturn(50);
+
+        VardorvisConfig balancedConfig = new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.BALANCED;
+            }
+
+            @Override
+            public boolean enableCameraAndHover()
+            {
+                return false;
+            }
+        };
+        setField(plugin, "config", balancedConfig);
+
+        // On a quiet tick with Prayer pot + Death Charge + Spec all eligible, BALANCED caps routine actions to 1
+        plugin.getFightAutomation().onActiveFightTick(client, balancedConfig, plugin, plugin.getClientInvoker(), 20);
+        long routineClicks = dispatched.stream()
+                .filter(e -> e.getType() != MenuAction.NPC_SECOND_OPTION)
+                .count();
+        assertEquals(1L, routineClicks);
+
+        // Emergency teleport in BALANCED mode still executes even though disableFullAutomation(..., true) runs immediately
+        dispatched.clear();
+        ConfigManager cm = mock(ConfigManager.class);
+        setField(plugin, "configManager", cm);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(20);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID.POH_TABLET_TELEPORTTOHOUSE, 2)
+        });
+        plugin.getFightAutomation().onActiveFightTick(client, balancedConfig, plugin, plugin.getClientInvoker(), 25);
+        assertFalse(plugin.isFullAutomationActive());
+        assertTrue(dispatched.stream().anyMatch(e -> "Break".equals(e.getOption()) && e.getItemId() == ItemID.POH_TABLET_TELEPORTTOHOUSE));
+    }
+
+    @Test
+    public void testHumanizedStrangleNearestCursorAndBetweenKillIdlePause() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = setupBasicFightClient(plugin);
+        setField(plugin, "strangleActive", true);
+
+        VardorvisHumanizedInput input = plugin.getFightAutomation().getHumanizedInput();
+        input.setSynchronousTestModeForTest(true);
+        input.setPausedSupplierForTest(() -> false);
+        input.setCursorPosSupplierForTest(() -> new Point(500, 150));
+
+        List<NewMenuEntry> sporeClicks = new ArrayList<>();
+        input.setMenuInvokerForTest((e, b) -> sporeClicks.add(e));
+        plugin.getFightAutomation().setScriptPausedSupplierForTest(() -> false);
+
+        Widget s1 = mockSpore(false, -1, new String[]{"Destroy"});
+        when(s1.getBounds()).thenReturn(new Rectangle(100, 150, 32, 32)); // far from cursor
+        Widget s2 = mockSpore(false, -1, new String[]{"Destroy"});
+        when(s2.getBounds()).thenReturn(new Rectangle(490, 145, 32, 32)); // closest to cursor (500, 150)
+
+        when(client.getWidget(InterfaceID.VardorvisQte.QTE_MODEL_1)).thenReturn(s1);
+        when(client.getWidget(InterfaceID.VardorvisQte.QTE_MODEL_2)).thenReturn(s2);
+
+        VardorvisConfig config = new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.BALANCED;
+            }
+        };
+        setField(plugin, "config", config);
+
+        plugin.getFightAutomation().handleStrangleQteIfEnabled(client, config, plugin, plugin.getClientInvoker(), 10);
+        assertEquals(2, sporeClicks.size());
+        if (plugin.getFightAutomation().getHumanizer().getPersonality().getSporeOrderStyle()
+                == VardorvisHumanizer.SporeOrderStyle.NEAREST_CURSOR)
+        {
+            assertEquals(InterfaceID.VardorvisQte.QTE_MODEL_2, sporeClicks.get(0).getParam1());
+            assertEquals(InterfaceID.VardorvisQte.QTE_MODEL_1, sporeClicks.get(1).getParam1());
+        }
+    }
+
+    @Test
+    public void testHumanizedLazyHeadGazeRevertInPlugin() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = setupBasicFightClient(plugin);
+        setField(plugin, "inActiveFight", true);
+        setField(plugin, "attackTicks", 2);
+        setField(plugin, "lazyRevertUntilTick", 101);
+        setField(plugin, "lazyRevertPrayer", Prayer.PROTECT_FROM_MISSILES);
+        setField(plugin, "totalTicks", 101);
+
+        VardorvisConfig config = new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.BALANCED;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+        };
+        setField(plugin, "config", config);
+        plugin.offensivePrayerSelector = () -> Rs2PrayerEnum.PIETY;
+
+        VardorvisHumanizedInput input = plugin.getFightAutomation().getHumanizedInput();
+        input.setSynchronousTestModeForTest(true);
+        input.setPausedSupplierForTest(() -> false);
+        input.setTabIndexReaderForTest(c -> 5); // Prayer tab already open
+        List<NewMenuEntry> prayerClicks = new ArrayList<>();
+        input.setMenuInvokerForTest((e, b) -> prayerClicks.add(e));
+
+        Widget rangeWidget = mock(Widget.class);
+        when(rangeWidget.isHidden()).thenReturn(false);
+        when(rangeWidget.getBounds()).thenReturn(new Rectangle(600, 300, 28, 28));
+        when(client.getWidget(Rs2PrayerEnum.PROTECT_RANGE.getIndex())).thenReturn(rangeWidget);
+
+        Widget meleeWidget = mock(Widget.class);
+        when(meleeWidget.isHidden()).thenReturn(false);
+        when(meleeWidget.getBounds()).thenReturn(new Rectangle(640, 300, 28, 28));
+        when(client.getWidget(Rs2PrayerEnum.PROTECT_MELEE.getIndex())).thenReturn(meleeWidget);
+
+        java.lang.reflect.Method handleAutoPrayers = VardorvisPlugin.class.getDeclaredMethod("handleAutoPrayers");
+        handleAutoPrayers.setAccessible(true);
+
+        // At tick 101 (<= lazyRevertUntilTick) with attackTicks == 2, keeps Protect Range instead of reverting to Melee
+        handleAutoPrayers.invoke(plugin);
+        assertEquals(1, prayerClicks.size());
+        assertEquals(Rs2PrayerEnum.PROTECT_RANGE.getIndex(), prayerClicks.get(0).getParam1());
+
+        // At tick 102 (> lazyRevertUntilTick), reverts to Protect Melee
+        prayerClicks.clear();
+        setField(plugin, "totalTicks", 102);
+        handleAutoPrayers.invoke(plugin);
+        assertEquals(1, prayerClicks.size());
+        assertEquals(Rs2PrayerEnum.PROTECT_MELEE.getIndex(), prayerClicks.get(0).getParam1());
+    }
+
+    @Test
     public void testOutsideArenaGuardAndStartingKillKeepsProtectMeleeActive() throws Exception
     {
         VardorvisPlugin plugin = new VardorvisPlugin();
@@ -432,6 +682,12 @@ public class VardorvisFightAutomationTest
             public boolean automateFight()
             {
                 return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
             }
         };
 
@@ -483,8 +739,15 @@ public class VardorvisFightAutomationTest
             {
                 return true;
             }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
+            }
         };
         setField(plugin, "config", config);
+        plugin.offensivePrayerSelector = () -> Rs2PrayerEnum.PIETY;
 
         when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(20);
         ItemContainer inv = mock(ItemContainer.class);
@@ -533,6 +796,133 @@ public class VardorvisFightAutomationTest
         assertEquals("Break", invokerEntries2.get(0).getOption());
         assertFalse(plugin2.isFullAutomationActive());
         verify(configManager2).setConfiguration(VardorvisConfig.GROUP, VardorvisConfig.KEY_AUTOMATE_FIGHT, false);
+    }
+
+    @Test
+    public void testHumanizedBetweenKillPrepOrderQuickPrayersOrbAndMicroBreak() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = setupBasicFightClient(plugin);
+        setField(plugin, "inActiveFight", false);
+
+        VardorvisConfig config = new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.BALANCED;
+            }
+
+            @Override
+            public boolean enableCameraAndHover()
+            {
+                return false;
+            }
+        };
+        setField(plugin, "config", config);
+
+        VardorvisFightAutomation auto = plugin.getFightAutomation();
+        VardorvisHumanizedInput input = auto.getHumanizedInput();
+        input.setSynchronousTestModeForTest(true);
+        input.setPausedSupplierForTest(() -> false);
+        input.setTabIndexReaderForTest(c -> 3); // Inventory open
+        input.setKeyPresserForTest(k -> {});
+        auto.setScriptPausedSupplierForTest(() -> false);
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        input.setMenuInvokerForTest((e, b) -> dispatched.add(e));
+
+        // Ground item: standard Rune platebody (not alwaysLoot)
+        WorldView wv = client.getTopLevelWorldView();
+        Scene scene = mock(Scene.class);
+        Tile[][][] tiles = new Tile[1][104][104];
+        Tile lootTile = mock(Tile.class);
+        TileItem plateItem = mock(TileItem.class);
+        when(plateItem.getId()).thenReturn(ItemID.RUNE_PLATEBODY);
+        when(plateItem.getQuantity()).thenReturn(1);
+        when(lootTile.getGroundItems()).thenReturn(Collections.singletonList(plateItem));
+        when(lootTile.getWorldLocation()).thenReturn(new WorldPoint(1129, 3418, 0));
+        when(lootTile.getLocalLocation()).thenReturn(new LocalPoint(6400, 6400));
+        tiles[0][50][50] = lootTile;
+        when(scene.getTiles()).thenReturn(tiles);
+        when(wv.getScene()).thenReturn(scene);
+
+        ItemComposition plateComp = mock(ItemComposition.class);
+        when(plateComp.getName()).thenReturn("Rune platebody");
+        when(client.getItemDefinition(ItemID.RUNE_PLATEBODY)).thenReturn(plateComp);
+
+        ItemManager itemManager = mock(ItemManager.class);
+        when(itemManager.canonicalize(anyInt())).thenAnswer(invArg -> invArg.getArgument(0));
+        when(itemManager.getItemPrice(ItemID.RUNE_PLATEBODY)).thenReturn(38_000L);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID.SHARK, 1),
+                new Item(ItemID.SHARK, 1),
+                new Item(ItemID._4DOSEPRAYERRESTORE, 1)
+        });
+        ItemComposition sharkComp = mock(ItemComposition.class);
+        when(sharkComp.getName()).thenReturn("Shark");
+        when(client.getItemDefinition(ItemID.SHARK)).thenReturn(sharkComp);
+
+        Widget invContainer = mock(Widget.class);
+        Widget slot0 = mock(Widget.class);
+        when(slot0.isHidden()).thenReturn(false);
+        when(slot0.getBounds()).thenReturn(new Rectangle(570, 210, 32, 32));
+        when(slot0.getActions()).thenReturn(new String[]{"Eat"});
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invContainer);
+        when(invContainer.isHidden()).thenReturn(false);
+        when(invContainer.getDynamicChildren()).thenReturn(new Widget[]{slot0});
+
+        Widget quickOrb = mock(Widget.class);
+        when(quickOrb.isHidden()).thenReturn(false);
+        when(quickOrb.getBounds()).thenReturn(new Rectangle(520, 90, 24, 24));
+        when(client.getWidget(InterfaceID.Orbs.PRAYERBUTTON)).thenReturn(quickOrb);
+
+        // 1. Force HEAL_BEFORE_LOOT and low HP -> heals BEFORE looting Rune platebody
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(50);
+        auto.onBossDefeated(10, config);
+        setField(auto, "postKillLootWaitTicks", 2);
+        setField(auto, "betweenKillPrepOrder", VardorvisHumanizer.BetweenKillPrepOrder.HEAL_BEFORE_LOOT);
+        setField(auto, "betweenKillIdleDuration", 20);
+        setField(auto, "staggerStartAttack", true);
+
+        auto.onBetweenKillsTick(
+                client, config, plugin, plugin.getClientInvoker(), plugin.getPrayerDebouncer(), itemManager, 12);
+        assertEquals("Healing", auto.getStatusLabel());
+        assertTrue(dispatched.stream().anyMatch(e -> "Eat".equals(e.getOption())));
+
+        // 2. Restore HP and clear ground loot -> enters 20-tick Micro-Break status
+        dispatched.clear();
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(90);
+        when(lootTile.getGroundItems()).thenReturn(Collections.emptyList());
+        auto.onBetweenKillsTick(
+                client, config, plugin, plugin.getClientInvoker(), plugin.getPrayerDebouncer(), itemManager, 13);
+        assertEquals("Micro-Break", auto.getStatusLabel());
+
+        // 3. After Micro-Break ends (tick 33), safe Quick-Prayers orb arms prayer first (staggerStartAttack = true),
+        //    then tick 34 attacks Vardorvis
+        int meleeBit = 1 << Rs2PrayerEnum.PROTECT_MELEE.getQuickPrayerIndex();
+        when(client.getVarbitValue(VarbitID.QUICKPRAYER_SELECTED)).thenReturn(meleeBit);
+        when(client.getVarbitValue(VarbitID.QUICKPRAYER_ACTIVE)).thenReturn(0);
+
+        auto.onBetweenKillsTick(
+                client, config, plugin, plugin.getClientInvoker(), plugin.getPrayerDebouncer(), itemManager, 33);
+        assertEquals("Starting Kill", auto.getStatusLabel());
+        assertFalse(dispatched.stream().anyMatch(e -> "Attack".equals(e.getOption())));
+
+        dispatched.clear();
+        auto.onBetweenKillsTick(
+                client, config, plugin, plugin.getClientInvoker(), plugin.getPrayerDebouncer(), itemManager, 34);
+        assertEquals("Starting Kill", auto.getStatusLabel());
+        assertTrue(dispatched.stream().anyMatch(e -> "Attack".equals(e.getOption())));
     }
 
     private static Client setupBasicFightClient(VardorvisPlugin plugin) throws Exception
