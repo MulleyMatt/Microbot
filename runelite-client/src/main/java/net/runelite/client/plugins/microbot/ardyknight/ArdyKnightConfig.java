@@ -6,8 +6,9 @@ import net.runelite.client.config.ConfigInformation;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
 import net.runelite.client.config.Range;
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
 
-@ConfigGroup("ardyknighthelper")
+@ConfigGroup(ArdyKnightConfig.GROUP)
 @ConfigInformation(
         "Hover-activated Ardy Knight thieving helper. Mass-clicks only while your real mouse hovers over a Knight of Ardougne, " +
         "and automatically pauses when your cursor moves away. Includes auto Shadow Veil, randomized Coin pouch opening, " +
@@ -15,6 +16,9 @@ import net.runelite.client.config.Range;
 )
 public interface ArdyKnightConfig extends Config
 {
+    String GROUP = "ardyknighthelper";
+    String KEY_HUMANIZATION_PROFILE = "humanizationProfile";
+
     @ConfigSection(
             name = "Automation",
             description = "Hover-activated mass clicking and left-click menu swap",
@@ -23,23 +27,30 @@ public interface ArdyKnightConfig extends Config
     String automationSection = "automation";
 
     @ConfigSection(
+            name = "Humanization",
+            description = "Natural mouse travel, F-key tab switching, session fatigue, micro-pauses, and click scatter",
+            position = 1
+    )
+    String humanizationSection = "humanization";
+
+    @ConfigSection(
             name = "Maintenance Assists",
             description = "Shadow Veil, Coin pouches, food eating, and Dodgy necklace equipping",
-            position = 1
+            position = 2
     )
     String assistSection = "assist";
 
     @ConfigSection(
             name = "Supply Prep & Filters",
             description = "1-click Bank and Grand Exchange supply filters",
-            position = 2
+            position = 3
     )
     String supplySection = "supply";
 
     @ConfigSection(
             name = "Overlays & Alerts",
             description = "HUD panel, scene outlines, inventory highlights, and alerts",
-            position = 3
+            position = 4
     )
     String overlaySection = "overlay";
 
@@ -166,6 +177,68 @@ public interface ArdyKnightConfig extends Config
             section = automationSection
     )
     default boolean leftClickPickpocket()
+    {
+        return true;
+    }
+
+    // ==================== Humanization ====================
+
+    @ConfigItem(
+            keyName = KEY_HUMANIZATION_PROFILE,
+            name = "Humanization Profile",
+            description = "Controls log-normal pacing, attention/fatigue waves, real F-key tab switches, NaturalMouse maintenance travel, and click scatter",
+            position = 0,
+            section = humanizationSection
+    )
+    default HelperHumanizationProfile humanizationProfile()
+    {
+        return HelperHumanizationProfile.BALANCED;
+    }
+
+    @ConfigItem(
+            keyName = "humanizeMaintenanceActions",
+            name = "Humanize Maintenance Actions",
+            description = "Open Inventory/Magic tabs with F-keys or tab stones, use NaturalMouse travel, add notice latency, and return smoothly to the Knight",
+            position = 1,
+            section = humanizationSection
+    )
+    default boolean humanizeMaintenanceActions()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "enableLongerMicroPauses",
+            name = "Lapses & Hand-Rest Micro-Pauses",
+            description = "Include occasional 400-1200ms lapses and rare 1.6-3.8s hand-rest pauses over long thieving sessions",
+            position = 2,
+            section = humanizationSection
+    )
+    default boolean enableLongerMicroPauses()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "allowSafeMinorMistakes",
+            name = "Allow Safe Minor Mistakes",
+            description = "Occasionally misclick an adjacent empty inventory slot before correcting (disabled when HP is critical)",
+            position = 3,
+            section = humanizationSection
+    )
+    default boolean allowSafeMinorMistakes()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "enableHarmlessTabGlances",
+            name = "Harmless Tab Glances on Stun",
+            description = "Rarely glance at the Skills or Equipment tab during a stun pause before returning to Inventory",
+            position = 4,
+            section = humanizationSection
+    )
+    default boolean enableHarmlessTabGlances()
     {
         return true;
     }

@@ -43,11 +43,15 @@ import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
+import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizedInput;
 import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import net.runelite.client.plugins.microbot.util.input.InputLoop;
 import net.runelite.client.plugins.microbot.util.input.StretchMapper;
@@ -72,15 +76,20 @@ import java.awt.event.MouseListener;
 import java.awt.event.MouseMotionListener;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Ardy Knight Helper",
@@ -94,6 +103,7 @@ public class ArdyKnightPlugin extends Plugin
     private static final long MAINTENANCE_PAUSE_MS = 450L;
     private static final long LOW_FOOD_SOUND_COOLDOWN_MS = 4000L;
     private static final long TEMP_PAUSE_POLL_MS = 30L;
+    private static final long MAINTENANCE_IN_FLIGHT_WATCHDOG_MS = 8000L;
     private static final int HOVER_PADDING_PX = 4;
 
     private static final class PickpocketSnapshot
@@ -103,14 +113,25 @@ public class ArdyKnightPlugin extends Plugin
         private final String targetName;
         private final MenuAction menuAction;
         private final NPC actor;
+        private final Shape hull;
+        private final Polygon tilePoly;
 
-        private PickpocketSnapshot(Point clickPoint, int npcIndex, String targetName, MenuAction menuAction, NPC actor)
+        private PickpocketSnapshot(
+                Point clickPoint,
+                int npcIndex,
+                String targetName,
+                MenuAction menuAction,
+                NPC actor,
+                Shape hull,
+                Polygon tilePoly)
         {
             this.clickPoint = clickPoint;
             this.npcIndex = npcIndex;
             this.targetName = targetName;
             this.menuAction = menuAction;
             this.actor = actor;
+            this.hull = hull;
+            this.tilePoly = tilePoly;
         }
     }
 
@@ -145,6 +166,8 @@ public class ArdyKnightPlugin extends Plugin
     private ArdyKnightGrandExchangeInterface geInterface;
 
     private final Random random = new Random();
+    private final ArdyKnightHumanizer humanizer = new ArdyKnightHumanizer();
+    private final HelperHumanizedInput humanizedInput = new HelperHumanizedInput("ArdyKnight-Humanizer");
     private final RealMouseTracker mouseTracker = new RealMouseTracker();
     private final AtomicReference<Point> realMouseCanvasPos = new AtomicReference<>();
     private final AtomicBoolean realMouseOnCanvas = new AtomicBoolean(false);
@@ -157,8 +180,24 @@ public class ArdyKnightPlugin extends Plugin
     private int lastShadowVeilCastTick = -100;
     private int shadowVeilChatCooldownUntilTick = -1;
 
+    private int eatNoticeReadyTick = -1;
+    private int dodgyNoticeReadyTick = -1;
+    private int pouchNoticeReadyTick = -1;
+    private int shadowVeilDriftReadyTick = -1;
+    private int nextTabGlanceTick = -1;
+
+    private final AtomicBoolean maintenanceInFlight = new AtomicBoolean(false);
+    private volatile long maintenanceStartedAtMs = 0L;
     private volatile long maintenancePauseUntilMs = 0L;
     private volatile PickpocketSnapshot activePickpocketSnapshot = null;
+    private volatile Point virtualKnightClickPoint = null;
+    private volatile Point lastSyncedRealMousePos = null;
+    private int clicksUntilMicroDrift = 10;
+
+    private boolean wasStunned = false;
+    private final AtomicInteger stunOvershootClicksRemaining = new AtomicInteger(0);
+    private volatile long stunResumeNotBeforeMs = 0L;
+
     private ScheduledExecutorService clickExecutor;
     private final AtomicReference<ScheduledFuture<?>> pendingClickFuture = new AtomicReference<>();
     private final AtomicBoolean clickLoopActive = new AtomicBoolean(false);
@@ -167,6 +206,14 @@ public class ArdyKnightPlugin extends Plugin
 
     private Rectangle cachedViewport = null;
     private List<Rectangle> cachedInterfaceBounds = Collections.emptyList();
+
+    private final List<Integer> foodSlots = new ArrayList<>();
+    private final Map<Integer, Integer> foodSlotItemIds = new HashMap<>();
+    private final Map<Integer, String> foodSlotActions = new HashMap<>();
+    private final List<Integer> dodgySlots = new ArrayList<>();
+
+    @Getter
+    private volatile int activeEatHpPercent = 50;
 
     @Getter
     private volatile NPC hoveredKnight = null;
@@ -261,6 +308,23 @@ public class ArdyKnightPlugin extends Plugin
         return configManager.getConfig(ArdyKnightConfig.class);
     }
 
+    ArdyKnightHumanizer getHumanizer()
+    {
+        return humanizer;
+    }
+
+    HelperHumanizedInput getHumanizedInput()
+    {
+        return humanizedInput;
+    }
+
+    HelperHumanizationProfile resolveProfile()
+    {
+        return config != null && config.humanizationProfile() != null
+                ? config.humanizationProfile()
+                : HelperHumanizationProfile.BALANCED;
+    }
+
     @Override
     protected void startUp()
     {
@@ -291,6 +355,10 @@ public class ArdyKnightPlugin extends Plugin
     protected void shutDown()
     {
         stopClickLoop();
+        humanizedInput.shutdown();
+        humanizer.resetSession();
+        maintenanceInFlight.set(false);
+        maintenanceStartedAtMs = 0L;
         shutdownClickExecutor();
         detachMouseTracker();
 
@@ -316,10 +384,28 @@ public class ArdyKnightPlugin extends Plugin
         lastPouchOpenTick = -100;
         lastShadowVeilCastTick = -100;
         shadowVeilChatCooldownUntilTick = -1;
+        eatNoticeReadyTick = -1;
+        dodgyNoticeReadyTick = -1;
+        pouchNoticeReadyTick = -1;
+        shadowVeilDriftReadyTick = -1;
+        nextTabGlanceTick = -1;
+        maintenanceInFlight.set(false);
+        maintenanceStartedAtMs = 0L;
         maintenancePauseUntilMs = 0L;
         activePickpocketSnapshot = null;
+        virtualKnightClickPoint = null;
+        lastSyncedRealMousePos = null;
+        clicksUntilMicroDrift = 10;
+        wasStunned = false;
+        stunOvershootClicksRemaining.set(0);
+        stunResumeNotBeforeMs = 0L;
         clickRhythmOffsetMs = 0.0;
         lastLowFoodSoundAlert = null;
+        foodSlots.clear();
+        foodSlotItemIds.clear();
+        foodSlotActions.clear();
+        dodgySlots.clear();
+        activeEatHpPercent = config != null ? config.eatHpPercent() : 50;
 
         hoveredKnight = null;
         hoverActive = false;
@@ -373,6 +459,34 @@ public class ArdyKnightPlugin extends Plugin
     }
 
     @Subscribe
+    public void onConfigChanged(ConfigChanged event)
+    {
+        if (event == null || !ArdyKnightConfig.GROUP.equals(event.getGroup()))
+        {
+            return;
+        }
+        String key = event.getKey();
+        if (ArdyKnightConfig.KEY_HUMANIZATION_PROFILE.equals(key)
+                || "eatHpPercent".equals(key)
+                || "humanizeMaintenanceActions".equals(key))
+        {
+            humanizedInput.cancelPending(false);
+            maintenanceInFlight.set(false);
+            maintenanceStartedAtMs = 0L;
+            eatNoticeReadyTick = -1;
+            dodgyNoticeReadyTick = -1;
+            pouchNoticeReadyTick = -1;
+            shadowVeilDriftReadyTick = -1;
+            if (config != null)
+            {
+                HelperHumanizationProfile profile = resolveProfile();
+                activeEatHpPercent = humanizer.rerollEatHpPercent(config.eatHpPercent(), profile);
+                clicksUntilMicroDrift = humanizer.rollClicksUntilMicroDrift(profile);
+            }
+        }
+    }
+
+    @Subscribe
     public void onGameTick(GameTick event)
     {
         totalTicks++;
@@ -387,6 +501,24 @@ public class ArdyKnightPlugin extends Plugin
         refreshAllState();
         updateHoverTarget();
 
+        HelperHumanizationProfile profile = resolveProfile();
+        humanizer.onGameTick(totalTicks, profile);
+
+        boolean justStunned = !wasStunned && stunned;
+        boolean justUnstunned = wasStunned && !stunned;
+        wasStunned = stunned;
+        if (justStunned && hoverActive)
+        {
+            stunOvershootClicksRemaining.set(humanizer.rollStunOvershootClicks(profile));
+            stunResumeNotBeforeMs = 0L;
+        }
+        else if (justUnstunned && hoverActive)
+        {
+            stunOvershootClicksRemaining.set(0);
+            int resumeDelay = humanizer.sampleStunResumeDelayMs(profile);
+            stunResumeNotBeforeMs = resumeDelay > 0 ? System.currentTimeMillis() + resumeDelay : 0L;
+        }
+
         if (!hoverActive || ScriptPauseController.isPaused())
         {
             return;
@@ -394,9 +526,32 @@ public class ArdyKnightPlugin extends Plugin
 
         handleLowFoodAlerts();
 
-        if (executePriorityMaintenanceAction())
+        if (isMaintenanceInFlight())
         {
-            maintenancePauseUntilMs = System.currentTimeMillis() + MAINTENANCE_PAUSE_MS;
+            return;
+        }
+
+        if (executePriorityMaintenanceAction(profile))
+        {
+            if (!profile.isEnabled() || !config.humanizeMaintenanceActions())
+            {
+                maintenancePauseUntilMs = System.currentTimeMillis() + humanizer.samplePostMaintenancePauseMs(profile);
+            }
+            return;
+        }
+
+        if (stunned
+                && config.pauseWhileStunned()
+                && profile.isEnabled()
+                && config.enableHarmlessTabGlances()
+                && !belowEatThreshold
+                && totalTicks >= nextTabGlanceTick)
+        {
+            nextTabGlanceTick = totalTicks + humanizer.rollTabGlanceCooldownTicks(profile);
+            if (humanizer.shouldGlanceHarmlessTabDuringStun(profile))
+            {
+                scheduleHarmlessStunTabGlance(profile);
+            }
         }
     }
 
@@ -610,10 +765,19 @@ public class ArdyKnightPlugin extends Plugin
 
     private void refreshAllState()
     {
-        cachedViewport = Rs2UiHelper.sceneViewportBounds();
-        cachedInterfaceBounds = Rs2UiHelper.visibleSceneOverlayBounds();
+        cachedViewport = Microbot.getClient() != null
+                ? Rs2UiHelper.sceneViewportBounds()
+                : HelperHumanizedInput.resolveViewportBounds(client);
+        cachedInterfaceBounds = Microbot.getClient() != null
+                ? Rs2UiHelper.visibleSceneOverlayBounds()
+                : Collections.emptyList();
 
         Player localPlayer = client.getLocalPlayer();
+        HelperHumanizationProfile profile = resolveProfile();
+        if (localPlayer != null)
+        {
+            humanizer.ensurePersonalityForAccount(localPlayer.getName());
+        }
         stunned = localPlayer != null && localPlayer.hasSpotAnim(ArdyKnightDecisionEngine.STUNNED_SPOTANIM_ID);
 
         currentHp = client.getBoostedSkillLevel(Skill.HITPOINTS);
@@ -628,7 +792,12 @@ public class ArdyKnightPlugin extends Plugin
 
         refreshInventoryAndEquipmentState();
 
-        if (nextPouchOpenThreshold <= 0 || capChanged || (previousCoinPouchCount > 0 && coinPouchCount == 0))
+        boolean pouchCycleCompleted = previousCoinPouchCount > 0 && coinPouchCount == 0;
+        if (pouchCycleCompleted)
+        {
+            humanizer.onPouchCycleCompleted(profile);
+        }
+        if (nextPouchOpenThreshold <= 0 || capChanged || pouchCycleCompleted)
         {
             rollNewPouchThreshold();
         }
@@ -654,7 +823,8 @@ public class ArdyKnightPlugin extends Plugin
                 shadowVeilChatCooldownUntilTick
         );
 
-        belowEatThreshold = ArdyKnightDecisionEngine.isBelowHpThreshold(currentHp, maxHp, config.eatHpPercent());
+        activeEatHpPercent = humanizer.getOrRollEatHpPercent(config.eatHpPercent(), profile);
+        belowEatThreshold = ArdyKnightDecisionEngine.isBelowHpThreshold(currentHp, maxHp, activeEatHpPercent);
         outOfFoodStopActive = config.stopClickingWhenOutOfFood() && belowEatThreshold && totalFoodCount == 0;
 
         if (startThievingXp < 0)
@@ -685,6 +855,11 @@ public class ArdyKnightPlugin extends Plugin
         int foundDodgySlot = -1;
         int foundDodgyCount = 0;
 
+        foodSlots.clear();
+        foodSlotItemIds.clear();
+        foodSlotActions.clear();
+        dodgySlots.clear();
+
         if (inv != null && inv.getItems() != null)
         {
             Widget[] invChildren = getInventoryChildren();
@@ -712,6 +887,7 @@ public class ArdyKnightPlugin extends Plugin
                     {
                         foundDodgySlot = i;
                     }
+                    dodgySlots.add(i);
                     foundDodgyCount += Math.max(1, item.getQuantity());
                     continue;
                 }
@@ -721,11 +897,15 @@ public class ArdyKnightPlugin extends Plugin
                 if (ArdyKnightDecisionEngine.isEdibleFoodItem(id, widgetActions, compActions))
                 {
                     foundTotalFood += Math.max(1, item.getQuantity());
+                    String action = ArdyKnightDecisionEngine.resolveFoodAction(id, widgetActions, compActions);
+                    foodSlots.add(i);
+                    foodSlotItemIds.put(i, id);
+                    foodSlotActions.put(i, action);
                     if (foundFoodSlot == -1)
                     {
                         foundFoodSlot = i;
                         foundFoodId = id;
-                        foundFoodAction = ArdyKnightDecisionEngine.resolveFoodAction(id, widgetActions, compActions);
+                        foundFoodAction = action;
                     }
                 }
             }
@@ -754,11 +934,22 @@ public class ArdyKnightPlugin extends Plugin
         previousOpenThreshold = rolled;
     }
 
-    private void clearHoverTarget()
+    void clearHoverTarget()
     {
+        if (hoverActive)
+        {
+            humanizer.onHoverStopped(System.currentTimeMillis());
+        }
         hoveredKnight = null;
         hoverActive = false;
         activePickpocketSnapshot = null;
+        virtualKnightClickPoint = null;
+        lastSyncedRealMousePos = null;
+        stunOvershootClicksRemaining.set(0);
+        stunResumeNotBeforeMs = 0L;
+        maintenanceInFlight.set(false);
+        maintenanceStartedAtMs = 0L;
+        humanizedInput.cancelPending(false);
         stopClickLoop();
     }
 
@@ -792,6 +983,8 @@ public class ArdyKnightPlugin extends Plugin
 
         NPC bestMatch = null;
         int bestDistance = Integer.MAX_VALUE;
+        Shape bestHull = null;
+        Polygon bestTilePoly = null;
 
         for (Rs2NpcModel model : Microbot.getRs2NpcCache().query().toList())
         {
@@ -833,6 +1026,8 @@ public class ArdyKnightPlugin extends Plugin
                 {
                     bestDistance = dist;
                     bestMatch = npc;
+                    bestHull = hull;
+                    bestTilePoly = tilePoly;
                 }
             }
         }
@@ -843,8 +1038,26 @@ public class ArdyKnightPlugin extends Plugin
             return;
         }
 
+        boolean transitioningToHover = !hoverActive;
+        Point clampedMouse = clampPointToViewport(mousePos);
+        if (transitioningToHover)
+        {
+            humanizer.onHoverStarted(System.currentTimeMillis());
+            humanizer.ensurePersonalityForAccount(localPlayer.getName());
+            virtualKnightClickPoint = clampedMouse;
+            lastSyncedRealMousePos = mousePos;
+            clicksUntilMicroDrift = humanizer.rollClicksUntilMicroDrift(resolveProfile());
+        }
+        else if (lastSyncedRealMousePos == null
+                || Math.abs(mousePos.getX() - lastSyncedRealMousePos.getX()) > 4
+                || Math.abs(mousePos.getY() - lastSyncedRealMousePos.getY()) > 4)
+        {
+            virtualKnightClickPoint = clampedMouse;
+            lastSyncedRealMousePos = mousePos;
+        }
+
         hoveredKnight = bestMatch;
-        activePickpocketSnapshot = buildPickpocketSnapshot(bestMatch, mousePos);
+        activePickpocketSnapshot = buildPickpocketSnapshot(bestMatch, mousePos, bestHull, bestTilePoly);
         hoverActive = true;
     }
 
@@ -883,27 +1096,70 @@ public class ArdyKnightPlugin extends Plugin
         return false;
     }
 
-    private boolean executePriorityMaintenanceAction()
+    boolean isMaintenanceInFlight()
     {
-        boolean shouldEat = ArdyKnightDecisionEngine.shouldEatFood(
+        if (!maintenanceInFlight.get())
+        {
+            return false;
+        }
+        long started = maintenanceStartedAtMs;
+        if (started > 0L && System.currentTimeMillis() - started > MAINTENANCE_IN_FLIGHT_WATCHDOG_MS)
+        {
+            maintenanceInFlight.set(false);
+            maintenanceStartedAtMs = 0L;
+            return false;
+        }
+        return true;
+    }
+
+    Point getVirtualKnightClickPoint()
+    {
+        return virtualKnightClickPoint;
+    }
+
+    boolean executePriorityMaintenanceAction(HelperHumanizationProfile profile)
+    {
+        boolean humanizedMaint = profile != null && profile.isEnabled() && config.humanizeMaintenanceActions();
+
+        boolean wantEat = ArdyKnightDecisionEngine.shouldEatFood(
                 config.autoEatFood(),
                 currentHp,
                 maxHp,
-                config.eatHpPercent(),
-                foodSlot >= 0 && foodItemId > 0,
+                activeEatHpPercent,
+                !foodSlots.isEmpty(),
                 totalTicks,
                 lastEatTick
         );
+        if (!wantEat)
+        {
+            eatNoticeReadyTick = -1;
+        }
+        else if (humanizedMaint && eatNoticeReadyTick < 0)
+        {
+            boolean criticalHp = ArdyKnightDecisionEngine.isBelowHpThreshold(
+                    currentHp, maxHp, Math.min(30, activeEatHpPercent));
+            eatNoticeReadyTick = totalTicks + humanizer.sampleNoticeTicks(profile, criticalHp);
+        }
+        boolean eatReady = wantEat && (!humanizedMaint || totalTicks >= eatNoticeReadyTick);
 
-        boolean shouldEquipDodgy = ArdyKnightDecisionEngine.shouldEquipDodgyNecklace(
+        boolean wantDodgy = ArdyKnightDecisionEngine.shouldEquipDodgyNecklace(
                 config.autoEquipDodgyNecklace(),
                 wearingDodgyNecklace,
-                dodgyInventorySlot >= 0,
+                !dodgySlots.isEmpty(),
                 totalTicks,
                 lastDodgyEquipTick
         );
+        if (!wantDodgy)
+        {
+            dodgyNoticeReadyTick = -1;
+        }
+        else if (humanizedMaint && dodgyNoticeReadyTick < 0)
+        {
+            dodgyNoticeReadyTick = totalTicks + humanizer.sampleNoticeTicks(profile, false);
+        }
+        boolean dodgyReady = wantDodgy && (!humanizedMaint || totalTicks >= dodgyNoticeReadyTick);
 
-        boolean shouldOpenPouches = ArdyKnightDecisionEngine.shouldOpenCoinPouches(
+        boolean wantPouches = ArdyKnightDecisionEngine.shouldOpenCoinPouches(
                 config.autoOpenCoinPouches(),
                 coinPouchCount,
                 nextPouchOpenThreshold,
@@ -911,55 +1167,344 @@ public class ArdyKnightPlugin extends Plugin
                 totalTicks,
                 lastPouchOpenTick
         );
+        if (!wantPouches)
+        {
+            pouchNoticeReadyTick = -1;
+        }
+        else if (humanizedMaint && pouchNoticeReadyTick < 0)
+        {
+            boolean atCap = coinPouchCount >= maxCoinPouches;
+            pouchNoticeReadyTick = totalTicks + humanizer.sampleNoticeTicks(profile, atCap);
+        }
+        boolean pouchesReady = wantPouches && (!humanizedMaint || totalTicks >= pouchNoticeReadyTick);
 
-        ArdyKnightDecisionEngine.PlannedAction action = ArdyKnightDecisionEngine.resolvePriorityAction(
-                hoverActive,
-                shouldEat,
-                shouldEquipDodgy,
-                shouldOpenPouches,
-                shadowVeilReadyToCast,
-                config.enableAutoClick(),
-                config.pauseWhileStunned(),
-                stunned,
-                outOfFoodStopActive,
-                coinPouchCount,
-                maxCoinPouches
-        );
+        boolean wantVeil = shadowVeilReadyToCast;
+        if (!wantVeil)
+        {
+            shadowVeilDriftReadyTick = -1;
+        }
+        else if (humanizedMaint && shadowVeilDriftReadyTick < 0)
+        {
+            shadowVeilDriftReadyTick = totalTicks + humanizer.rollShadowVeilRecastDriftTicks(profile);
+        }
+        boolean veilReady = wantVeil && (!humanizedMaint || totalTicks >= shadowVeilDriftReadyTick);
 
-        switch (action)
+        if (!hoverActive)
+        {
+            return false;
+        }
+
+        ArdyKnightDecisionEngine.PlannedAction chosenAction = ArdyKnightDecisionEngine.PlannedAction.NONE;
+        if (eatReady)
+        {
+            chosenAction = ArdyKnightDecisionEngine.PlannedAction.EAT_FOOD;
+        }
+        else
+        {
+            for (ArdyKnightHumanizer.MaintenanceActionType candidate : humanizer.rollMaintenanceActionOrder(profile))
+            {
+                if (candidate == ArdyKnightHumanizer.MaintenanceActionType.EQUIP_DODGY && dodgyReady)
+                {
+                    chosenAction = ArdyKnightDecisionEngine.PlannedAction.EQUIP_DODGY;
+                    break;
+                }
+                if (candidate == ArdyKnightHumanizer.MaintenanceActionType.OPEN_COIN_POUCHES && pouchesReady)
+                {
+                    chosenAction = ArdyKnightDecisionEngine.PlannedAction.OPEN_COIN_POUCHES;
+                    break;
+                }
+                if (candidate == ArdyKnightHumanizer.MaintenanceActionType.CAST_SHADOW_VEIL && veilReady)
+                {
+                    chosenAction = ArdyKnightDecisionEngine.PlannedAction.CAST_SHADOW_VEIL;
+                    break;
+                }
+            }
+        }
+
+        switch (chosenAction)
         {
             case EAT_FOOD:
-                if (invokeInventoryAction(foodSlot, foodItemId, foodAction, 2))
+            {
+                int slot = foodSlot;
+                int itemId = foodItemId;
+                String action = foodAction;
+                if (humanizedMaint && !foodSlots.isEmpty())
+                {
+                    Map<Integer, Point> centers = HelperHumanizedInput.snapshotInventorySlotCenters(client);
+                    int picked = humanizer.selectNaturalSlot(foodSlots, centers, humanizedInput.getCursorPosition(), profile);
+                    if (picked >= 0)
+                    {
+                        slot = picked;
+                        itemId = foodSlotItemIds.getOrDefault(picked, foodItemId);
+                        action = foodSlotActions.getOrDefault(picked, foodAction);
+                    }
+                }
+                boolean criticalHp = ArdyKnightDecisionEngine.isBelowHpThreshold(
+                        currentHp, maxHp, Math.min(30, activeEatHpPercent));
+                if (humanizedMaint)
+                {
+                    if (dispatchHumanizedInventoryAction(slot, itemId, action, 2, true, criticalHp, profile))
+                    {
+                        lastEatTick = totalTicks;
+                        eatNoticeReadyTick = -1;
+                        activeEatHpPercent = humanizer.rerollEatHpPercent(config.eatHpPercent(), profile);
+                        return true;
+                    }
+                    return false;
+                }
+                if (invokeInventoryAction(slot, itemId, action, 2))
                 {
                     lastEatTick = totalTicks;
+                    eatNoticeReadyTick = -1;
                     return true;
                 }
                 return false;
+            }
             case EQUIP_DODGY:
-                if (invokeInventoryAction(dodgyInventorySlot, ArdyKnightDecisionEngine.DODGY_NECKLACE_ITEM_ID, "Wear", 2))
+            {
+                int slot = dodgyInventorySlot;
+                if (humanizedMaint && !dodgySlots.isEmpty())
+                {
+                    Map<Integer, Point> centers = HelperHumanizedInput.snapshotInventorySlotCenters(client);
+                    int picked = humanizer.selectNaturalSlot(dodgySlots, centers, humanizedInput.getCursorPosition(), profile);
+                    if (picked >= 0)
+                    {
+                        slot = picked;
+                    }
+                }
+                if (humanizedMaint)
+                {
+                    if (dispatchHumanizedInventoryAction(
+                            slot, ArdyKnightDecisionEngine.DODGY_NECKLACE_ITEM_ID, "Wear", 2, false, false, profile))
+                    {
+                        lastDodgyEquipTick = totalTicks;
+                        dodgyNoticeReadyTick = -1;
+                        return true;
+                    }
+                    return false;
+                }
+                if (invokeInventoryAction(slot, ArdyKnightDecisionEngine.DODGY_NECKLACE_ITEM_ID, "Wear", 2))
                 {
                     lastDodgyEquipTick = totalTicks;
+                    dodgyNoticeReadyTick = -1;
                     return true;
                 }
                 return false;
+            }
             case OPEN_COIN_POUCHES:
+                if (humanizedMaint)
+                {
+                    if (dispatchHumanizedInventoryAction(
+                            coinPouchSlot, ArdyKnightDecisionEngine.COIN_POUCH_ITEM_ID, "Open-all", 2, false, false, profile))
+                    {
+                        lastPouchOpenTick = totalTicks;
+                        pouchNoticeReadyTick = -1;
+                        rollNewPouchThreshold();
+                        return true;
+                    }
+                    return false;
+                }
                 if (invokeInventoryAction(coinPouchSlot, ArdyKnightDecisionEngine.COIN_POUCH_ITEM_ID, "Open-all", 2))
                 {
                     lastPouchOpenTick = totalTicks;
+                    pouchNoticeReadyTick = -1;
                     rollNewPouchThreshold();
                     return true;
                 }
                 return false;
             case CAST_SHADOW_VEIL:
+                if (humanizedMaint)
+                {
+                    if (dispatchHumanizedShadowVeil(profile))
+                    {
+                        lastShadowVeilCastTick = totalTicks;
+                        shadowVeilDriftReadyTick = -1;
+                        return true;
+                    }
+                    return false;
+                }
                 if (invokeShadowVeil())
                 {
                     lastShadowVeilCastTick = totalTicks;
+                    shadowVeilDriftReadyTick = -1;
                     return true;
                 }
                 return false;
             default:
                 return false;
         }
+    }
+
+    private BooleanSupplier createMaintenanceGuard()
+    {
+        return () -> hoverActive
+                && client != null
+                && client.getGameState() == GameState.LOGGED_IN
+                && !ScriptPauseController.isPaused()
+                && !isBlockingInterfaceOpen();
+    }
+
+    private Runnable buildHoverReturnHook(
+            HelperHumanizationProfile profile,
+            boolean returnToInventoryTab,
+            BooleanSupplier activeGuard)
+    {
+        return () -> {
+            if (returnToInventoryTab && humanizer.getCore().shouldReturnToHomeTab(profile))
+            {
+                if (!humanizedInput.isSynchronousTestMode())
+                {
+                    humanizedInput.sleepMs(humanizer.getCore().sampleLogNormalMs(90, 210, 1.0));
+                }
+                humanizedInput.ensureTabOpen(
+                        client,
+                        clientThread,
+                        profile,
+                        -1,
+                        humanizer.getCore(),
+                        InterfaceTab.INVENTORY,
+                        humanizedInput.getPrimaryGeneration(),
+                        humanizedInput.getPrimaryGeneration().get(),
+                        activeGuard);
+            }
+
+            Point returnPt = humanizedInput.runOnClientThread(client, clientThread, () -> {
+                NPC knight = hoveredKnight;
+                if (knight == null || knight.isDead())
+                {
+                    return null;
+                }
+                Shape hull = knight.getConvexHull();
+                Polygon tilePoly = null;
+                if (config != null && config.includeKnightTileArea())
+                {
+                    LocalPoint lp = knight.getLocalLocation();
+                    if (lp != null)
+                    {
+                        tilePoly = Perspective.getCanvasTilePoly(client, lp);
+                    }
+                }
+                PickpocketSnapshot snap = activePickpocketSnapshot;
+                Point fallback = snap != null ? snap.clickPoint : virtualKnightClickPoint;
+                return humanizer.sampleKnightReturnPoint(
+                        hull, tilePoly, fallback, cachedViewport, humanizedInput.getCursorPosition(), profile);
+            });
+            if (returnPt != null)
+            {
+                humanizedInput.moveHover(returnPt);
+                virtualKnightClickPoint = returnPt;
+            }
+            maintenancePauseUntilMs = System.currentTimeMillis() + humanizer.samplePostMaintenancePauseMs(profile);
+        };
+    }
+
+    private boolean dispatchHumanizedInventoryAction(
+            int slot,
+            int itemId,
+            String action,
+            int defaultIdentifier,
+            boolean isEat,
+            boolean criticalHp,
+            HelperHumanizationProfile profile)
+    {
+        if (slot < 0 || itemId <= 0 || action == null || !maintenanceInFlight.compareAndSet(false, true))
+        {
+            return false;
+        }
+        maintenanceStartedAtMs = System.currentTimeMillis();
+        int delayMs = humanizer.sampleMaintenanceDelayMs(profile, isEat, criticalHp);
+        boolean allowMistakes = config.allowSafeMinorMistakes() && !criticalHp;
+        BooleanSupplier guard = createMaintenanceGuard();
+        Runnable afterHook = buildHoverReturnHook(profile, false, guard);
+        Runnable onFinally = () -> {
+            maintenanceInFlight.set(false);
+            maintenanceStartedAtMs = 0L;
+        };
+
+        humanizedInput.scheduleInventoryAction(
+                client,
+                clientThread,
+                profile,
+                -1,
+                humanizer.getCore(),
+                allowMistakes,
+                slot,
+                itemId,
+                action,
+                defaultIdentifier,
+                delayMs,
+                criticalHp,
+                false,
+                guard,
+                afterHook,
+                onFinally);
+        return true;
+    }
+
+    private boolean dispatchHumanizedShadowVeil(HelperHumanizationProfile profile)
+    {
+        if (!maintenanceInFlight.compareAndSet(false, true))
+        {
+            return false;
+        }
+        maintenanceStartedAtMs = System.currentTimeMillis();
+        int delayMs = humanizer.sampleMaintenanceDelayMs(profile, false, false);
+        BooleanSupplier guard = createMaintenanceGuard();
+        Runnable afterHook = buildHoverReturnHook(profile, true, guard);
+        Runnable onFinally = () -> {
+            maintenanceInFlight.set(false);
+            maintenanceStartedAtMs = 0L;
+        };
+
+        humanizedInput.scheduleSpellCast(
+                client,
+                clientThread,
+                profile,
+                -1,
+                humanizer.getCore(),
+                ArdyKnightDecisionEngine.SHADOW_VEIL_WIDGET_ID,
+                "Shadow Veil",
+                delayMs,
+                false,
+                guard,
+                afterHook,
+                onFinally);
+        return true;
+    }
+
+    private void scheduleHarmlessStunTabGlance(HelperHumanizationProfile profile)
+    {
+        if (!maintenanceInFlight.compareAndSet(false, true))
+        {
+            return;
+        }
+        maintenanceStartedAtMs = System.currentTimeMillis();
+        InterfaceTab glanceTab = humanizer.pickHarmlessGlanceTab();
+        int delayMs = humanizer.sampleMaintenanceDelayMs(profile, false, false);
+        BooleanSupplier guard = () -> hoverActive
+                && stunned
+                && client != null
+                && client.getGameState() == GameState.LOGGED_IN
+                && !ScriptPauseController.isPaused()
+                && !isBlockingInterfaceOpen();
+        Runnable afterHook = buildHoverReturnHook(profile, false, guard);
+        Runnable onFinally = () -> {
+            maintenanceInFlight.set(false);
+            maintenanceStartedAtMs = 0L;
+        };
+
+        humanizedInput.scheduleHarmlessTabGlance(
+                client,
+                clientThread,
+                profile,
+                -1,
+                humanizer.getCore(),
+                glanceTab,
+                InterfaceTab.INVENTORY,
+                delayMs,
+                guard,
+                afterHook,
+                onFinally);
     }
 
     private boolean invokeInventoryAction(int slot, int itemId, String action, int defaultIdentifier)
@@ -1032,14 +1577,14 @@ public class ArdyKnightPlugin extends Plugin
         return true;
     }
 
-    private PickpocketSnapshot buildPickpocketSnapshot(NPC target, Point mousePos)
+    private PickpocketSnapshot buildPickpocketSnapshot(NPC target, Point mousePos, Shape hull, Polygon tilePoly)
     {
         NPCComposition comp = target.getTransformedComposition();
         String[] actions = comp != null ? comp.getActions() : null;
         MenuAction menuAction = ArdyKnightDecisionEngine.resolveNpcMenuAction(actions, "Pickpocket");
         String targetName = target.getName() != null ? target.getName() : "Knight of Ardougne";
         Point clickPoint = clampPointToViewport(mousePos);
-        return new PickpocketSnapshot(clickPoint, target.getIndex(), targetName, menuAction, target);
+        return new PickpocketSnapshot(clickPoint, target.getIndex(), targetName, menuAction, target, hull, tilePoly);
     }
 
     private Point clampPointToViewport(Point point)
@@ -1139,13 +1684,32 @@ public class ArdyKnightPlugin extends Plugin
                 scheduleNextClickStep(TEMP_PAUSE_POLL_MS);
                 return;
             }
-            if ((config.pauseWhileStunned() && stunned)
+            if (isMaintenanceInFlight()
                     || outOfFoodStopActive
                     || coinPouchCount >= maxCoinPouches
-                    || System.currentTimeMillis() < maintenancePauseUntilMs)
+                    || System.currentTimeMillis() < maintenancePauseUntilMs
+                    || System.currentTimeMillis() < stunResumeNotBeforeMs)
             {
                 scheduleNextClickStep(TEMP_PAUSE_POLL_MS);
                 return;
+            }
+            if (config.pauseWhileStunned() && stunned)
+            {
+                if (stunOvershootClicksRemaining.getAndUpdate(v -> v > 0 ? v - 1 : 0) <= 0)
+                {
+                    scheduleNextClickStep(TEMP_PAUSE_POLL_MS);
+                    return;
+                }
+            }
+
+            HelperHumanizationProfile profile = resolveProfile();
+            Point clickPt = virtualKnightClickPoint != null ? virtualKnightClickPoint : snapshot.clickPoint;
+            if (profile.isEnabled() && --clicksUntilMicroDrift <= 0)
+            {
+                clickPt = humanizer.sampleKnightMicroDriftPoint(
+                        clickPt, snapshot.hull, snapshot.tilePoly, cachedViewport, profile);
+                virtualKnightClickPoint = clickPt;
+                clicksUntilMicroDrift = humanizer.rollClicksUntilMicroDrift(profile);
             }
 
             long pressStartNanos = System.nanoTime();
@@ -1158,7 +1722,7 @@ public class ArdyKnightPlugin extends Plugin
                     .target(snapshot.targetName)
                     .actor(snapshot.actor)
                     .option("Pickpocket");
-            Microbot.getMouse().quickClick(snapshot.clickPoint, entry);
+            Microbot.getMouse().quickClick(clickPt, entry);
 
             if (!clickLoopActive.get() || !hoverActive || !config.enableAutoClick())
             {
@@ -1167,23 +1731,24 @@ public class ArdyKnightPlugin extends Plugin
             }
 
             long elapsedMs = (System.nanoTime() - pressStartNanos) / 1_000_000L;
-            if (config.enableClickHesitations())
+            if (config.enableClickHesitations() || profile.isEnabled())
             {
-                clickRhythmOffsetMs = ArdyKnightDecisionEngine.stepRhythmDriftMs(clickRhythmOffsetMs, random);
+                clickRhythmOffsetMs = humanizer.stepRhythmDriftMs(clickRhythmOffsetMs, profile);
             }
             else
             {
                 clickRhythmOffsetMs = 0.0;
             }
 
-            int targetIntervalMs = ArdyKnightDecisionEngine.rollHumanClickDelayMs(
+            int targetIntervalMs = humanizer.samplePickpocketIntervalMs(
                     config.minClickDelayMs(),
                     config.maxClickDelayMs(),
                     config.clickMeanDelayMs(),
                     config.clickStdDevMs(),
                     config.enableClickHesitations(),
+                    config.enableLongerMicroPauses(),
                     clickRhythmOffsetMs,
-                    random
+                    profile
             );
             long waitMs = ArdyKnightDecisionEngine.computeNextPressWaitMs(targetIntervalMs, elapsedMs);
             scheduleNextClickStep(waitMs);

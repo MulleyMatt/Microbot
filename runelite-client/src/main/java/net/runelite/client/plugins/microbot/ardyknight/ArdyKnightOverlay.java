@@ -1,5 +1,6 @@
 package net.runelite.client.plugins.microbot.ardyknight;
 
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
 import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import net.runelite.client.ui.overlay.OverlayPanel;
 import net.runelite.client.ui.overlay.OverlayPosition;
@@ -92,10 +93,12 @@ public class ArdyKnightOverlay extends OverlayPanel
                 ? String.format("%d/%d (%d%%) | Food: %d", currentHp, maxHp, hpPct, plugin.getTotalFoodCount())
                 : "--";
         panelComponent.getChildren().add(LineComponent.builder()
-                .left("HP (<" + config.eatHpPercent() + "%):")
+                .left("HP (<" + plugin.getActiveEatHpPercent() + "%):")
                 .right(hpText)
                 .rightColor(hpColor)
                 .build());
+
+        addHumanizerStatusLine();
 
         int pouches = plugin.getCoinPouchCount();
         int target = plugin.getNextPouchOpenThreshold();
@@ -184,5 +187,28 @@ public class ArdyKnightOverlay extends OverlayPanel
         }
 
         return super.render(graphics);
+    }
+
+    private void addHumanizerStatusLine()
+    {
+        HelperHumanizationProfile profile = plugin.resolveProfile();
+        String text;
+        Color color;
+        if (profile == null || !profile.isEnabled())
+        {
+            text = "Off (Instant)";
+            color = Color.LIGHT_GRAY;
+        }
+        else
+        {
+            double speed = plugin.getHumanizer().getCombinedSpeedMultiplier(profile);
+            text = String.format("%s (%.2fx)", profile.getDisplayName(), speed);
+            color = new Color(160, 235, 200);
+        }
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Humanizer:")
+                .right(text)
+                .rightColor(color)
+                .build());
     }
 }

@@ -12,6 +12,7 @@ import net.runelite.client.config.FontType;
 import net.runelite.client.config.Keybind;
 import net.runelite.client.config.Range;
 import net.runelite.client.config.Units;
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 
 import java.awt.Color;
@@ -956,12 +957,23 @@ public interface VardorvisConfig extends Config
     @RequiredArgsConstructor
     enum HumanizationProfile
     {
-        OFF("Off (Instant)"),
-        FAST("Fast (Sweaty PvM)"),
-        BALANCED("Balanced"),
-        CAREFUL("Careful (Relaxed)");
+        OFF("Off (Instant)", HelperHumanizationProfile.OFF),
+        FAST("Fast (Sweaty PvM)", HelperHumanizationProfile.FAST),
+        BALANCED("Balanced", HelperHumanizationProfile.BALANCED),
+        CAREFUL("Careful (Relaxed)", HelperHumanizationProfile.CAREFUL);
 
         private final String displayName;
+        private final HelperHumanizationProfile sharedProfile;
+
+        public HelperHumanizationProfile toSharedProfile()
+        {
+            return sharedProfile;
+        }
+
+        public static HelperHumanizationProfile toSharedProfile(HumanizationProfile profile)
+        {
+            return profile != null ? profile.sharedProfile : HelperHumanizationProfile.BALANCED;
+        }
 
         @Override
         public String toString()
