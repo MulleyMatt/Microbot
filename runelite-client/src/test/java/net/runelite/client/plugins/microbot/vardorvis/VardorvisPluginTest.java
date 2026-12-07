@@ -22,6 +22,9 @@ import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.SpotanimID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
@@ -562,6 +565,220 @@ public class VardorvisPluginTest
         stopCaptor.getValue().run();
         verify(bankInterface).destroy();
         verify(geInterface).destroy();
+    }
+
+    @Test
+    public void testAutomateFightEnablesEffectiveAutoPrayersAndThrallsAndPrayerPot() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(900);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(90);
+        when(client.getRealSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(15);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getBoostedSkillLevel(Skill.MAGIC)).thenReturn(99);
+        when(client.getVarbitValue(net.runelite.api.gameval.VarbitID.SPELLBOOK)).thenReturn(Rs2Spellbook.ARCEUUS.getValue());
+        when(client.getEnergy()).thenReturn(10000);
+        when(client.getVarpValue(net.runelite.api.gameval.VarPlayerID.OPTION_RUN)).thenReturn(1);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoDrinkPrayerPotion()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoCastThrall()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean lowPrayerSoundAlert()
+            {
+                return false;
+            }
+        });
+        setField(plugin, "inVardorvisArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        WorldView wv = mock(WorldView.class);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IndexedObjectSet<NPC> emptyNpcs = mock(net.runelite.api.IndexedObjectSet.class);
+        when(emptyNpcs.iterator()).thenReturn(Collections.emptyIterator());
+        doReturn(emptyNpcs).when(wv).npcs();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<net.runelite.api.GraphicsObject> emptyGfx = mock(net.runelite.api.Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> emptyProjectiles = mock(net.runelite.api.Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+
+        NPC vardorvis = mock(NPC.class);
+        when(vardorvis.getId()).thenReturn(NpcID.VARDORVIS);
+        when(vardorvis.getAnimation()).thenReturn(-1);
+        when(vardorvis.isDead()).thenReturn(false);
+        when(vardorvis.getInteracting()).thenReturn(local);
+        when(local.getInteracting()).thenReturn(vardorvis);
+        setField(plugin, "vardorvisNpc", vardorvis);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID._1DOSEPRAYERRESTORE, 1),
+                new Item(ItemID.BOOK_OF_THE_DEAD, 1)
+        });
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.offensivePrayerSelector = () -> Rs2PrayerEnum.PIETY;
+        plugin.thrallRuneChecker = t -> true;
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.getClientInvoker().setInvokeActionForTest((entry, bounds) -> dispatched.add(entry));
+        plugin.getFightAutomation().setScriptPausedSupplierForTest(() -> false);
+        plugin.getFightAutomation().setWeaponRangeSupplierForTest(() -> 1);
+
+        plugin.onGameTick(new GameTick());
+
+        assertTrue(toggles.contains(Rs2PrayerEnum.PROTECT_MELEE));
+        assertTrue(toggles.contains(Rs2PrayerEnum.PIETY));
+        assertTrue(dispatched.stream().anyMatch(e -> e.getItemId() == ItemID._1DOSEPRAYERRESTORE));
+        assertTrue(dispatched.stream().anyMatch(e -> e.getParam1() == InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON));
+    }
+
+    @Test
+    public void testKeybindRegistrationOverrideAndLeaveArenaAutoDisable() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = mock(Client.class);
+        ClientThread clientThread = mock(ClientThread.class);
+        OverlayManager overlayManager = mock(OverlayManager.class);
+        ConfigManager configManager = mock(ConfigManager.class);
+        KeyManager keyManager = mock(KeyManager.class);
+        VardorvisBankInterface bankInterface = mock(VardorvisBankInterface.class);
+        VardorvisGrandExchangeInterface geInterface = mock(VardorvisGrandExchangeInterface.class);
+
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(1000);
+
+        WorldView wv = mock(WorldView.class);
+        when(wv.isInstance()).thenReturn(false);
+        when(wv.getPlane()).thenReturn(0);
+        when(wv.getBaseX()).thenReturn(1078);
+        when(wv.getBaseY()).thenReturn(3368);
+        when(wv.getSizeX()).thenReturn(104);
+        when(wv.getSizeY()).thenReturn(104);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IndexedObjectSet<NPC> emptyNpcs = mock(net.runelite.api.IndexedObjectSet.class);
+        when(emptyNpcs.iterator()).thenReturn(Collections.emptyIterator());
+        doReturn(emptyNpcs).when(wv).npcs();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<net.runelite.api.GraphicsObject> emptyGfx = mock(net.runelite.api.Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+        when(client.getWorldView(org.mockito.ArgumentMatchers.anyInt())).thenReturn(wv);
+
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> emptyProjectiles = mock(net.runelite.api.Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", clientThread);
+        setField(plugin, "overlayManager", overlayManager);
+        setField(plugin, "configManager", configManager);
+        setField(plugin, "keyManager", keyManager);
+        setField(plugin, "bankInterface", bankInterface);
+        setField(plugin, "geInterface", geInterface);
+        setField(plugin, "hudOverlay", mock(VardorvisHudOverlay.class));
+        setField(plugin, "sceneOverlay", mock(VardorvisSceneOverlay.class));
+        setField(plugin, "prayerHelperOverlay", mock(VardorvisPrayerHelperOverlay.class));
+        setField(plugin, "widgetOverlay", mock(VardorvisWidgetOverlay.class));
+        setField(plugin, "flashOverlay", mock(VardorvisFlashOverlay.class));
+        setField(plugin, "config", new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+        });
+
+        plugin.startUp();
+        verify(keyManager).registerKeyListener(plugin.getStopAutomationHotkeyListener());
+
+        // Standing outside the arena BEFORE engaging does NOT auto-disable automation
+        when(local.getLocalLocation()).thenReturn(new net.runelite.api.coords.LocalPoint(10 * 128 + 64, 10 * 128 + 64));
+        plugin.onGameTick(new GameTick());
+        assertTrue(plugin.isFullAutomationActive());
+        verify(configManager, never()).setConfiguration(
+                VardorvisConfig.GROUP, VardorvisConfig.KEY_AUTOMATE_FIGHT, false);
+
+        // Engage inside the 11x11 arena (1128, 3417, 0) -> sceneX=50, sceneY=49
+        when(local.getLocalLocation()).thenReturn(new net.runelite.api.coords.LocalPoint(50 * 128 + 64, 49 * 128 + 64));
+        plugin.getFightAutomation().setScriptPausedSupplierForTest(() -> false);
+        plugin.onGameTick(new GameTick());
+        assertTrue(plugin.isFullAutomationActive());
+
+        // Teleporting outside the Ritual Site after engaging automatically disables automation
+        when(local.getLocalLocation()).thenReturn(new net.runelite.api.coords.LocalPoint(10 * 128 + 64, 10 * 128 + 64));
+        plugin.onGameTick(new GameTick());
+        assertFalse(plugin.isFullAutomationActive());
+        verify(configManager, times(1)).setConfiguration(
+                VardorvisConfig.GROUP, VardorvisConfig.KEY_AUTOMATE_FIGHT, false);
+
+        // Re-arming via ConfigChanged("automateFight" -> "true") clears override
+        ConfigChanged reEnable = new ConfigChanged();
+        reEnable.setGroup(VardorvisConfig.GROUP);
+        reEnable.setKey(VardorvisConfig.KEY_AUTOMATE_FIGHT);
+        reEnable.setNewValue("true");
+        plugin.onConfigChanged(reEnable);
+        assertTrue(plugin.isFullAutomationActive());
+
+        // Pressing Stop Automation keybind immediately overrides and disables automation
+        plugin.getStopAutomationHotkeyListener().hotkeyPressed();
+        assertFalse(plugin.isFullAutomationActive());
+        assertTrue(plugin.isAutomationStoppedOverride());
+        verify(configManager, times(2)).setConfiguration(
+                VardorvisConfig.GROUP, VardorvisConfig.KEY_AUTOMATE_FIGHT, false);
+
+        plugin.shutDown();
+        verify(keyManager).unregisterKeyListener(plugin.getStopAutomationHotkeyListener());
     }
 
     private static void setField(Object target, String name, Object value) throws Exception

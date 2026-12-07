@@ -5,6 +5,7 @@ import net.runelite.api.coords.WorldPoint;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -334,5 +335,328 @@ public final class VardorvisArenaSolver
             return Integer.MAX_VALUE;
         }
         return Math.max(Math.abs(a.getX() - b.getX()), Math.abs(a.getY() - b.getY()));
+    }
+
+    public static int manhattanDistance(WorldPoint a, WorldPoint b)
+    {
+        if (a == null || b == null)
+        {
+            return Integer.MAX_VALUE;
+        }
+        return Math.abs(a.getX() - b.getX()) + Math.abs(a.getY() - b.getY());
+    }
+
+    /**
+     * Returns true if {@code tile} is in valid melee attack range of the boss footprint.
+     * 1-tile melee weapons require strictly cardinal adjacency (no diagonal hits).
+     */
+    public static boolean isInMeleeRange(WorldPoint tile, WorldPoint bossSw, int bossSize, int weaponRange)
+    {
+        if (tile == null || bossSw == null)
+        {
+            return false;
+        }
+        Set<WorldPoint> bossTiles = getFootprintTiles(bossSw, Math.max(1, bossSize));
+        if (bossTiles.contains(tile))
+        {
+            return false;
+        }
+        int effectiveRange = Math.max(1, weaponRange);
+        for (WorldPoint occ : bossTiles)
+        {
+            if (effectiveRange <= 1)
+            {
+                if (manhattanDistance(tile, occ) == 1)
+                {
+                    return true;
+                }
+            }
+            else if (chebyshevDistance(tile, occ) <= effectiveRange)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Projects axe footprints that threaten the player immediately or within the next 1-2 ticks.
+     */
+    public static Set<WorldPoint> projectImminentAxeTiles(Collection<AxeSnapshot> axes)
+    {
+        if (axes == null || axes.isEmpty())
+        {
+            return Collections.emptySet();
+        }
+        Set<WorldPoint> imminent = new LinkedHashSet<>();
+        for (AxeSnapshot axe : axes)
+        {
+            if (axe == null || axe.getSwTile() == null)
+            {
+                continue;
+            }
+            int size = Math.max(1, axe.getSize());
+            int plane = axe.getSwTile().getPlane();
+            for (WorldPoint tile : getFootprintTiles(axe.getSwTile(), size))
+            {
+                if (isInsideArena(tile))
+                {
+                    imminent.add(tile);
+                }
+            }
+            if (axe.getDirX() == 0 && axe.getDirY() == 0)
+            {
+                continue;
+            }
+            int maxSteps = axe.isMoving() ? 3 : (axe.getTicksAlive() >= 2 ? 2 : 0);
+            for (int step = 1; step <= maxSteps; step++)
+            {
+                WorldPoint sw = new WorldPoint(
+                        axe.getSwTile().getX() + axe.getDirX() * step,
+                        axe.getSwTile().getY() + axe.getDirY() * step,
+                        plane
+                );
+                for (WorldPoint tile : getFootprintTiles(sw, size))
+                {
+                    if (isInsideArena(tile))
+                    {
+                        imminent.add(tile);
+                    }
+                }
+            }
+        }
+        return imminent;
+    }
+
+    /**
+     * Checks whether stepping up to 2 tiles from {@code from} toward {@code to} avoids
+     * stepping onto any tile in {@code immediateHazards} along the intermediate tile.
+     */
+    public static boolean isStepPathClear(WorldPoint from, WorldPoint to, Set<WorldPoint> immediateHazards)
+    {
+        if (from == null || to == null || immediateHazards == null || immediateHazards.isEmpty())
+        {
+            return true;
+        }
+        int curX = from.getX();
+        int curY = from.getY();
+        int plane = from.getPlane();
+        for (int step = 0; step < 2; step++)
+        {
+            int dx = Integer.signum(to.getX() - curX);
+            int dy = Integer.signum(to.getY() - curY);
+            if (dx == 0 && dy == 0)
+            {
+                break;
+            }
+            curX += dx;
+            curY += dy;
+            WorldPoint next = new WorldPoint(curX, curY, plane);
+            if (next.equals(to))
+            {
+                break;
+            }
+            if (immediateHazards.contains(next))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Selects the best combat-safe dodge tiles prioritizing imminent survival, 1-tick reachability,
+     * cardinal melee uptime, and Awakened pillar vs Normal edge positioning.
+     */
+    public static List<WorldPoint> findCombatSafeTiles(
+            WorldPoint playerTemplate,
+            WorldPoint bossSwTemplate,
+            int bossSize,
+            int weaponRange,
+            Set<WorldPoint> spikeDangerTiles,
+            Set<WorldPoint> axeCurrentTiles,
+            Set<WorldPoint> axeImminentTiles,
+            Set<WorldPoint> axePathTiles,
+            Set<WorldPoint> walkableArenaTiles,
+            boolean isAwakened,
+            int maxResults)
+    {
+        if (playerTemplate == null || maxResults <= 0)
+        {
+            return Collections.emptyList();
+        }
+
+        Set<WorldPoint> spikes = spikeDangerTiles != null ? spikeDangerTiles : Collections.emptySet();
+        Set<WorldPoint> axeNow = axeCurrentTiles != null ? axeCurrentTiles : Collections.emptySet();
+        Set<WorldPoint> axeImminent = axeImminentTiles != null ? axeImminentTiles : Collections.emptySet();
+        Set<WorldPoint> axePath = axePathTiles != null ? axePathTiles : Collections.emptySet();
+        Set<WorldPoint> walkable = (walkableArenaTiles != null && !walkableArenaTiles.isEmpty())
+                ? walkableArenaTiles
+                : getDefaultWalkableArenaTiles();
+        int effectiveBossSize = Math.max(1, bossSize);
+        Set<WorldPoint> bossTiles = bossSwTemplate != null
+                ? getFootprintTiles(bossSwTemplate, effectiveBossSize)
+                : Collections.emptySet();
+
+        Set<WorldPoint> immediateHazards = new LinkedHashSet<>(spikes);
+        immediateHazards.addAll(axeNow);
+        immediateHazards.addAll(axeImminent);
+
+        List<WorldPoint> tier1 = new ArrayList<>();
+        List<WorldPoint> tier2 = new ArrayList<>();
+        List<WorldPoint> tier3 = new ArrayList<>();
+
+        for (WorldPoint candidate : walkable)
+        {
+            if (candidate == null || !isInsideArena(candidate) || bossTiles.contains(candidate))
+            {
+                continue;
+            }
+            if (spikes.contains(candidate) || axeNow.contains(candidate))
+            {
+                continue;
+            }
+            if (!axeImminent.contains(candidate) && !axePath.contains(candidate))
+            {
+                tier1.add(candidate);
+            }
+            else if (!axeImminent.contains(candidate))
+            {
+                tier2.add(candidate);
+            }
+            else
+            {
+                tier3.add(candidate);
+            }
+        }
+
+        boolean tier1Close = false;
+        for (WorldPoint tile : tier1)
+        {
+            if (chebyshevDistance(playerTemplate, tile) <= 4)
+            {
+                tier1Close = true;
+                break;
+            }
+        }
+
+        List<WorldPoint> pool;
+        if (tier1Close)
+        {
+            pool = tier1;
+        }
+        else if ((axeImminent.contains(playerTemplate) || spikes.contains(playerTemplate)) && !tier2.isEmpty())
+        {
+            pool = tier2;
+        }
+        else
+        {
+            pool = !tier1.isEmpty() ? tier1 : (!tier2.isEmpty() ? tier2 : tier3);
+        }
+
+        if (pool.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+
+        pool.sort(Comparator
+                .comparingInt((WorldPoint tile) -> scoreCombatSafeTile(
+                        tile,
+                        playerTemplate,
+                        bossSwTemplate,
+                        effectiveBossSize,
+                        weaponRange,
+                        immediateHazards,
+                        isAwakened))
+                .thenComparingInt(tile -> chebyshevDistance(playerTemplate, tile)));
+
+        return pool.size() > maxResults ? new ArrayList<>(pool.subList(0, maxResults)) : pool;
+    }
+
+    private static int scoreCombatSafeTile(
+            WorldPoint tile,
+            WorldPoint playerTemplate,
+            WorldPoint bossSwTemplate,
+            int bossSize,
+            int weaponRange,
+            Set<WorldPoint> immediateHazards,
+            boolean isAwakened)
+    {
+        int dist = chebyshevDistance(playerTemplate, tile);
+        int score = dist * 12;
+        if (dist > 2)
+        {
+            score += 25;
+        }
+        if (isInMeleeRange(tile, bossSwTemplate, bossSize, weaponRange))
+        {
+            score -= 22;
+        }
+        if (isAwakened)
+        {
+            if (PILLAR_SKIP_TILES.contains(tile))
+            {
+                score -= 18;
+            }
+            if (isArenaPerimeter(tile))
+            {
+                score += 15;
+            }
+        }
+        else
+        {
+            if (ALL_SAFE_AXE_TILES.contains(tile))
+            {
+                score -= 14;
+            }
+            if (isArenaPerimeter(tile))
+            {
+                score -= 8;
+            }
+        }
+        if (!isStepPathClear(playerTemplate, tile, immediateHazards))
+        {
+            score += 20;
+        }
+        return score;
+    }
+
+    /**
+     * Anti-suicide guard: returns true if attacking Vardorvis keeps the player stationary
+     * in melee range or can step cleanly into melee range without crossing immediate hazards.
+     */
+    public static boolean hasSafeMeleeApproach(
+            WorldPoint playerTemplate,
+            WorldPoint bossSwTemplate,
+            int bossSize,
+            int weaponRange,
+            Set<WorldPoint> immediateHazards,
+            Set<WorldPoint> walkableArenaTiles)
+    {
+        if (playerTemplate == null || bossSwTemplate == null)
+        {
+            return false;
+        }
+        int effectiveBossSize = Math.max(1, bossSize);
+        if (isInMeleeRange(playerTemplate, bossSwTemplate, effectiveBossSize, weaponRange))
+        {
+            return true;
+        }
+        Set<WorldPoint> hazards = immediateHazards != null ? immediateHazards : Collections.emptySet();
+        Set<WorldPoint> walkable = (walkableArenaTiles != null && !walkableArenaTiles.isEmpty())
+                ? walkableArenaTiles
+                : getDefaultWalkableArenaTiles();
+        for (WorldPoint tile : walkable)
+        {
+            if (tile != null
+                    && isInMeleeRange(tile, bossSwTemplate, effectiveBossSize, weaponRange)
+                    && !hazards.contains(tile)
+                    && chebyshevDistance(playerTemplate, tile) <= 2
+                    && isStepPathClear(playerTemplate, tile, hazards))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

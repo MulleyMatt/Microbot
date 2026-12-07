@@ -180,11 +180,17 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Head Gaze projectiles: `VFX_VARDORVIS_HEAD_PROJECTILE_MAGIC_01 = 2520`, `VFX_VARDORVIS_HEAD_PROJECTILE_RANGED_01 = 2521` (impacts `2551` / `2552`).
   - Head Gaze screams: `VFX_VARDORVIS_01_HEAD_01_SCREAM_MAGIC_01 = 2549`, `VFX_VARDORVIS_01_HEAD_01_SCREAM_RANGED_01 = 2550`.
   - Darting Spikes: `VARDORVIS_SPIKE_IMPALE = 2508`, `VFX_VARDORVIS_SPIKE_SPAWN_02 = 2509`, `VFX_VARDORVIS_SPIKE_WARNING_01 = 2510`, `WARNING_02 = 2511`, `COMBINED = 2512`, `VARDORVIS_SPIKE_SPAWN_SHORT = 2516`, `MED = 2517`, `TALL = 2518`.
-- **Strangle QTE Interface (`net.runelite.api.gameval.InterfaceID`)**:
+- **Strangle QTE Interface (`net.runelite.api.gameval.InterfaceID` / `VarbitID`)**:
   - Group `InterfaceID.VARDORVIS_QTE = 833`, root `VardorvisQte.MAIN` / `UNIVERSE`.
   - 6 blood spore widgets: `VardorvisQte.QTE_MODEL_1..6` (active when non-null, `!isHidden()`, non-empty `getBounds()`, and `getAnimationId() != AnimationID.UI_VARDORVIS_QTE_SPORT_DEATH01`).
-- **Quest Key & Supplies (`ItemID`)**:
+  - QTE spore varbits: `VarbitID.VARDORVIS_QTE_1..6` (`15071..15076`).
+- **Quest Key, Uniques, Drops & Supplies (`ItemID`)**:
   - `ItemID.DT2_STRANGLEWOOD_KEY = 28389` (dropped on quest kill), Haemostatic dressing `ItemID._4DOSEHAEMOSTATICDRESSING`..`_1DOSEHAEMOSTATICDRESSING`.
+  - Rare / unique drops: `ULTOR_VESTIGE = 28285`, `SOULREAPER_AXE_HEAD = 28319`, `CHROMIUM_INGOT = 28276`, `VIRTUS_MASK = 26241`, `VIRTUS_TOP = 26243`, `VIRTUS_LEGS = 26245`, `DT2_AWAKENERS_ORB = 28334`, `VARDORVIS_TABLET = 28330`, `BLOOD_QUARTZ = 28268`, `VARDORVISPET = 28248`.
+- **Arceuus Death Charge & Orbs (`InterfaceID` / `VarbitID` / `VarPlayerID`)**:
+  - Death Charge spell widget: `InterfaceID.MagicSpellbook.DEATH_CHARGE` (`0x00da_00bc`), varbits `VarbitID.ARCEUUS_DEATH_CHARGE_ACTIVE = 12411`, `ARCEUUS_DEATH_CHARGE_COOLDOWN = 12138` (requires Magic 80, Fire + Blood + Death runes).
+  - Run orb: `VarPlayerID.OPTION_RUN = 173`, `InterfaceID.Orbs.RUNBUTTON` (`0x00a0_001c`) / `OrbsNomap.RUNBUTTON`.
+  - Special attack orb: `VarPlayerID.SA_ENERGY = 300`, `VarPlayerID.SA_ATTACK = 301`, `InterfaceID.Orbs.SPECBUTTON` (`0x00a0_0024`) / `SPECENERGY_BACKING` (`0x00a0_0023`).
 
 ---
 

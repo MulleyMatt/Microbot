@@ -105,6 +105,16 @@ public class VardorvisHudOverlay extends OverlayPanel
                     .rightColor(plugin.getTempleKeyLocation() != null ? Color.MAGENTA : Color.GREEN)
                     .build());
 
+            if (plugin.isFullAutomationActive())
+            {
+                String autoStatus = plugin.getFightAutomation().getStatusLabel();
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Auto-Fight:")
+                        .right(autoStatus)
+                        .rightColor(resolveAutoFightColor(autoStatus))
+                        .build());
+            }
+
             if (config.showKillTimer() && !"--:--".equals(plugin.getFormattedFightDuration()))
             {
                 panelComponent.getChildren().add(LineComponent.builder()
@@ -172,6 +182,16 @@ public class VardorvisHudOverlay extends OverlayPanel
                     .build());
         }
 
+        if (plugin.isFullAutomationActive())
+        {
+            String autoStatus = plugin.getFightAutomation().getStatusLabel();
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Auto-Fight:")
+                    .right(autoStatus)
+                    .rightColor(resolveAutoFightColor(autoStatus))
+                    .build());
+        }
+
         int prayerPts = client.getBoostedSkillLevel(Skill.PRAYER);
         boolean lowPrayer = prayerPts <= config.lowPrayerThreshold()
                 || (config.autoDrinkPrayerPotion() && prayerPts < config.autoDrinkPrayerThreshold());
@@ -217,10 +237,35 @@ public class VardorvisHudOverlay extends OverlayPanel
 
     private String buildMicroAssistStatus(int prayerPts)
     {
+        if (plugin.isFullAutomationActive())
+        {
+            return "FULL-AUTO (P:" + prayerPts + ")";
+        }
         String pray = config.autoSwitchPrayers() ? "AutoPray" : "ManualPray";
         String pot = config.autoDrinkPrayerPotion() ? "+Pot" : "";
         String thrall = config.autoCastThrall() ? "+Thrall" : "";
         return pray + pot + thrall + " (P:" + prayerPts + ")";
+    }
+
+    private static Color resolveAutoFightColor(String status)
+    {
+        if (status == null)
+        {
+            return Color.CYAN;
+        }
+        if (status.contains("Tele") || status.contains("Emergency"))
+        {
+            return Color.RED;
+        }
+        if (status.contains("Strangle"))
+        {
+            return Color.MAGENTA;
+        }
+        if (status.contains("Dodging") || status.contains("Repositioning") || status.contains("Waiting Safe"))
+        {
+            return Color.ORANGE;
+        }
+        return new Color(0, 230, 140);
     }
 
     private void renderSupplyPrepHud()

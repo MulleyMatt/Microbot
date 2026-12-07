@@ -127,4 +127,90 @@ public class VardorvisArenaSolverTest
         assertFalse(spikes.contains(safe.get(0)));
         assertFalse(axeNow.contains(safe.get(0)));
     }
+
+    @Test
+    public void testMeleeRangeCardinalVsDiagonalAndHalberd()
+    {
+        WorldPoint bossSw = new WorldPoint(1128, 3418, 0); // occupies x:[1128..1129], y:[3418..3419]
+
+        // Cardinal adjacent tiles are valid 1-tile melee range
+        assertTrue(VardorvisArenaSolver.isInMeleeRange(new WorldPoint(1128, 3417, 0), bossSw, 2, 1));
+        assertTrue(VardorvisArenaSolver.isInMeleeRange(new WorldPoint(1130, 3419, 0), bossSw, 2, 1));
+
+        // Diagonal corner tile is NOT valid for 1-tile melee, but IS valid for 2-tile halberd
+        WorldPoint diagCorner = new WorldPoint(1127, 3417, 0);
+        assertFalse(VardorvisArenaSolver.isInMeleeRange(diagCorner, bossSw, 2, 1));
+        assertTrue(VardorvisArenaSolver.isInMeleeRange(diagCorner, bossSw, 2, 2));
+
+        // Standing under boss footprint is never valid melee range
+        assertFalse(VardorvisArenaSolver.isInMeleeRange(new WorldPoint(1128, 3418, 0), bossSw, 2, 1));
+    }
+
+    @Test
+    public void testProjectImminentAxeTilesAndCombatSafeTiles()
+    {
+        VardorvisArenaSolver.AxeSnapshot spawningFresh = new VardorvisArenaSolver.AxeSnapshot(
+                new WorldPoint(1123, 3417, 0), 3, 1, 0, false, 0
+        );
+        Set<WorldPoint> freshImminent = VardorvisArenaSolver.projectImminentAxeTiles(
+                Collections.singletonList(spawningFresh)
+        );
+        assertTrue(freshImminent.contains(new WorldPoint(1124, 3418, 0)));
+        assertFalse(freshImminent.contains(new WorldPoint(1128, 3418, 0)));
+
+        VardorvisArenaSolver.AxeSnapshot movingAxe = new VardorvisArenaSolver.AxeSnapshot(
+                new WorldPoint(1125, 3417, 0), 3, 1, 0, true, 3
+        );
+        Set<WorldPoint> movingImminent = VardorvisArenaSolver.projectImminentAxeTiles(
+                Collections.singletonList(movingAxe)
+        );
+        assertTrue(movingImminent.contains(new WorldPoint(1129, 3418, 0)));
+
+        // Combat safe tile selection prefers nearby cardinal melee tile over diagonal/far tiles
+        WorldPoint player = new WorldPoint(1128, 3417, 0);
+        WorldPoint bossSw = new WorldPoint(1128, 3419, 0);
+        Set<WorldPoint> spikes = Collections.singleton(player);
+        Set<WorldPoint> walkable = VardorvisArenaSolver.getDefaultWalkableArenaTiles();
+
+        List<WorldPoint> combatSafe = VardorvisArenaSolver.findCombatSafeTiles(
+                player,
+                bossSw,
+                2,
+                1,
+                spikes,
+                Collections.emptySet(),
+                Collections.emptySet(),
+                Collections.emptySet(),
+                walkable,
+                false,
+                3
+        );
+        assertFalse(combatSafe.isEmpty());
+        WorldPoint best = combatSafe.get(0);
+        assertFalse(spikes.contains(best));
+        assertTrue(VardorvisArenaSolver.isInMeleeRange(best, bossSw, 2, 1));
+    }
+
+    @Test
+    public void testHasSafeMeleeApproachAntiSuicideGuard()
+    {
+        WorldPoint bossSw = new WorldPoint(1128, 3418, 0);
+        Set<WorldPoint> walkable = VardorvisArenaSolver.getDefaultWalkableArenaTiles();
+
+        // Already in cardinal melee range -> safe even if adjacent tiles have spikes
+        WorldPoint playerInRange = new WorldPoint(1128, 3417, 0);
+        Set<WorldPoint> adjacentSpikes = Collections.singleton(new WorldPoint(1129, 3417, 0));
+        assertTrue(VardorvisArenaSolver.hasSafeMeleeApproach(
+                playerInRange, bossSw, 2, 1, adjacentSpikes, walkable));
+
+        // Out of range and all melee approach tiles within 2 tiles are covered by hazards -> false
+        WorldPoint farPlayer = new WorldPoint(1126, 3415, 0);
+        Set<WorldPoint> blockingHazards = new LinkedHashSet<>();
+        blockingHazards.add(new WorldPoint(1127, 3418, 0));
+        blockingHazards.add(new WorldPoint(1127, 3419, 0));
+        blockingHazards.add(new WorldPoint(1128, 3417, 0));
+        blockingHazards.add(new WorldPoint(1129, 3417, 0));
+        assertFalse(VardorvisArenaSolver.hasSafeMeleeApproach(
+                farPlayer, bossSw, 2, 1, blockingHazards, walkable));
+    }
 }

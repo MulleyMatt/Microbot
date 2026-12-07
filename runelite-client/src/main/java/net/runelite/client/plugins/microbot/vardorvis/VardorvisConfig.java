@@ -9,48 +9,314 @@ import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
 import net.runelite.client.config.FontType;
+import net.runelite.client.config.Keybind;
 import net.runelite.client.config.Range;
 import net.runelite.client.config.Units;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 
 import java.awt.Color;
+import java.awt.event.KeyEvent;
 
 @ConfigGroup(VardorvisConfig.GROUP)
 public interface VardorvisConfig extends Config
 {
     String GROUP = "vardorvishelper";
+    String KEY_AUTOMATE_FIGHT = "automateFight";
+
+    @ConfigSection(
+            name = "Full Fight Automation",
+            description = "Opt-in continuous arena fight automation: dodging, Strangle QTE, prayers, eating, potions, Death Charge, Thralls, special attack, looting, and emergency escape",
+            position = 0,
+            closedByDefault = false
+    )
+    String fullAutomationSection = "fullAutomationSection";
 
     @ConfigSection(
             name = "Fight & Micro-Assists",
             description = "Opt-in client-thread-safe auto-prayer, auto-drink prayer potions, auto-thralls, and prayer tab markers",
-            position = 0
+            position = 1
     )
     String fightAssistsSection = "fightAssistsSection";
 
     @ConfigSection(
             name = "Mechanics, Hazards & Safe Tiles",
             description = "Swinging axes, trajectory lanes, darting spikes, Head Gaze, Strangle QTE spores, and dynamic safe tiles",
-            position = 1
+            position = 2
     )
     String hazardsMovementSection = "hazardsMovementSection";
 
     @ConfigSection(
             name = "Supply Prep (Bank & GE)",
             description = "Vardorvis melee trip supply checklist and 1-click Bank & Grand Exchange filter buttons",
-            position = 2
+            position = 3
     )
     String supplyPrepSection = "supplyPrepSection";
 
     @ConfigSection(
             name = "Display & Audio",
             description = "HUD panel, kill timer, sound alerts, and scene rendering styles",
-            position = 3,
+            position = 4,
             closedByDefault = true
     )
     String displayAudioSection = "displayAudioSection";
 
     // =========================================================================
-    // Section 0: Fight & Micro-Assists
+    // Section 0: Full Fight Automation
+    // =========================================================================
+
+    @ConfigItem(
+            name = "Automate Entire Fight",
+            keyName = KEY_AUTOMATE_FIGHT,
+            description = "Automates continuous Vardorvis arena kills: dodging axes and spikes, popping Strangle spores, Head Gaze and melee prayers, eating, potions, Thralls, Death Charge, special attack, looting, and emergency escape",
+            position = 0,
+            section = fullAutomationSection
+    )
+    default boolean automateFight()
+    {
+        return false;
+    }
+
+    @ConfigItem(
+            name = "Stop Automation Keybind",
+            keyName = "stopAutomationKeybind",
+            description = "Press this keybind at any time to immediately stop full fight automation and take manual control",
+            position = 1,
+            section = fullAutomationSection
+    )
+    default Keybind stopAutomationKeybind()
+    {
+        return new Keybind(KeyEvent.VK_F12, 0);
+    }
+
+    @Range(min = 20, max = 95)
+    @ConfigItem(
+            name = "Eat Food Below HP",
+            keyName = "eatHpThreshold",
+            description = "Eats primary hard food during combat when hitpoints drop to or below this value",
+            position = 2,
+            section = fullAutomationSection
+    )
+    default int eatHpThreshold()
+    {
+        return 55;
+    }
+
+    @Range(min = 15, max = 85)
+    @ConfigItem(
+            name = "Combo-Eat Karambwan Below HP",
+            keyName = "comboEatHpThreshold",
+            description = "Combo-eats a Cooked Karambwan on the same tick when hitpoints drop to or below this value",
+            position = 3,
+            section = fullAutomationSection
+    )
+    default int comboEatHpThreshold()
+    {
+        return 35;
+    }
+
+    @Range(min = 40, max = 99)
+    @ConfigItem(
+            name = "Heal Between Kills To HP",
+            keyName = "betweenKillHealHp",
+            description = "Heals with food between kills until hitpoints reach at least this value (capped at max HP - 5)",
+            position = 4,
+            section = fullAutomationSection
+    )
+    default int betweenKillHealHp()
+    {
+        return 75;
+    }
+
+    @ConfigItem(
+            name = "Auto-Drink Super Combat Potion",
+            keyName = "autoDrinkCombatPotion",
+            description = "Automatically drinks Divine super combat or Super combat potions (lowest dose first) when Strength boost fades",
+            position = 5,
+            section = fullAutomationSection
+    )
+    default boolean autoDrinkCombatPotion()
+    {
+        return true;
+    }
+
+    @Range(min = 0, max = 19)
+    @ConfigItem(
+            name = "Re-Boost Strength Below (+Lvls)",
+            keyName = "combatReboostThreshold",
+            description = "Re-drinks Super combat when boosted Strength minus base Strength is at or below this bonus",
+            position = 6,
+            section = fullAutomationSection
+    )
+    default int combatReboostThreshold()
+    {
+        return 5;
+    }
+
+    @ConfigItem(
+            name = "Auto-Drink Stamina Potion",
+            keyName = "autoDrinkStamina",
+            description = "Automatically drinks a Stamina potion (lowest dose first) when run energy drops below threshold without Stamina active",
+            position = 7,
+            section = fullAutomationSection
+    )
+    default boolean autoDrinkStamina()
+    {
+        return true;
+    }
+
+    @Range(min = 10, max = 90)
+    @ConfigItem(
+            name = "Drink Stamina Below Run %",
+            keyName = "staminaEnergyThreshold",
+            description = "Drinks a Stamina potion when run energy percentage drops below this threshold",
+            position = 8,
+            section = fullAutomationSection
+    )
+    default int staminaEnergyThreshold()
+    {
+        return 40;
+    }
+
+    @ConfigItem(
+            name = "Auto-Cast Death Charge",
+            keyName = "autoCastDeathCharge",
+            description = "Automatically casts Death Charge near the end of each kill when on the Arceuus spellbook with runes",
+            position = 9,
+            section = fullAutomationSection
+    )
+    default boolean autoCastDeathCharge()
+    {
+        return true;
+    }
+
+    @Range(min = 30, max = 400)
+    @ConfigItem(
+            name = "Death Charge Boss HP Threshold",
+            keyName = "deathChargeHpThreshold",
+            description = "Casts Death Charge when Vardorvis's estimated HP drops to or below this value",
+            position = 10,
+            section = fullAutomationSection
+    )
+    default int deathChargeHpThreshold()
+    {
+        return 150;
+    }
+
+    @ConfigItem(
+            name = "Auto-Use Main Weapon Spec",
+            keyName = "autoSpecialAttack",
+            description = "Automatically toggles your equipped main weapon's Special Attack when energy and boss HP thresholds are met",
+            position = 11,
+            section = fullAutomationSection
+    )
+    default boolean autoSpecialAttack()
+    {
+        return true;
+    }
+
+    @Range(min = 25, max = 100)
+    @ConfigItem(
+            name = "Min Spec Energy %",
+            keyName = "specialAttackMinEnergy",
+            description = "Minimum special attack energy percentage required before activating Special Attack",
+            position = 12,
+            section = fullAutomationSection
+    )
+    default int specialAttackMinEnergy()
+    {
+        return 50;
+    }
+
+    @Range(min = 10, max = 100)
+    @ConfigItem(
+            name = "Use Spec Below Boss HP %",
+            keyName = "specialAttackBelowHpPercent",
+            description = "Activates Special Attack when Vardorvis's HP percentage is at or below this value (100 = anytime)",
+            position = 13,
+            section = fullAutomationSection
+    )
+    default int specialAttackBelowHpPercent()
+    {
+        return 100;
+    }
+
+    @ConfigItem(
+            name = "Auto-Loot Drops & Temple Key",
+            keyName = "autoLootDrops",
+            description = "Automatically loots Temple key, uniques, clues, and drops meeting the minimum GP value after each kill",
+            position = 14,
+            section = fullAutomationSection
+    )
+    default boolean autoLootDrops()
+    {
+        return true;
+    }
+
+    @Range(min = 0, max = 1000000)
+    @ConfigItem(
+            name = "Minimum Loot Value (GP)",
+            keyName = "minLootValue",
+            description = "Minimum Grand Exchange stack value in GP required to loot standard drops between kills",
+            position = 15,
+            section = fullAutomationSection
+    )
+    default int minLootValue()
+    {
+        return 5000;
+    }
+
+    @ConfigItem(
+            name = "Drop Empty Vials",
+            keyName = "autoDropEmptyVials",
+            description = "Automatically drops empty vials between kills or when inventory space is needed",
+            position = 16,
+            section = fullAutomationSection
+    )
+    default boolean autoDropEmptyVials()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            name = "Emergency Escape / Restock Teleport",
+            keyName = "autoEmergencyTeleport",
+            description = "Automatically breaks your configured escape teleport when critical HP with no food, or between kills when out of food or prayer",
+            position = 17,
+            section = fullAutomationSection
+    )
+    default boolean autoEmergencyTeleport()
+    {
+        return true;
+    }
+
+    @Range(min = 10, max = 70)
+    @ConfigItem(
+            name = "Emergency Teleport HP (No Food)",
+            keyName = "emergencyTeleportHp",
+            description = "Emergency teleports mid-fight when hitpoints drop to or below this value and no food remains",
+            position = 18,
+            section = fullAutomationSection
+    )
+    default int emergencyTeleportHp()
+    {
+        return 30;
+    }
+
+    @Range(min = 0, max = 20)
+    @ConfigItem(
+            name = "Min Food To Start Next Kill",
+            keyName = "minFoodForNextKill",
+            description = "Restock teleports between kills instead of starting a new kill if carried food is below this count",
+            position = 19,
+            section = fullAutomationSection
+    )
+    default int minFoodForNextKill()
+    {
+        return 2;
+    }
+
+    // =========================================================================
+    // Section 1: Fight & Micro-Assists
     // =========================================================================
 
     @ConfigItem(

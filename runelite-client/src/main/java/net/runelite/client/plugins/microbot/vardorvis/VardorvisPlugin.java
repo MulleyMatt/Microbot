@@ -16,7 +16,6 @@ import net.runelite.api.HitsplatID;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
-import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.Prayer;
@@ -57,20 +56,21 @@ import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.Keybind;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.game.ItemManager;
+import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
-import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
-import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
+import net.runelite.client.plugins.microbot.helpercommon.HelperRunePouchUtil;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
-import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
-import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
@@ -80,6 +80,7 @@ import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisPrayerHe
 import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisSceneOverlay;
 import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisWidgetOverlay;
 import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.util.HotkeyListener;
 import net.runelite.client.util.Text;
 
 import javax.inject.Inject;
@@ -104,7 +105,7 @@ import java.util.function.Supplier;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Vardorvis Helper",
-        description = "Interactive Desert Treasure II & Post-Quest Vardorvis helper: Swinging Axe true tiles & projected paths, Darting Spikes & dynamic safe dodge tiles, Head Gaze prayer flicks, Strangle blood spore QTE highlights, opt-in auto-prayer, auto-drink prayer potions, auto-thralls, and 1-click Bank & GE filters",
+        description = "Interactive Desert Treasure II & Post-Quest Vardorvis helper: Swinging Axe true tiles & projected paths, Darting Spikes & dynamic safe dodge tiles, Head Gaze prayer flicks, Strangle blood spore QTE highlights, opt-in full-fight automation, auto-prayer, auto-drink prayer potions, auto-thralls, and 1-click Bank & GE filters",
         tags = {"user", "helper", "vardorvis", "dt2", "desert treasure", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false
 )
@@ -333,6 +334,15 @@ public class VardorvisPlugin extends Plugin
     @Inject
     private VardorvisFlashOverlay flashOverlay;
 
+    @Inject
+    private ItemManager itemManager;
+
+    @Inject
+    private ConfigManager configManager;
+
+    @Inject
+    private KeyManager keyManager;
+
     @Getter
     private NPC vardorvisNpc;
 
@@ -393,6 +403,9 @@ public class VardorvisPlugin extends Plugin
     private final List<WorldPoint> recommendedSafeTiles = new ArrayList<>();
 
     @Getter
+    private Set<WorldPoint> lastWalkableArenaTiles = VardorvisArenaSolver.getDefaultWalkableArenaTiles();
+
+    @Getter
     private boolean playerInHazardDanger;
 
     @Getter
@@ -414,7 +427,22 @@ public class VardorvisPlugin extends Plugin
 
     private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
     private final HelperClientInvoker clientInvoker = new HelperClientInvoker();
+    private final VardorvisFightAutomation fightAutomation = new VardorvisFightAutomation();
     Supplier<Rs2PrayerEnum> offensivePrayerSelector = Rs2Prayer::getBestMeleePrayer;
+    Predicate<Rs2Thrall> thrallRuneChecker = Rs2Magic::hasRequiredRunes;
+
+    private volatile boolean automationStoppedOverride;
+    private boolean automationEngagedInArena;
+
+    private final HotkeyListener stopAutomationHotkeyListener = new HotkeyListener(
+            () -> config != null ? config.stopAutomationKeybind() : Keybind.NOT_SET)
+    {
+        @Override
+        public void hotkeyPressed()
+        {
+            disableFullAutomation("Manual Override", true);
+        }
+    };
 
     HelperPrayerDebouncer getPrayerDebouncer()
     {
@@ -424,6 +452,56 @@ public class VardorvisPlugin extends Plugin
     HelperClientInvoker getClientInvoker()
     {
         return clientInvoker;
+    }
+
+    public VardorvisFightAutomation getFightAutomation()
+    {
+        return fightAutomation;
+    }
+
+    HotkeyListener getStopAutomationHotkeyListener()
+    {
+        return stopAutomationHotkeyListener;
+    }
+
+    public boolean isAutomationStoppedOverride()
+    {
+        return automationStoppedOverride;
+    }
+
+    public boolean isFullAutomationActive()
+    {
+        return config != null && config.automateFight() && !automationStoppedOverride;
+    }
+
+    public void disableFullAutomation(String reason, boolean clearPendingMenu)
+    {
+        boolean wasActive = isFullAutomationActive();
+        automationStoppedOverride = true;
+        automationEngagedInArena = false;
+        fightAutomation.reset();
+        String label = (reason != null && !reason.isEmpty()) ? "Stopped (" + reason + ")" : "Stopped";
+        fightAutomation.setStatusLabel(label);
+        if (clearPendingMenu)
+        {
+            Microbot.targetMenu = null;
+        }
+        if (configManager != null)
+        {
+            configManager.setConfiguration(VardorvisConfig.GROUP, VardorvisConfig.KEY_AUTOMATE_FIGHT, false);
+        }
+        if (wasActive && client != null && client.getGameState() == GameState.LOGGED_IN && clientThread != null)
+        {
+            String msg = "<col=ff6600>[Vardorvis Helper] Full fight automation stopped"
+                    + (reason != null && !reason.isEmpty() ? " (" + reason + ")" : "")
+                    + ".</col>";
+            clientThread.invokeLater(() -> {
+                if (client.getGameState() == GameState.LOGGED_IN)
+                {
+                    client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", msg, null);
+                }
+            });
+        }
     }
 
     @Provides
@@ -441,6 +519,10 @@ public class VardorvisPlugin extends Plugin
         overlayManager.add(prayerHelperOverlay);
         overlayManager.add(widgetOverlay);
         overlayManager.add(flashOverlay);
+        if (keyManager != null)
+        {
+            keyManager.registerKeyListener(stopAutomationHotkeyListener);
+        }
         clientThread.invokeLater(() -> {
             if (bankInterface.isBankOpen())
             {
@@ -457,6 +539,10 @@ public class VardorvisPlugin extends Plugin
     protected void shutDown()
     {
         reset();
+        if (keyManager != null)
+        {
+            keyManager.unregisterKeyListener(stopAutomationHotkeyListener);
+        }
         overlayManager.remove(hudOverlay);
         overlayManager.remove(sceneOverlay);
         overlayManager.remove(prayerHelperOverlay);
@@ -501,7 +587,11 @@ public class VardorvisPlugin extends Plugin
         lastPrayerPotionDrinkTick = -PRAYER_POTION_DRINK_COOLDOWN_TICKS;
         lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
         lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
+        lastWalkableArenaTiles = VardorvisArenaSolver.getDefaultWalkableArenaTiles();
+        automationStoppedOverride = false;
+        automationEngagedInArena = false;
         prayerDebouncer.reset();
+        fightAutomation.reset();
     }
 
     private void resetFightOnly()
@@ -527,6 +617,7 @@ public class VardorvisPlugin extends Plugin
         headGazeTelegraphTicks = 0;
         fightStartInstant = null;
         prayerDebouncer.reset();
+        fightAutomation.resetFightOnly();
     }
 
     @Subscribe
@@ -839,11 +930,27 @@ public class VardorvisPlugin extends Plugin
 
         if (!inVardorvisArena)
         {
+            if (automationEngagedInArena && isFullAutomationActive())
+            {
+                disableFullAutomation("Teleported / Left Arena", false);
+            }
             if (inActiveFight)
             {
                 resetFightOnly();
             }
             return;
+        }
+
+        if (isFullAutomationActive())
+        {
+            Player local = client.getLocalPlayer();
+            WorldPoint pt = local != null && local.getLocalLocation() != null
+                    ? toTemplateWorldPoint(local.getLocalLocation())
+                    : null;
+            if (inActiveFight || (pt != null && VardorvisArenaSolver.isInsideArena(pt)))
+            {
+                automationEngagedInArena = true;
+            }
         }
 
         refreshVardorvisHpAndFightState();
@@ -866,6 +973,14 @@ public class VardorvisPlugin extends Plugin
             handleAutoDrinkPrayerPotion();
             handleAutoThrall();
             checkLowPrayerAlert();
+            if (isFullAutomationActive())
+            {
+                fightAutomation.onActiveFightTick(client, config, this, clientInvoker, totalTicks);
+            }
+        }
+        else if (isFullAutomationActive())
+        {
+            fightAutomation.onBetweenKillsTick(client, config, this, clientInvoker, prayerDebouncer, itemManager, totalTicks);
         }
     }
 
@@ -946,6 +1061,7 @@ public class VardorvisPlugin extends Plugin
         }
         boolean anyPrayerActive = isAnyOverheadOrMeleePrayerActive();
         resetFightOnly();
+        fightAutomation.onBossDefeated(totalTicks);
         if (anyPrayerActive)
         {
             postKillPrayerReminder = true;
@@ -1136,13 +1252,15 @@ public class VardorvisPlugin extends Plugin
                 || axeCurrentTiles.contains(playerTemplate)
                 || axePathTiles.contains(playerTemplate);
 
+        Set<WorldPoint> walkable = buildWalkableArenaTiles();
+        lastWalkableArenaTiles = walkable;
+
         if (playerInHazardDanger || !spikeDangerTiles.isEmpty() || !axeCurrentTiles.isEmpty())
         {
             WorldPoint bossSw = vardorvisNpc != null ? toTemplateWorldPoint(vardorvisNpc.getWorldLocation()) : null;
             int bossSize = vardorvisNpc != null && vardorvisNpc.getTransformedComposition() != null
                     ? Math.max(1, vardorvisNpc.getTransformedComposition().getSize())
                     : 2;
-            Set<WorldPoint> walkable = buildWalkableArenaTiles();
             recommendedSafeTiles.addAll(VardorvisArenaSolver.findSafeDodgeTiles(
                     playerTemplate,
                     bossSw,
@@ -1202,7 +1320,7 @@ public class VardorvisPlugin extends Plugin
 
     public WorldPoint toTemplateWorldPoint(LocalPoint localPoint)
     {
-        if (client == null || localPoint == null)
+        if (client == null || localPoint == null || client.getWorldView(localPoint.getWorldView()) == null)
         {
             return null;
         }
@@ -1352,8 +1470,9 @@ public class VardorvisPlugin extends Plugin
         }
 
         int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        boolean autoFight = isFullAutomationActive();
 
-        if (config.autoSwitchPrayers())
+        if (config.autoSwitchPrayers() || autoFight)
         {
             Prayer targetOverhead = getRequiredOverheadPrayer();
             Rs2PrayerEnum targetRs2Prayer = toRs2PrayerEnum(targetOverhead);
@@ -1365,7 +1484,7 @@ public class VardorvisPlugin extends Plugin
             }
         }
 
-        if (config.autoOffensivePrayer())
+        if (config.autoOffensivePrayer() || autoFight)
         {
             Rs2PrayerEnum bestMelee = offensivePrayerSelector.get();
             if (bestMelee != null && client.getRealSkillLevel(Skill.PRAYER) >= bestMelee.getLevel())
@@ -1389,8 +1508,15 @@ public class VardorvisPlugin extends Plugin
         int currentPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
         int maxPrayer = client.getRealSkillLevel(Skill.PRAYER);
 
+        boolean autoFight = isFullAutomationActive();
+        boolean prayerDrinkEnabled = config.autoDrinkPrayerPotion() || autoFight;
+        if (autoFight && !fightAutomation.canDrinkPotion(totalTicks))
+        {
+            return;
+        }
+
         if (!shouldAttemptPrayerPotionDrink(
-                config.autoDrinkPrayerPotion(),
+                prayerDrinkEnabled,
                 inActiveFight,
                 playerAlive,
                 bossDead,
@@ -1431,6 +1557,7 @@ public class VardorvisPlugin extends Plugin
                 2))
         {
             lastPrayerPotionDrinkTick = totalTicks;
+            fightAutomation.recordPotionDrinkTick(totalTicks);
         }
     }
 
@@ -1501,7 +1628,8 @@ public class VardorvisPlugin extends Plugin
 
     private void handleAutoThrall()
     {
-        if (config == null || !config.autoCastThrall() || client == null || client.getGameState() != GameState.LOGGED_IN)
+        if (config == null || (!config.autoCastThrall() && !isFullAutomationActive())
+                || client == null || client.getGameState() != GameState.LOGGED_IN)
         {
             return;
         }
@@ -1513,8 +1641,10 @@ public class VardorvisPlugin extends Plugin
         boolean thrallActiveOrCooldown = client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_ACTIVE) == 1
                 || client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_COOLDOWN) >= 1;
         int spellbookVarbit = client.getVarbitValue(VarbitID.SPELLBOOK);
-        boolean hasBookOfTheDead = Rs2Inventory.hasItem(ItemID.BOOK_OF_THE_DEAD)
-                || Rs2Equipment.isWearing(ItemID.BOOK_OF_THE_DEAD);
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        ItemContainer equip = client.getItemContainer(InventoryID.WORN);
+        boolean hasBookOfTheDead = HelperRunePouchUtil.countItemInContainer(inv, ItemID.BOOK_OF_THE_DEAD) > 0
+                || HelperRunePouchUtil.countItemInContainer(equip, ItemID.BOOK_OF_THE_DEAD) > 0;
 
         if (!shouldAttemptThrallCast(
                 inActiveFight,
@@ -1537,7 +1667,7 @@ public class VardorvisPlugin extends Plugin
                 desiredType,
                 client.getBoostedSkillLevel(Skill.MAGIC),
                 client.getBoostedSkillLevel(Skill.PRAYER),
-                Rs2Magic::hasRequiredRunes
+                thrallRuneChecker
         );
 
         if (targetThrall == null)
@@ -1551,26 +1681,10 @@ public class VardorvisPlugin extends Plugin
             return;
         }
 
-        Rectangle bounds = Rs2UiHelper.getDefaultRectangle();
-        Widget spellWidget = client.getWidget(componentId);
-        if (spellWidget != null && spellWidget.getBounds() != null
-                && spellWidget.getBounds().width > 0 && spellWidget.getBounds().height > 0)
+        if (clientInvoker.invokeSpellWidget(client, componentId, targetThrall.getName()))
         {
-            bounds = spellWidget.getBounds();
+            lastThrallCastTick = totalTicks;
         }
-
-        Microbot.doInvoke(
-                new NewMenuEntry()
-                        .option("Cast")
-                        .target("<col=00ff00>" + targetThrall.getName() + "</col>")
-                        .identifier(1)
-                        .opcode(MenuAction.CC_OP.getId())
-                        .param0(-1)
-                        .param1(componentId)
-                        .itemId(-1),
-                bounds
-        );
-        lastThrallCastTick = totalTicks;
     }
 
     private void handlePostKillPrayerDisable()
@@ -1579,7 +1693,9 @@ public class VardorvisPlugin extends Plugin
         {
             return;
         }
-        if (!config.autoDisablePrayersOnKill() || (!config.autoSwitchPrayers() && !config.autoOffensivePrayer()))
+        boolean autoFight = isFullAutomationActive();
+        if ((!config.autoDisablePrayersOnKill() && !autoFight)
+                || (!config.autoSwitchPrayers() && !config.autoOffensivePrayer() && !autoFight))
         {
             return;
         }
@@ -1816,6 +1932,10 @@ public class VardorvisPlugin extends Plugin
         {
             activateFightIfNeeded();
             beginStrangleQte();
+            if (isFullAutomationActive())
+            {
+                fightAutomation.handleStrangleQteIfEnabled(client, config, this, clientInvoker, totalTicks);
+            }
         }
     }
 
@@ -1836,5 +1956,26 @@ public class VardorvisPlugin extends Plugin
     public void onGrandExchangeSearched(GrandExchangeSearched event)
     {
         geInterface.onGrandExchangeSearched(event);
+    }
+
+    @Subscribe
+    public void onConfigChanged(ConfigChanged event)
+    {
+        if (event == null || !VardorvisConfig.GROUP.equals(event.getGroup()))
+        {
+            return;
+        }
+        if (VardorvisConfig.KEY_AUTOMATE_FIGHT.equals(event.getKey()))
+        {
+            if ("true".equalsIgnoreCase(event.getNewValue()))
+            {
+                automationStoppedOverride = false;
+            }
+            else
+            {
+                automationEngagedInArena = false;
+                fightAutomation.reset();
+            }
+        }
     }
 }
