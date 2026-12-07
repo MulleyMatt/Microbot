@@ -13,6 +13,9 @@ import net.runelite.api.Constants;
 import net.runelite.api.GameState;
 import net.runelite.api.GraphicsObject;
 import net.runelite.api.HitsplatID;
+import net.runelite.api.Item;
+import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
@@ -46,6 +49,7 @@ import net.runelite.api.events.WidgetClosed;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.SpotanimID;
@@ -57,6 +61,7 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
@@ -99,7 +104,7 @@ import java.util.function.Supplier;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Vardorvis Helper",
-        description = "Interactive Desert Treasure II & Post-Quest Vardorvis helper: Swinging Axe true tiles & projected paths, Darting Spikes & dynamic safe dodge tiles, Head Gaze prayer flicks, Strangle blood spore QTE highlights, opt-in auto-prayer & auto-thralls, and 1-click Bank & GE filters",
+        description = "Interactive Desert Treasure II & Post-Quest Vardorvis helper: Swinging Axe true tiles & projected paths, Darting Spikes & dynamic safe dodge tiles, Head Gaze prayer flicks, Strangle blood spore QTE highlights, opt-in auto-prayer, auto-drink prayer potions, auto-thralls, and 1-click Bank & GE filters",
         tags = {"user", "helper", "vardorvis", "dt2", "desert treasure", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false
 )
@@ -145,8 +150,38 @@ public class VardorvisPlugin extends Plugin
     };
 
     public static final int THRALL_RECAST_DEBOUNCE_TICKS = 3;
+    public static final int PRAYER_POTION_DRINK_COOLDOWN_TICKS = 3;
     public static final int LOW_PRAYER_ALERT_COOLDOWN_TICKS = 8;
     public static final int MECHANIC_ALERT_COOLDOWN_TICKS = 3;
+
+    public static final int[] PRAYER_RESTORE_POTION_PRIORITY_IDS = {
+            ItemID._1DOSEPRAYERRESTORE,
+            ItemID._2DOSEPRAYERRESTORE,
+            ItemID._3DOSEPRAYERRESTORE,
+            ItemID._4DOSEPRAYERRESTORE,
+            ItemID._1DOSE2RESTORE,
+            ItemID._2DOSE2RESTORE,
+            ItemID._3DOSE2RESTORE,
+            ItemID._4DOSE2RESTORE,
+            ItemID.SANFEW_SALVE_1_DOSE,
+            ItemID.SANFEW_SALVE_2_DOSE,
+            ItemID.SANFEW_SALVE_3_DOSE,
+            ItemID.SANFEW_SALVE_4_DOSE,
+            ItemID.HUNTER_MIX_MOONMOTH_1DOSE,
+            ItemID.HUNTER_MIX_MOONMOTH_2DOSE
+    };
+
+    private static final Map<Integer, Integer> PRAYER_POTION_PRIORITY_RANK;
+
+    static
+    {
+        Map<Integer, Integer> rank = new HashMap<>();
+        for (int i = 0; i < PRAYER_RESTORE_POTION_PRIORITY_IDS.length; i++)
+        {
+            rank.put(PRAYER_RESTORE_POTION_PRIORITY_IDS[i], i);
+        }
+        PRAYER_POTION_PRIORITY_RANK = Collections.unmodifiableMap(rank);
+    }
 
     private static final int BLOCKED_TILE_MASK =
             CollisionDataFlag.BLOCK_MOVEMENT_FULL
@@ -161,6 +196,16 @@ public class VardorvisPlugin extends Plugin
     {
         Prayer prayer;
         int remainingCycles;
+    }
+
+    /**
+     * Matched inventory slot and item ID for a prayer-restoring potion.
+     */
+    @Value
+    public static class PrayerPotionSlot
+    {
+        int slot;
+        int itemId;
     }
 
     /**
@@ -363,15 +408,22 @@ public class VardorvisPlugin extends Plugin
     private Duration lastKillDuration;
 
     private int lastThrallCastTick = -THRALL_RECAST_DEBOUNCE_TICKS;
+    private int lastPrayerPotionDrinkTick = -PRAYER_POTION_DRINK_COOLDOWN_TICKS;
     private int lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
     private int lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
 
     private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final HelperClientInvoker clientInvoker = new HelperClientInvoker();
     Supplier<Rs2PrayerEnum> offensivePrayerSelector = Rs2Prayer::getBestMeleePrayer;
 
     HelperPrayerDebouncer getPrayerDebouncer()
     {
         return prayerDebouncer;
+    }
+
+    HelperClientInvoker getClientInvoker()
+    {
+        return clientInvoker;
     }
 
     @Provides
@@ -446,6 +498,7 @@ public class VardorvisPlugin extends Plugin
         fightStartInstant = null;
         lastKillDuration = null;
         lastThrallCastTick = -THRALL_RECAST_DEBOUNCE_TICKS;
+        lastPrayerPotionDrinkTick = -PRAYER_POTION_DRINK_COOLDOWN_TICKS;
         lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
         lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
         prayerDebouncer.reset();
@@ -810,6 +863,7 @@ public class VardorvisPlugin extends Plugin
         if (inActiveFight)
         {
             handleAutoPrayers();
+            handleAutoDrinkPrayerPotion();
             handleAutoThrall();
             checkLowPrayerAlert();
         }
@@ -1320,6 +1374,129 @@ public class VardorvisPlugin extends Plugin
                 prayerDebouncer.tryToggle(bestMelee, true, active, tick);
             }
         }
+    }
+
+    private void handleAutoDrinkPrayerPotion()
+    {
+        if (config == null || client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+
+        boolean playerAlive = HelperPrayerDebouncer.isPlayerAlive(client);
+        boolean bossDead = vardorvisNpc != null && vardorvisNpc.isDead();
+        boolean uiBusy = client.isMenuOpen() || client.isWidgetSelected();
+        int currentPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
+        int maxPrayer = client.getRealSkillLevel(Skill.PRAYER);
+
+        if (!shouldAttemptPrayerPotionDrink(
+                config.autoDrinkPrayerPotion(),
+                inActiveFight,
+                playerAlive,
+                bossDead,
+                strangleActive,
+                uiBusy,
+                currentPrayer,
+                maxPrayer,
+                config.autoDrinkPrayerThreshold(),
+                totalTicks,
+                lastPrayerPotionDrinkTick))
+        {
+            return;
+        }
+
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        if (inv == null)
+        {
+            return;
+        }
+
+        PrayerPotionSlot potionSlot = findBestPrayerPotionSlot(inv.getItems());
+        if (potionSlot == null)
+        {
+            return;
+        }
+
+        ItemComposition comp = client.getItemDefinition(potionSlot.getItemId());
+        String target = (comp != null && comp.getName() != null && !comp.getName().isEmpty())
+                ? "<col=ff9040>" + comp.getName() + "</col>"
+                : "";
+
+        if (clientInvoker.invokeInventoryAction(
+                client,
+                potionSlot.getSlot(),
+                potionSlot.getItemId(),
+                "Drink",
+                target,
+                2))
+        {
+            lastPrayerPotionDrinkTick = totalTicks;
+        }
+    }
+
+    /**
+     * Pure helper: finds the highest-priority, lowest-dose prayer-restoring potion in inventory.
+     */
+    public static PrayerPotionSlot findBestPrayerPotionSlot(Item[] inventoryItems)
+    {
+        if (inventoryItems == null || inventoryItems.length == 0)
+        {
+            return null;
+        }
+
+        int bestSlot = -1;
+        int bestItemId = -1;
+        int bestRank = Integer.MAX_VALUE;
+
+        for (int i = 0; i < inventoryItems.length; i++)
+        {
+            Item item = inventoryItems[i];
+            if (item == null || item.getQuantity() <= 0)
+            {
+                continue;
+            }
+            Integer rank = PRAYER_POTION_PRIORITY_RANK.get(item.getId());
+            if (rank != null && rank < bestRank)
+            {
+                bestRank = rank;
+                bestSlot = i;
+                bestItemId = item.getId();
+            }
+        }
+
+        return bestSlot >= 0 ? new PrayerPotionSlot(bestSlot, bestItemId) : null;
+    }
+
+    /**
+     * Pure helper: evaluates whether an automatic prayer potion sip should be attempted this tick.
+     */
+    public static boolean shouldAttemptPrayerPotionDrink(
+            boolean enabled,
+            boolean inActiveFight,
+            boolean playerAlive,
+            boolean isBossDead,
+            boolean isStrangleActive,
+            boolean uiBusy,
+            int currentPrayer,
+            int maxPrayer,
+            int threshold,
+            int currentTick,
+            int lastDrinkTick)
+    {
+        if (!enabled || !inActiveFight || !playerAlive || isBossDead || isStrangleActive || uiBusy)
+        {
+            return false;
+        }
+        int effectiveThreshold = Math.max(1, threshold);
+        if (currentPrayer < 0 || currentPrayer >= effectiveThreshold)
+        {
+            return false;
+        }
+        if (maxPrayer > 0 && currentPrayer >= maxPrayer)
+        {
+            return false;
+        }
+        return currentTick - lastDrinkTick >= PRAYER_POTION_DRINK_COOLDOWN_TICKS;
     }
 
     private void handleAutoThrall()

@@ -173,10 +173,12 @@ public class VardorvisHudOverlay extends OverlayPanel
         }
 
         int prayerPts = client.getBoostedSkillLevel(Skill.PRAYER);
+        boolean lowPrayer = prayerPts <= config.lowPrayerThreshold()
+                || (config.autoDrinkPrayerPotion() && prayerPts < config.autoDrinkPrayerThreshold());
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Micro-Assists:")
                 .right(buildMicroAssistStatus(prayerPts))
-                .rightColor(prayerPts <= config.lowPrayerThreshold() ? Color.ORANGE : new Color(160, 220, 255))
+                .rightColor(lowPrayer ? Color.ORANGE : new Color(160, 220, 255))
                 .build());
     }
 
@@ -216,8 +218,9 @@ public class VardorvisHudOverlay extends OverlayPanel
     private String buildMicroAssistStatus(int prayerPts)
     {
         String pray = config.autoSwitchPrayers() ? "AutoPray" : "ManualPray";
+        String pot = config.autoDrinkPrayerPotion() ? "+Pot" : "";
         String thrall = config.autoCastThrall() ? "+Thrall" : "";
-        return pray + thrall + " (P:" + prayerPts + ")";
+        return pray + pot + thrall + " (P:" + prayerPts + ")";
     }
 
     private void renderSupplyPrepHud()

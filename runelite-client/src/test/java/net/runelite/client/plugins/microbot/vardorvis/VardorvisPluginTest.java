@@ -2,6 +2,10 @@ package net.runelite.client.plugins.microbot.vardorvis;
 
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.Prayer;
@@ -12,17 +16,28 @@ import net.runelite.api.WorldView;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.SpotanimID;
+import net.runelite.api.widgets.Widget;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
+import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
+import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisFlashOverlay;
+import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisHudOverlay;
 import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisPrayerHelperOverlay;
+import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisSceneOverlay;
 import net.runelite.client.plugins.microbot.vardorvis.overlays.VardorvisWidgetOverlay;
+import net.runelite.client.ui.overlay.OverlayManager;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
+import java.awt.Rectangle;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,6 +52,9 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class VardorvisPluginTest
@@ -258,6 +276,292 @@ public class VardorvisPluginTest
         when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
         plugin.onGameTick(new GameTick());
         assertTrue(toggles.isEmpty());
+    }
+
+    @Test
+    public void testFindBestPrayerPotionSlotPrioritizesTypeAndLowestDose()
+    {
+        assertNull(VardorvisPlugin.findBestPrayerPotionSlot(null));
+        assertNull(VardorvisPlugin.findBestPrayerPotionSlot(new Item[0]));
+
+        // Non-prayer items (food, combat potion, Saradomin brew, prayer regen potion) are ignored
+        assertNull(VardorvisPlugin.findBestPrayerPotionSlot(new Item[]{
+                new Item(ItemID.ANGLERFISH, 1),
+                new Item(ItemID._4DOSEDIVINECOMBAT, 1),
+                new Item(ItemID._4DOSEPOTIONOFSARADOMIN, 1),
+                new Item(ItemID._4DOSE1PRAYER_REGENERATION, 1)
+        }));
+
+        // Zero-quantity items are skipped
+        assertNull(VardorvisPlugin.findBestPrayerPotionSlot(new Item[]{
+                new Item(ItemID._4DOSEPRAYERRESTORE, 0)
+        }));
+
+        // Prayer potion(1) beats Prayer potion(4) and Super restore(1)
+        VardorvisPlugin.PrayerPotionSlot bestPrayer = VardorvisPlugin.findBestPrayerPotionSlot(new Item[]{
+                new Item(ItemID._4DOSEPRAYERRESTORE, 1),
+                new Item(ItemID._1DOSE2RESTORE, 1),
+                new Item(ItemID._1DOSEPRAYERRESTORE, 1)
+        });
+        assertNotNull(bestPrayer);
+        assertEquals(2, bestPrayer.getSlot());
+        assertEquals(ItemID._1DOSEPRAYERRESTORE, bestPrayer.getItemId());
+
+        // Super restore(1) beats Super restore(4) when no Prayer potion is present
+        VardorvisPlugin.PrayerPotionSlot bestRestore = VardorvisPlugin.findBestPrayerPotionSlot(new Item[]{
+                new Item(ItemID._4DOSE2RESTORE, 1),
+                new Item(ItemID._1DOSE2RESTORE, 1),
+                new Item(ItemID.SANFEW_SALVE_1_DOSE, 1)
+        });
+        assertNotNull(bestRestore);
+        assertEquals(1, bestRestore.getSlot());
+        assertEquals(ItemID._1DOSE2RESTORE, bestRestore.getItemId());
+
+        // Fallback to Sanfew serum and Moonlight moth mix (lowest dose first)
+        VardorvisPlugin.PrayerPotionSlot bestSanfew = VardorvisPlugin.findBestPrayerPotionSlot(new Item[]{
+                new Item(ItemID.SANFEW_SALVE_4_DOSE, 1),
+                new Item(ItemID.HUNTER_MIX_MOONMOTH_1DOSE, 1),
+                new Item(ItemID.SANFEW_SALVE_2_DOSE, 1)
+        });
+        assertNotNull(bestSanfew);
+        assertEquals(2, bestSanfew.getSlot());
+        assertEquals(ItemID.SANFEW_SALVE_2_DOSE, bestSanfew.getItemId());
+
+        VardorvisPlugin.PrayerPotionSlot bestMoth = VardorvisPlugin.findBestPrayerPotionSlot(new Item[]{
+                new Item(ItemID.HUNTER_MIX_MOONMOTH_2DOSE, 1),
+                new Item(ItemID.HUNTER_MIX_MOONMOTH_1DOSE, 1)
+        });
+        assertNotNull(bestMoth);
+        assertEquals(1, bestMoth.getSlot());
+        assertEquals(ItemID.HUNTER_MIX_MOONMOTH_1DOSE, bestMoth.getItemId());
+    }
+
+    @Test
+    public void testShouldAttemptPrayerPotionDrinkDecisionGuards()
+    {
+        // Strict < 20 threshold (drinks at 19 or 0, skips at 20)
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, false, false, 20, 99, 20, 10, 0));
+        assertTrue(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, false, false, 19, 99, 20, 10, 0));
+        assertTrue(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, false, false, 0, 99, 20, 10, 0));
+
+        // Do not drink if already at/above max prayer
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, false, false, 15, 15, 20, 10, 0));
+
+        // Disabled, not in active fight, player dead, boss dead, Strangle QTE active, UI busy
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                false, true, true, false, false, false, 10, 99, 20, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, false, true, false, false, false, 10, 99, 20, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, false, false, false, false, 10, 99, 20, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, true, false, false, 10, 99, 20, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, true, false, 10, 99, 20, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, false, true, 10, 99, 20, 10, 0));
+
+        // 3-tick drink cooldown
+        assertFalse(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, false, false, 10, 99, 20, 12, 10));
+        assertTrue(VardorvisPlugin.shouldAttemptPrayerPotionDrink(
+                true, true, true, false, false, false, 10, 99, 20, 13, 10));
+    }
+
+    @Test
+    public void testAutoDrinkPrayerPotionRuntimeDispatchCooldownAndGuards() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(20);
+        when(client.isMenuOpen()).thenReturn(false);
+        when(client.isWidgetSelected()).thenReturn(false);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", new VardorvisConfig()
+        {
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean lowPrayerSoundAlert()
+            {
+                return false;
+            }
+        });
+        setField(plugin, "inVardorvisArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        NPC vardorvis = mock(NPC.class);
+        when(vardorvis.getId()).thenReturn(NpcID.VARDORVIS);
+        when(vardorvis.getAnimation()).thenReturn(-1);
+        when(vardorvis.isDead()).thenReturn(false);
+        setField(plugin, "vardorvisNpc", vardorvis);
+
+        WorldView wv = mock(WorldView.class);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IndexedObjectSet<NPC> emptyNpcs = mock(net.runelite.api.IndexedObjectSet.class);
+        when(emptyNpcs.iterator()).thenReturn(Collections.emptyIterator());
+        doReturn(emptyNpcs).when(wv).npcs();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<net.runelite.api.GraphicsObject> emptyGfx = mock(net.runelite.api.Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> emptyProjectiles = mock(net.runelite.api.Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID._3DOSE2RESTORE, 1),
+                new Item(ItemID._4DOSEPRAYERRESTORE, 1),
+                new Item(ItemID._1DOSEPRAYERRESTORE, 1)
+        });
+
+        Widget invContainer = mock(Widget.class);
+        Widget slotWidget0 = mock(Widget.class);
+        Widget slotWidget2 = mock(Widget.class);
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invContainer);
+        when(invContainer.isHidden()).thenReturn(false);
+        when(invContainer.getDynamicChildren()).thenReturn(new Widget[]{slotWidget0, null, slotWidget2});
+        when(slotWidget0.isHidden()).thenReturn(false);
+        when(slotWidget0.getBounds()).thenReturn(new Rectangle(570, 210, 32, 32));
+        when(slotWidget0.getActions()).thenReturn(new String[]{"Drink", "Use", null, null, "Drop"});
+        when(slotWidget2.isHidden()).thenReturn(false);
+        when(slotWidget2.getBounds()).thenReturn(new Rectangle(640, 210, 32, 32));
+        when(slotWidget2.getActions()).thenReturn(new String[]{"Drink", "Use", null, null, "Drop"});
+
+        ItemComposition prayer1Comp = mock(ItemComposition.class);
+        when(prayer1Comp.getName()).thenReturn("Prayer potion(1)");
+        when(client.getItemDefinition(ItemID._1DOSEPRAYERRESTORE)).thenReturn(prayer1Comp);
+
+        ItemComposition restore3Comp = mock(ItemComposition.class);
+        when(restore3Comp.getName()).thenReturn("Super restore(3)");
+        when(client.getItemDefinition(ItemID._3DOSE2RESTORE)).thenReturn(restore3Comp);
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.getClientInvoker().setInvokeActionForTest((entry, bounds) -> dispatched.add(entry));
+
+        // Prayer == 20 does not trigger drink
+        plugin.onGameTick(new GameTick());
+        assertTrue(dispatched.isEmpty());
+
+        // Prayer == 19 drinks Prayer potion(1) in slot 2
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(19);
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, dispatched.size());
+        NewMenuEntry first = dispatched.get(0);
+        assertEquals("Drink", first.getOption());
+        assertEquals("<col=ff9040>Prayer potion(1)</col>", first.getTarget());
+        assertEquals(1, first.getIdentifier());
+        assertEquals(MenuAction.CC_OP, first.getType());
+        assertEquals(2, first.getParam0());
+        assertEquals(InterfaceID.Inventory.ITEMS, first.getParam1());
+        assertEquals(ItemID._1DOSEPRAYERRESTORE, first.getItemId());
+
+        // Consume Prayer potion(1) and Prayer potion(4), leaving Super restore(3) in slot 0
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID._3DOSE2RESTORE, 1)
+        });
+
+        // Next 2 ticks are blocked by 3-tick cooldown
+        plugin.onGameTick(new GameTick());
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, dispatched.size());
+
+        // 3rd tick drinks Super restore(3)
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, dispatched.size());
+        NewMenuEntry second = dispatched.get(1);
+        assertEquals("Drink", second.getOption());
+        assertEquals("<col=ff9040>Super restore(3)</col>", second.getTarget());
+        assertEquals(0, second.getParam0());
+        assertEquals(ItemID._3DOSE2RESTORE, second.getItemId());
+
+        // Advance past cooldown and drop prayer to 0 -> still triggers drink
+        plugin.onGameTick(new GameTick());
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, dispatched.size());
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(0);
+        plugin.onGameTick(new GameTick());
+        assertEquals(3, dispatched.size());
+
+        // Strangle QTE active suppresses drinking (QTE widget visible keeps strangleActive true)
+        plugin.onGameTick(new GameTick());
+        plugin.onGameTick(new GameTick());
+        Widget qteMain = mock(Widget.class);
+        when(qteMain.isHidden()).thenReturn(false);
+        when(client.getWidget(InterfaceID.VardorvisQte.MAIN)).thenReturn(qteMain);
+        setField(plugin, "strangleActive", true);
+        plugin.onGameTick(new GameTick());
+        assertEquals(3, dispatched.size());
+
+        // Dead player suppresses drinking
+        when(client.getWidget(InterfaceID.VardorvisQte.MAIN)).thenReturn(null);
+        setField(plugin, "strangleActive", false);
+        when(local.isDead()).thenReturn(true);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        plugin.onGameTick(new GameTick());
+        assertEquals(3, dispatched.size());
+    }
+
+    @Test
+    public void testLifecycleDefersBankAndGeInitAndDestroyToClientThread() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        ClientThread clientThread = mock(ClientThread.class);
+        OverlayManager overlayManager = mock(OverlayManager.class);
+        VardorvisBankInterface bankInterface = mock(VardorvisBankInterface.class);
+        VardorvisGrandExchangeInterface geInterface = mock(VardorvisGrandExchangeInterface.class);
+        when(bankInterface.isBankOpen()).thenReturn(true);
+        when(geInterface.isAtGrandExchange()).thenReturn(true);
+
+        setField(plugin, "clientThread", clientThread);
+        setField(plugin, "overlayManager", overlayManager);
+        setField(plugin, "bankInterface", bankInterface);
+        setField(plugin, "geInterface", geInterface);
+        setField(plugin, "hudOverlay", mock(VardorvisHudOverlay.class));
+        setField(plugin, "sceneOverlay", mock(VardorvisSceneOverlay.class));
+        setField(plugin, "prayerHelperOverlay", mock(VardorvisPrayerHelperOverlay.class));
+        setField(plugin, "widgetOverlay", mock(VardorvisWidgetOverlay.class));
+        setField(plugin, "flashOverlay", mock(VardorvisFlashOverlay.class));
+
+        plugin.startUp();
+        verify(bankInterface, never()).init();
+        verify(geInterface, never()).init();
+
+        ArgumentCaptor<Runnable> startCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(clientThread).invokeLater(startCaptor.capture());
+        startCaptor.getValue().run();
+        verify(bankInterface).init();
+        verify(geInterface).init();
+
+        plugin.shutDown();
+        verify(bankInterface, never()).destroy();
+        verify(geInterface, never()).destroy();
+
+        ArgumentCaptor<Runnable> stopCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(clientThread, times(2)).invokeLater(stopCaptor.capture());
+        stopCaptor.getValue().run();
+        verify(bankInterface).destroy();
+        verify(geInterface).destroy();
     }
 
     private static void setField(Object target, String name, Object value) throws Exception
