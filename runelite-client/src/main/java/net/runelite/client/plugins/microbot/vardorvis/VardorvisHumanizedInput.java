@@ -11,7 +11,6 @@ import net.runelite.api.NPCComposition;
 import net.runelite.api.Perspective;
 import net.runelite.api.Player;
 import net.runelite.api.Point;
-import net.runelite.api.Prayer;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
@@ -29,9 +28,10 @@ import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.antiban.Rs2Antiban;
 import net.runelite.client.plugins.microbot.util.antiban.Rs2AntibanSettings;
-import net.runelite.client.plugins.microbot.util.antiban.SessionFatigue;
 import net.runelite.client.plugins.microbot.util.antiban.enums.ActivityIntensity;
+import net.runelite.client.plugins.microbot.util.input.InputLoop;
 import net.runelite.client.plugins.microbot.util.keyboard.Rs2Keyboard;
+import net.runelite.client.plugins.microbot.util.math.Rs2Random;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
@@ -41,6 +41,7 @@ import java.awt.Polygon;
 import java.awt.Rectangle;
 import java.awt.Shape;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -50,11 +51,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -64,14 +67,12 @@ import java.util.function.ToIntFunction;
 
 /**
  * Off-client-thread humanized input dispatcher for Vardorvis Full Fight Automation.
- * Executes F-key tab switches, NaturalMouse trajectories, jittered tile clicks,
- * Strangle QTE sweeps, anticipatory hovers, and subtle between-kill camera nudges
- * on a dedicated single-thread executor so the RuneLite client thread never blocks.
+ * Executes F-key tab switches, NaturalMouse trajectories, anisotropic jittered clicks,
+ * Strangle QTE sweeps, middle-mouse camera drags, idle fidgets/scrolls, and safe
+ * minor mistake corrections without blocking the RuneLite client thread.
  */
 public final class VardorvisHumanizedInput
 {
-    private static final int TAB_SWITCH_SCRIPT_ID = 915;
-
     private final AtomicLong combatGeneration = new AtomicLong(0L);
     private final AtomicLong escapeGeneration = new AtomicLong(0L);
     private final AtomicLong latestMoveSeq = new AtomicLong(0L);
@@ -111,7 +112,7 @@ public final class VardorvisHumanizedInput
             long deadline = System.currentTimeMillis() + durationMs;
             while (System.currentTimeMillis() < deadline)
             {
-                if (ScriptPauseController.isPaused() || Thread.currentThread().isInterrupted())
+                if (ScriptPauseController.isPaused() || Thread.currentThread().isInterrupted() || hasPendingUrgentWork())
                 {
                     break;
                 }
@@ -148,6 +149,71 @@ public final class VardorvisHumanizedInput
             Microbot.naturalMouse.moveOffScreen(100.0);
         }
     };
+    private volatile boolean customMiddleMouseDraggerForTest = false;
+    private volatile BiConsumer<Point, Point> middleMouseDragger = (startPoint, endPoint) ->
+            performMiddleMouseDrag(startPoint, endPoint, false);
+
+    private void performMiddleMouseDrag(Point startPoint, Point endPoint, boolean brisk)
+    {
+        if (startPoint == null || endPoint == null)
+        {
+            return;
+        }
+        InputLoop.run(emit -> {
+            if (brisk && hasPendingUrgentWork())
+            {
+                return;
+            }
+            if (Microbot.naturalMouse != null)
+            {
+                Microbot.naturalMouse.moveTo(startPoint.getX(), startPoint.getY());
+            }
+            else
+            {
+                emit.move(startPoint.getX(), startPoint.getY());
+            }
+            sleepUninterruptibly(brisk
+                    ? Rs2Random.logNormalBounded(25, 55)
+                    : Rs2Random.logNormalBounded(45, 85));
+            if (brisk && hasPendingUrgentWork())
+            {
+                return;
+            }
+            emit.press(startPoint.getX(), startPoint.getY(), MouseEvent.BUTTON2);
+            sleepUninterruptibly(brisk
+                    ? Rs2Random.logNormalBounded(35, 70)
+                    : Rs2Random.logNormalBounded(60, 115));
+            if (Microbot.naturalMouse != null)
+            {
+                Microbot.naturalMouse.moveTo(endPoint.getX(), endPoint.getY());
+            }
+            else
+            {
+                emit.move(endPoint.getX(), endPoint.getY());
+            }
+            sleepUninterruptibly(brisk
+                    ? Rs2Random.logNormalBounded(30, 60)
+                    : Rs2Random.logNormalBounded(50, 95));
+            emit.release(endPoint.getX(), endPoint.getY(), MouseEvent.BUTTON2);
+        });
+    }
+    private volatile BiConsumer<Point, Boolean> wheelScroller = (point, scrollDown) -> {
+        if (point != null && Microbot.getMouse() != null)
+        {
+            if (Boolean.TRUE.equals(scrollDown))
+            {
+                Microbot.getMouse().scrollDown(point);
+            }
+            else
+            {
+                Microbot.getMouse().scrollUp(point);
+            }
+        }
+    };
+    private volatile BiFunction<Client, LocalPoint, Point> canvasPointProjector = (client, lp) -> {
+        WorldView wv = client.getTopLevelWorldView();
+        return wv != null ? Perspective.localToCanvas(client, lp, wv.getPlane()) : null;
+    };
     private volatile BooleanSupplier pausedSupplier = ScriptPauseController::isPaused;
     private volatile ToIntFunction<Client> tabIndexReader = client ->
             client != null ? client.getVarcIntValue(VarClientID.TOPLEVEL_PANEL) : -1;
@@ -162,7 +228,10 @@ public final class VardorvisHumanizedInput
         }
         return null;
     };
-    private volatile LongConsumer sleeper = millis -> {
+    private volatile LongConsumer sleeper = VardorvisHumanizedInput::sleepUninterruptibly;
+
+    private static void sleepUninterruptibly(long millis)
+    {
         if (millis <= 0L)
         {
             return;
@@ -175,7 +244,7 @@ public final class VardorvisHumanizedInput
         {
             Thread.currentThread().interrupt();
         }
-    };
+    }
 
     void setSynchronousTestModeForTest(boolean synchronousTestMode)
     {
@@ -219,6 +288,31 @@ public final class VardorvisHumanizedInput
         if (offScreenMover != null)
         {
             this.offScreenMover = offScreenMover;
+        }
+    }
+
+    void setMiddleMouseDraggerForTest(BiConsumer<Point, Point> middleMouseDragger)
+    {
+        if (middleMouseDragger != null)
+        {
+            this.middleMouseDragger = middleMouseDragger;
+            this.customMiddleMouseDraggerForTest = true;
+        }
+    }
+
+    void setWheelScrollerForTest(BiConsumer<Point, Boolean> wheelScroller)
+    {
+        if (wheelScroller != null)
+        {
+            this.wheelScroller = wheelScroller;
+        }
+    }
+
+    void setCanvasPointProjectorForTest(BiFunction<Client, LocalPoint, Point> canvasPointProjector)
+    {
+        if (canvasPointProjector != null)
+        {
+            this.canvasPointProjector = canvasPointProjector;
         }
     }
 
@@ -295,10 +389,6 @@ public final class VardorvisHumanizedInput
         {
             restoreMouseSpeed();
             return;
-        }
-        if (!SessionFatigue.isActive())
-        {
-            SessionFatigue.startSession();
         }
         ActivityIntensity current = Rs2Antiban.getActivityIntensity();
         if (!savedIntensityValid && (current == null || current == ActivityIntensity.VERY_LOW || current == ActivityIntensity.LOW))
@@ -443,6 +533,10 @@ public final class VardorvisHumanizedInput
                 {
                     return;
                 }
+                if (!urgent && !isEscape && hasPendingUrgentWork())
+                {
+                    return;
+                }
                 action.run();
             }
             finally
@@ -483,7 +577,7 @@ public final class VardorvisHumanizedInput
     }
 
     // =========================================================================
-    // Technique 1: Real F-Key Tab Switching + Stone Widget Fallback
+    // Technique 1: Real F-Key Tab Switching + Stone Widget Fallback Only
     // =========================================================================
 
     public boolean ensureTabOpen(
@@ -534,22 +628,15 @@ public final class VardorvisHumanizedInput
         else
         {
             Rectangle stoneBounds = runOnClientThread(client, clientThread, () -> resolveTabStoneBounds(client, targetTab));
-            if (stoneBounds != null)
+            if (stoneBounds == null)
             {
-                Point pt = Rs2UiHelper.getClickingPoint(stoneBounds, true, false);
-                rawPointClicker.accept(pt);
+                return false;
             }
-            else
-            {
-                runOnClientThread(client, clientThread, () -> {
-                    if (client.getGameState() == GameState.LOGGED_IN && client.getTopLevelInterfaceId() != -1)
-                    {
-                        client.runScript(TAB_SWITCH_SCRIPT_ID, targetTab.getVarcIntIndex());
-                        return Boolean.TRUE;
-                    }
-                    return Boolean.FALSE;
-                });
-            }
+            Point pt = humanizer != null
+                    ? humanizer.sampleGaussianPointInRect(stoneBounds, cursorPosSupplier.get(),
+                            resolveProfile(config))
+                    : Rs2UiHelper.getClickingPoint(stoneBounds, true, false);
+            rawPointClicker.accept(pt);
         }
 
         if (synchronousTestMode)
@@ -567,12 +654,10 @@ public final class VardorvisHumanizedInput
             Integer nowTab = runOnClientThread(client, clientThread, () -> tabIndexReader.applyAsInt(client));
             if (nowTab != null && nowTab == targetTab.getVarcIntIndex())
             {
-                HumanizationProfile profile = config != null && config.humanizationProfile() != null
-                        ? config.humanizationProfile()
-                        : HumanizationProfile.BALANCED;
+                HumanizationProfile profile = resolveProfile(config);
                 long settleMs = humanizer != null
                         ? humanizer.samplePostTabSettleMs(profile)
-                        : (22L + (Math.abs(System.nanoTime()) % 55L));
+                        : ThreadLocalRandom.current().nextInt(24, 85);
                 sleeper.accept(settleMs);
                 return true;
             }
@@ -580,6 +665,13 @@ public final class VardorvisHumanizedInput
         }
         Integer finalTab = runOnClientThread(client, clientThread, () -> tabIndexReader.applyAsInt(client));
         return finalTab != null && finalTab == targetTab.getVarcIntIndex();
+    }
+
+    private static HumanizationProfile resolveProfile(VardorvisConfig config)
+    {
+        return config != null && config.humanizationProfile() != null
+                ? config.humanizationProfile()
+                : HumanizationProfile.BALANCED;
     }
 
     public static int resolveTabHotkey(Client client, InterfaceTab tab)
@@ -696,7 +788,7 @@ public final class VardorvisHumanizedInput
         int delay = humanizer.sampleLogNormalMs(110, 240, 1.0);
         long expectedGen = combatGeneration.get();
         scheduleTask(delay, false, false, activeGuard, () ->
-                ensureTabOpen(client, clientThread, config, homeTab, combatGeneration, expectedGen, activeGuard));
+                ensureTabOpen(client, clientThread, config, humanizer, homeTab, combatGeneration, expectedGen, activeGuard));
     }
 
     // =========================================================================
@@ -721,7 +813,7 @@ public final class VardorvisHumanizedInput
         }
         final long myGen = combatGeneration.get();
         scheduleTask(delayMs, urgent, false, activeGuard, () -> {
-            if (!ensureTabOpen(client, clientThread, config, InterfaceTab.PRAYER, combatGeneration, myGen, activeGuard))
+            if (!ensureTabOpen(client, clientThread, config, humanizer, InterfaceTab.PRAYER, combatGeneration, myGen, activeGuard))
             {
                 return;
             }
@@ -779,15 +871,36 @@ public final class VardorvisHumanizedInput
             boolean isEscape,
             BooleanSupplier activeGuard)
     {
+        scheduleInventoryAction(
+                client, clientThread, config, null, false,
+                preferredSlot, itemId, option, defaultIdentifier, delayMs, urgent, isEscape, activeGuard);
+    }
+
+    public void scheduleInventoryAction(
+            Client client,
+            ClientThread clientThread,
+            VardorvisConfig config,
+            VardorvisHumanizer humanizer,
+            boolean allowSafeMinorMistakes,
+            int preferredSlot,
+            int itemId,
+            String option,
+            int defaultIdentifier,
+            int delayMs,
+            boolean urgent,
+            boolean isEscape,
+            BooleanSupplier activeGuard)
+    {
         if (client == null || itemId <= 0 || option == null || option.isEmpty())
         {
             return;
         }
         final AtomicLong genCounter = isEscape ? escapeGeneration : combatGeneration;
         final long myGen = genCounter.get();
+        final HumanizationProfile profile = resolveProfile(config);
 
         scheduleTask(delayMs, urgent, isEscape, activeGuard, () -> {
-            if (!ensureTabOpen(client, clientThread, config, InterfaceTab.INVENTORY, genCounter, myGen, activeGuard))
+            if (!ensureTabOpen(client, clientThread, config, humanizer, InterfaceTab.INVENTORY, genCounter, myGen, activeGuard))
             {
                 return;
             }
@@ -795,20 +908,48 @@ public final class VardorvisHumanizedInput
             {
                 return;
             }
+
+            boolean isDrop = "Drop".equalsIgnoreCase(option);
+            if (!isDrop && humanizer != null
+                    && humanizer.shouldMisclickEmptyInventorySlot(profile, allowSafeMinorMistakes, urgent, isEscape))
+            {
+                Rectangle emptySlotBounds = runOnClientThread(client, clientThread, () ->
+                        findAdjacentEmptySlotBounds(client, preferredSlot));
+                if (emptySlotBounds != null)
+                {
+                    Point missPt = humanizer.sampleGaussianPointInRect(emptySlotBounds, cursorPosSupplier.get(), profile);
+                    if (missPt != null)
+                    {
+                        rawPointClicker.accept(missPt);
+                        if (!synchronousTestMode)
+                        {
+                            sleeper.accept(humanizer.sampleLogNormalMs(110, 240, 1.0));
+                        }
+                        if (!isStillValid(genCounter, myGen, activeGuard))
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+
             InventoryDispatch dispatch = runOnClientThread(client, clientThread, () ->
                     buildInventoryDispatch(client, preferredSlot, itemId, option, defaultIdentifier));
             if (dispatch == null)
             {
                 return;
             }
-            if ("Drop".equalsIgnoreCase(option))
+            if (isDrop)
             {
                 shiftHolder.run();
                 try
                 {
                     if (!synchronousTestMode)
                     {
-                        sleeper.accept(25L + (Math.abs(System.nanoTime()) % 35L));
+                        long preHold = humanizer != null
+                                ? humanizer.sampleShiftHoldPreClickMs(profile)
+                                : ThreadLocalRandom.current().nextInt(25, 75);
+                        sleeper.accept(preHold);
                     }
                     if (!isStillValid(genCounter, myGen, activeGuard))
                     {
@@ -817,7 +958,10 @@ public final class VardorvisHumanizedInput
                     menuInvoker.accept(dispatch.entry, dispatch.bounds);
                     if (!synchronousTestMode)
                     {
-                        sleeper.accept(20L + (Math.abs(System.nanoTime()) % 30L));
+                        long postHold = humanizer != null
+                                ? humanizer.sampleShiftReleasePostClickMs(profile)
+                                : ThreadLocalRandom.current().nextInt(20, 65);
+                        sleeper.accept(postHold);
                     }
                 }
                 finally
@@ -842,13 +986,31 @@ public final class VardorvisHumanizedInput
             int comboGapMs,
             BooleanSupplier activeGuard)
     {
+        scheduleComboEat(
+                client, clientThread, config, null,
+                hardFoodSlot, hardFoodId, karambwanSlot, karambwanId, initialDelayMs, comboGapMs, activeGuard);
+    }
+
+    public void scheduleComboEat(
+            Client client,
+            ClientThread clientThread,
+            VardorvisConfig config,
+            VardorvisHumanizer humanizer,
+            int hardFoodSlot,
+            int hardFoodId,
+            int karambwanSlot,
+            int karambwanId,
+            int initialDelayMs,
+            int comboGapMs,
+            BooleanSupplier activeGuard)
+    {
         if (client == null || hardFoodId <= 0)
         {
             return;
         }
         final long myGen = combatGeneration.get();
         scheduleTask(initialDelayMs, true, false, activeGuard, () -> {
-            if (!ensureTabOpen(client, clientThread, config, InterfaceTab.INVENTORY, combatGeneration, myGen, activeGuard))
+            if (!ensureTabOpen(client, clientThread, config, humanizer, InterfaceTab.INVENTORY, combatGeneration, myGen, activeGuard))
             {
                 return;
             }
@@ -899,7 +1061,7 @@ public final class VardorvisHumanizedInput
         }
         final long myGen = combatGeneration.get();
         scheduleTask(delayMs, false, false, activeGuard, () -> {
-            if (!ensureTabOpen(client, clientThread, config, InterfaceTab.MAGIC, combatGeneration, myGen, activeGuard))
+            if (!ensureTabOpen(client, clientThread, config, humanizer, InterfaceTab.MAGIC, combatGeneration, myGen, activeGuard))
             {
                 return;
             }
@@ -961,7 +1123,7 @@ public final class VardorvisHumanizedInput
                 Rectangle b = w.getBounds();
                 return (b != null && b.width > 0 && b.height > 0) ? b : null;
             });
-            if (bounds == null)
+            if (bounds == null || !isStillValid(combatGeneration, myGen, activeGuard))
             {
                 return;
             }
@@ -988,7 +1150,7 @@ public final class VardorvisHumanizedInput
             boolean urgent,
             BooleanSupplier activeGuard)
     {
-        scheduleWalkTile(client, clientThread, plugin, templateTile, humanizer, profile, delayMs, urgent, false, activeGuard);
+        scheduleWalkTile(client, clientThread, plugin, templateTile, null, humanizer, profile, delayMs, urgent, false, activeGuard);
     }
 
     public void scheduleWalkTile(
@@ -996,6 +1158,22 @@ public final class VardorvisHumanizedInput
             ClientThread clientThread,
             VardorvisPlugin plugin,
             WorldPoint templateTile,
+            VardorvisHumanizer humanizer,
+            HumanizationProfile profile,
+            int delayMs,
+            boolean urgent,
+            boolean doubleClick,
+            BooleanSupplier activeGuard)
+    {
+        scheduleWalkTile(client, clientThread, plugin, templateTile, null, humanizer, profile, delayMs, urgent, doubleClick, activeGuard);
+    }
+
+    public void scheduleWalkTile(
+            Client client,
+            ClientThread clientThread,
+            VardorvisPlugin plugin,
+            WorldPoint templateTile,
+            WorldPoint misclickTemplateTile,
             VardorvisHumanizer humanizer,
             HumanizationProfile profile,
             int delayMs,
@@ -1015,56 +1193,47 @@ public final class VardorvisHumanizedInput
             {
                 return;
             }
-            WalkProjection projection = runOnClientThread(client, clientThread, () -> {
-                LocalPoint lp = plugin.toInstanceLocalPoint(templateTile);
-                WorldView wv = client.getTopLevelWorldView();
-                if (lp == null || wv == null)
+            if (!urgent && misclickTemplateTile != null && !misclickTemplateTile.equals(templateTile))
+            {
+                WalkProjection missProj = runOnClientThread(client, clientThread, () ->
+                        projectWalkTile(client, plugin, misclickTemplateTile));
+                if (missProj != null && latestMoveSeq.get() == moveSeq && isStillValid(combatGeneration, myGen, activeGuard))
                 {
-                    return null;
+                    Point missPt = humanizer != null
+                            ? humanizer.jitterPointInTile(missProj.tilePoly, missProj.center, missProj.viewport, cursorPosSupplier.get(), profile)
+                            : missProj.center;
+                    if (missPt == null)
+                    {
+                        missPt = missProj.center;
+                    }
+                    dispatchWalkClick(missPt);
+                    if (!synchronousTestMode)
+                    {
+                        int corrDelay = humanizer != null ? humanizer.sampleLogNormalMs(160, 340, 1.0) : 220;
+                        sleeper.accept(corrDelay);
+                    }
+                    if (latestMoveSeq.get() != moveSeq || !isStillValid(combatGeneration, myGen, activeGuard))
+                    {
+                        return;
+                    }
                 }
-                Point center = Perspective.localToCanvas(client, lp, wv.getPlane());
-                if (center == null)
-                {
-                    return null;
-                }
-                Polygon poly = Perspective.getCanvasTilePoly(client, lp);
-                int vw = client.getViewportWidth();
-                int vh = client.getViewportHeight();
-                Rectangle viewport = (vw > 0 && vh > 0)
-                        ? new Rectangle(client.getViewportXOffset(), client.getViewportYOffset(), vw, vh)
-                        : null;
-                if (viewport != null && !viewport.contains(center.getX(), center.getY()))
-                {
-                    return null;
-                }
-                return new WalkProjection(center, poly, viewport);
-            });
+            }
+
+            WalkProjection projection = runOnClientThread(client, clientThread, () ->
+                    projectWalkTile(client, plugin, templateTile));
             if (projection == null || latestMoveSeq.get() != moveSeq)
             {
                 return;
             }
+            Point cursorPos = cursorPosSupplier.get();
             Point clickPt = humanizer != null
-                    ? humanizer.jitterPointInTile(projection.tilePoly, projection.center, projection.viewport, profile)
+                    ? humanizer.jitterPointInTile(projection.tilePoly, projection.center, projection.viewport, cursorPos, profile)
                     : projection.center;
             if (clickPt == null)
             {
                 clickPt = projection.center;
             }
-            Rectangle clickBounds = new Rectangle(
-                    Math.max(1, clickPt.getX() - 2),
-                    Math.max(1, clickPt.getY() - 2),
-                    4,
-                    4
-            );
-            NewMenuEntry entry = new NewMenuEntry()
-                    .param0(clickPt.getX())
-                    .param1(clickPt.getY())
-                    .type(MenuAction.WALK)
-                    .identifier(0)
-                    .itemId(-1)
-                    .option("Walk here")
-                    .target("");
-            menuInvoker.accept(entry, clickBounds);
+            dispatchWalkClick(clickPt);
 
             if (doubleClick)
             {
@@ -1078,29 +1247,56 @@ public final class VardorvisHumanizedInput
                     return;
                 }
                 Point secondPt = humanizer != null
-                        ? humanizer.jitterPointInTile(projection.tilePoly, clickPt, projection.viewport, profile)
+                        ? humanizer.jitterPointInTile(projection.tilePoly, clickPt, projection.viewport, clickPt, profile)
                         : clickPt;
                 if (secondPt == null)
                 {
                     secondPt = clickPt;
                 }
-                Rectangle secondBounds = new Rectangle(
-                        Math.max(1, secondPt.getX() - 2),
-                        Math.max(1, secondPt.getY() - 2),
-                        4,
-                        4
-                );
-                NewMenuEntry secondEntry = new NewMenuEntry()
-                        .param0(secondPt.getX())
-                        .param1(secondPt.getY())
-                        .type(MenuAction.WALK)
-                        .identifier(0)
-                        .itemId(-1)
-                        .option("Walk here")
-                        .target("");
-                menuInvoker.accept(secondEntry, secondBounds);
+                dispatchWalkClick(secondPt);
             }
         });
+    }
+
+    private void dispatchWalkClick(Point pt)
+    {
+        Rectangle clickBounds = new Rectangle(
+                Math.max(1, pt.getX() - 2),
+                Math.max(1, pt.getY() - 2),
+                4,
+                4
+        );
+        NewMenuEntry entry = new NewMenuEntry()
+                .param0(pt.getX())
+                .param1(pt.getY())
+                .type(MenuAction.WALK)
+                .identifier(0)
+                .itemId(-1)
+                .option("Walk here")
+                .target("");
+        menuInvoker.accept(entry, clickBounds);
+    }
+
+    private WalkProjection projectWalkTile(Client client, VardorvisPlugin plugin, WorldPoint templateTile)
+    {
+        LocalPoint lp = plugin.toInstanceLocalPoint(templateTile);
+        WorldView wv = client.getTopLevelWorldView();
+        if (lp == null || wv == null)
+        {
+            return null;
+        }
+        Point center = canvasPointProjector.apply(client, lp);
+        if (center == null)
+        {
+            return null;
+        }
+        Polygon poly = Perspective.getCanvasTilePoly(client, lp);
+        Rectangle viewport = resolveViewportBounds(client);
+        if (viewport != null && !viewport.contains(center.getX(), center.getY()))
+        {
+            return null;
+        }
+        return new WalkProjection(center, poly, viewport);
     }
 
     public void scheduleNpcAttack(
@@ -1129,8 +1325,9 @@ public final class VardorvisHumanizedInput
         }
         final long myGen = combatGeneration.get();
         scheduleTask(delayMs, false, false, activeGuard, () -> {
+            Point cursorPos = cursorPosSupplier.get();
             NpcDispatch dispatch = runOnClientThread(client, clientThread, () ->
-                    buildNpcAttackDispatch(client, boss, humanizer, profile));
+                    buildNpcAttackDispatch(client, boss, humanizer, profile, cursorPos));
             if (dispatch == null || !isStillValid(combatGeneration, myGen, activeGuard))
             {
                 return;
@@ -1148,8 +1345,9 @@ public final class VardorvisHumanizedInput
                 {
                     return;
                 }
+                Point secondCursor = cursorPosSupplier.get();
                 NpcDispatch second = runOnClientThread(client, clientThread, () ->
-                        buildNpcAttackDispatch(client, boss, humanizer, profile));
+                        buildNpcAttackDispatch(client, boss, humanizer, profile, secondCursor));
                 if (second != null)
                 {
                     menuInvoker.accept(second.entry, second.bounds);
@@ -1162,7 +1360,8 @@ public final class VardorvisHumanizedInput
             Client client,
             NPC boss,
             VardorvisHumanizer humanizer,
-            HumanizationProfile profile)
+            HumanizationProfile profile,
+            Point cursorPos)
     {
         if (boss.isDead())
         {
@@ -1185,24 +1384,55 @@ public final class VardorvisHumanizedInput
             return null;
         }
 
-        Rectangle bounds = null;
+        Rectangle viewport = resolveViewportBounds(client);
         Shape hull = boss.getConvexHull();
-        if (hull != null && humanizer != null)
+        Rectangle bounds = null;
+
+        if (profile != null && profile != HumanizationProfile.OFF)
         {
-            int vw = client.getViewportWidth();
-            int vh = client.getViewportHeight();
-            Rectangle viewport = (vw > 0 && vh > 0)
-                    ? new Rectangle(client.getViewportXOffset(), client.getViewportYOffset(), vw, vh)
-                    : null;
-            Point insidePt = humanizer.samplePointInShape(hull, viewport, profile);
-            if (insidePt != null)
+            if (hull == null)
             {
+                return null;
+            }
+            if (humanizer != null)
+            {
+                Point insidePt = humanizer.samplePointInShape(hull, viewport, cursorPos, profile);
+                if (insidePt == null)
+                {
+                    return null;
+                }
                 bounds = new Rectangle(Math.max(1, insidePt.getX() - 2), Math.max(1, insidePt.getY() - 2), 4, 4);
             }
+            else
+            {
+                Rectangle hullBounds = hull.getBounds();
+                if (hullBounds == null || hullBounds.width <= 0 || hullBounds.height <= 0)
+                {
+                    return null;
+                }
+                int cx = (int) Math.round(hullBounds.getCenterX());
+                int cy = (int) Math.round(hullBounds.getCenterY());
+                if (!hull.contains(cx, cy) || (viewport != null && !viewport.contains(cx, cy)))
+                {
+                    return null;
+                }
+                bounds = new Rectangle(Math.max(1, cx - 2), Math.max(1, cy - 2), 4, 4);
+            }
         }
-        if (bounds == null)
+        else
         {
-            bounds = resolveNpcBounds(boss);
+            if (hull != null)
+            {
+                Rectangle hullBounds = hull.getBounds();
+                if (hullBounds != null && hullBounds.width > 0 && hullBounds.height > 0)
+                {
+                    bounds = hullBounds;
+                }
+            }
+            if (bounds == null)
+            {
+                bounds = resolveNpcBounds(boss);
+            }
         }
 
         int worldViewId = boss.getWorldView() != null ? boss.getWorldView().getId() : WorldView.TOPLEVEL;
@@ -1229,24 +1459,78 @@ public final class VardorvisHumanizedInput
             int delayMs,
             BooleanSupplier activeGuard)
     {
+        scheduleGroundLoot(
+                client, clientThread, localPoint, itemId, itemName, null, HumanizationProfile.BALANCED, delayMs, activeGuard);
+    }
+
+    public void scheduleGroundLoot(
+            Client client,
+            ClientThread clientThread,
+            LocalPoint localPoint,
+            int itemId,
+            String itemName,
+            VardorvisHumanizer humanizer,
+            HumanizationProfile profile,
+            int delayMs,
+            BooleanSupplier activeGuard)
+    {
         if (client == null || localPoint == null || itemId <= 0)
         {
             return;
         }
         final long myGen = combatGeneration.get();
         scheduleTask(delayMs, false, false, activeGuard, () -> {
+            Point cursorPos = cursorPosSupplier.get();
             Rectangle bounds = runOnClientThread(client, clientThread, () -> {
                 WorldView wv = client.getTopLevelWorldView();
                 if (wv == null)
                 {
                     return null;
                 }
-                Point pt = Perspective.localToCanvas(client, localPoint, wv.getPlane());
-                if (pt != null && pt.getX() > 0 && pt.getY() > 0)
+                Point pt = canvasPointProjector.apply(client, localPoint);
+                if (pt == null)
                 {
-                    return new Rectangle(Math.max(1, pt.getX() - 4), Math.max(1, pt.getY() - 4), 8, 8);
+                    return null;
                 }
-                return new Rectangle(1, 1, 10, 10);
+                Rectangle viewport = resolveViewportBounds(client);
+                if (viewport != null)
+                {
+                    if (!viewport.contains(pt.getX(), pt.getY()))
+                    {
+                        return null;
+                    }
+                }
+                else if (pt.getX() <= 0 || pt.getY() <= 0)
+                {
+                    return null;
+                }
+                Point clickPt = pt;
+                Polygon tilePoly = Perspective.getCanvasTilePoly(client, localPoint);
+                if (humanizer != null && tilePoly != null && tilePoly.npoints >= 3)
+                {
+                    clickPt = humanizer.jitterPointInTile(tilePoly, pt, viewport, cursorPos, profile);
+                }
+                else if (humanizer != null)
+                {
+                    Rectangle smallRect = new Rectangle(Math.max(1, pt.getX() - 4), Math.max(1, pt.getY() - 4), 8, 8);
+                    if (viewport != null)
+                    {
+                        smallRect = smallRect.intersection(viewport);
+                    }
+                    if (!smallRect.isEmpty())
+                    {
+                        Point sampled = humanizer.sampleGaussianPointInRect(smallRect, cursorPos, profile);
+                        if (sampled != null)
+                        {
+                            clickPt = sampled;
+                        }
+                    }
+                }
+                if (clickPt == null)
+                {
+                    return null;
+                }
+                return new Rectangle(Math.max(1, clickPt.getX() - 2), Math.max(1, clickPt.getY() - 2), 4, 4);
             });
             if (bounds == null || !isStillValid(combatGeneration, myGen, activeGuard))
             {
@@ -1276,6 +1560,20 @@ public final class VardorvisHumanizedInput
             VardorvisVariant variant,
             BooleanSupplier activeGuard)
     {
+        scheduleStrangleSequence(client, clientThread, humanizer, config, variant, false, 99, 0, activeGuard);
+    }
+
+    public void scheduleStrangleSequence(
+            Client client,
+            ClientThread clientThread,
+            VardorvisHumanizer humanizer,
+            VardorvisConfig config,
+            VardorvisVariant variant,
+            boolean allowSafeMinorMistakes,
+            int currentHp,
+            int bleedTicksRemaining,
+            BooleanSupplier activeGuard)
+    {
         if (client == null || humanizer == null || config == null)
         {
             return;
@@ -1302,6 +1600,13 @@ public final class VardorvisHumanizedInput
                 }
                 List<VardorvisHumanizer.SporeTarget> ordered = humanizer.orderSpores(
                         snapshot, cursorPosSupplier.get(), profile);
+                int misclickIdx = -1;
+                if (humanizer.shouldMisclickSpore(profile, allowSafeMinorMistakes, variant, currentHp, bleedTicksRemaining, ordered.size()))
+                {
+                    misclickIdx = humanizer.getRandom().nextInt(ordered.size());
+                }
+                Rectangle viewport = runOnClientThread(client, clientThread, () -> resolveViewportBounds(client));
+
                 for (int i = 0; i < ordered.size(); i++)
                 {
                     if (!isStillValid(combatGeneration, myGen, activeGuard))
@@ -1321,6 +1626,36 @@ public final class VardorvisHumanizedInput
                     {
                         continue;
                     }
+
+                    if (i == misclickIdx && live.getBounds() != null)
+                    {
+                        Point missPt = sampleNearMissPoint(live.getBounds(), viewport, humanizer.getRandom());
+                        if (missPt != null)
+                        {
+                            rawPointClicker.accept(missPt);
+                            if (!synchronousTestMode)
+                            {
+                                sleeper.accept(humanizer.sampleLogNormalMs(90, 210, 1.0));
+                            }
+                            if (!isStillValid(combatGeneration, myGen, activeGuard))
+                            {
+                                return;
+                            }
+                            live = runOnClientThread(client, clientThread, () -> {
+                                Widget w = client.getWidget(target.getWidgetId());
+                                if (!VardorvisPlugin.isSporeWidgetActive(w))
+                                {
+                                    return null;
+                                }
+                                return new VardorvisHumanizer.SporeTarget(target.getWidgetId(), w.getBounds(), w.getActions());
+                            });
+                            if (live == null)
+                            {
+                                continue;
+                            }
+                        }
+                    }
+
                     int actionIdx = findFirstNonEmptyActionIndex(live.getActions());
                     if (actionIdx >= 0)
                     {
@@ -1371,8 +1706,54 @@ public final class VardorvisHumanizedInput
         combatFutures.add(future);
     }
 
+    private static Point sampleNearMissPoint(Rectangle bounds, Rectangle viewport, Random rng)
+    {
+        if (bounds == null || rng == null)
+        {
+            return null;
+        }
+        int offset = 6 + rng.nextInt(13); // 6..18 px outside bounds
+        int side = rng.nextInt(4);
+        int x;
+        int y;
+        switch (side)
+        {
+            case 0:
+                x = bounds.x - offset;
+                y = bounds.y + rng.nextInt(Math.max(1, bounds.height));
+                break;
+            case 1:
+                x = bounds.x + bounds.width + offset;
+                y = bounds.y + rng.nextInt(Math.max(1, bounds.height));
+                break;
+            case 2:
+                x = bounds.x + rng.nextInt(Math.max(1, bounds.width));
+                y = bounds.y - offset;
+                break;
+            case 3:
+            default:
+                x = bounds.x + rng.nextInt(Math.max(1, bounds.width));
+                y = bounds.y + bounds.height + offset;
+                break;
+        }
+        if (viewport != null)
+        {
+            x = Math.max(viewport.x + 2, Math.min(viewport.x + viewport.width - 3, x));
+            y = Math.max(viewport.y + 2, Math.min(viewport.y + viewport.height - 3, y));
+            if (bounds.contains(x, y))
+            {
+                return null;
+            }
+        }
+        else if (x <= 1 || y <= 1)
+        {
+            return null;
+        }
+        return new Point(x, y);
+    }
+
     // =========================================================================
-    // Technique 5 & 6: Anticipatory Hover, Off-Canvas Drift & Camera Nudges
+    // Technique 5 & 6: Anticipatory Hover, Idle Realism, Camera Drag & Zoom
     // =========================================================================
 
     public void scheduleHover(
@@ -1400,7 +1781,7 @@ public final class VardorvisHumanizedInput
                 return;
             }
             Point pt = humanizer != null
-                    ? humanizer.sampleGaussianPointInRect(bounds, profile)
+                    ? humanizer.sampleGaussianPointInRect(bounds, cursorPosSupplier.get(), profile)
                     : new Point((int) Math.round(bounds.getCenterX()), (int) Math.round(bounds.getCenterY()));
             if (pt != null)
             {
@@ -1422,6 +1803,175 @@ public final class VardorvisHumanizedInput
                 return;
             }
             offScreenMover.run();
+        });
+    }
+
+    public void scheduleMouseFidget(
+            Client client,
+            ClientThread clientThread,
+            VardorvisHumanizer humanizer,
+            HumanizationProfile profile,
+            int delayMs,
+            BooleanSupplier activeGuard)
+    {
+        if (client == null || humanizer == null || hasPendingUrgentWork())
+        {
+            return;
+        }
+        final long hoverSeq = latestHoverSeq.incrementAndGet();
+        scheduleTask(delayMs, false, false, activeGuard, () -> {
+            if (latestHoverSeq.get() != hoverSeq || hasPendingUrgentWork())
+            {
+                return;
+            }
+            Rectangle viewport = runOnClientThread(client, clientThread, () -> resolveSafeViewportInterior(client, 30));
+            if (viewport == null || viewport.width <= 20 || viewport.height <= 20)
+            {
+                return;
+            }
+            Point cur = cursorPosSupplier.get();
+            Random rng = humanizer.getRandom();
+            int baseX = cur != null && viewport.contains(cur.getX(), cur.getY())
+                    ? cur.getX()
+                    : viewport.x + viewport.width / 2;
+            int baseY = cur != null && viewport.contains(cur.getX(), cur.getY())
+                    ? cur.getY()
+                    : viewport.y + viewport.height / 2;
+            double angle = rng.nextDouble() * Math.PI * 2.0;
+            int dist = humanizer.sampleLogNormalMs(16, 85, 1.0);
+            int nx = Math.max(viewport.x, Math.min(viewport.x + viewport.width - 1,
+                    (int) Math.round(baseX + Math.cos(angle) * dist)));
+            int ny = Math.max(viewport.y, Math.min(viewport.y + viewport.height - 1,
+                    (int) Math.round(baseY + Math.sin(angle) * dist)));
+            hoverMover.accept(new Point(nx, ny));
+        });
+    }
+
+    public void scheduleScrollZoom(
+            Client client,
+            ClientThread clientThread,
+            int direction,
+            int delayMs,
+            BooleanSupplier activeGuard)
+    {
+        if (client == null || direction == 0 || hasPendingUrgentWork())
+        {
+            return;
+        }
+        final long hoverSeq = latestHoverSeq.incrementAndGet();
+        scheduleTask(delayMs, false, false, activeGuard, () -> {
+            if (latestHoverSeq.get() != hoverSeq || hasPendingUrgentWork())
+            {
+                return;
+            }
+            Rectangle interior = runOnClientThread(client, clientThread, () -> resolveSafeViewportInterior(client, 80));
+            if (interior == null || interior.width <= 10 || interior.height <= 10)
+            {
+                return;
+            }
+            Point cur = cursorPosSupplier.get();
+            Point target;
+            if (cur != null && interior.contains(cur.getX(), cur.getY()))
+            {
+                target = cur;
+            }
+            else
+            {
+                ThreadLocalRandom rng = ThreadLocalRandom.current();
+                target = new Point(
+                        interior.x + rng.nextInt(interior.width),
+                        interior.y + rng.nextInt(interior.height));
+            }
+            wheelScroller.accept(target, direction > 0);
+        });
+    }
+
+    public void scheduleCameraMiddleMouseDrag(
+            Client client,
+            ClientThread clientThread,
+            VardorvisHumanizer humanizer,
+            int deltaX,
+            int deltaY,
+            int delayMs,
+            BooleanSupplier activeGuard)
+    {
+        scheduleCameraMiddleMouseDrag(
+                client, clientThread, humanizer, deltaX, deltaY, delayMs, false, false, activeGuard);
+    }
+
+    public void scheduleCameraMiddleMouseDrag(
+            Client client,
+            ClientThread clientThread,
+            VardorvisHumanizer humanizer,
+            int deltaX,
+            int deltaY,
+            int delayMs,
+            boolean nearCurrentCursor,
+            boolean brisk,
+            BooleanSupplier activeGuard)
+    {
+        if (client == null || (deltaX == 0 && deltaY == 0))
+        {
+            return;
+        }
+        scheduleTask(delayMs, false, false, activeGuard, () -> {
+            if (hasPendingUrgentWork())
+            {
+                return;
+            }
+            Rectangle interior = runOnClientThread(client, clientThread, () -> resolveSafeViewportInterior(client, 60));
+            if (interior == null || interior.width < 80 || interior.height < 60)
+            {
+                return;
+            }
+            Random rng = humanizer != null ? humanizer.getRandom() : ThreadLocalRandom.current();
+            int maxAbsDx = Math.max(20, Math.min(Math.abs(deltaX), interior.width - 20));
+            int signedDx = deltaX >= 0 ? maxAbsDx : -maxAbsDx;
+            int maxAbsDy = Math.max(0, Math.min(Math.abs(deltaY), Math.max(0, interior.height / 3)));
+            int signedDy = deltaY >= 0 ? maxAbsDy : -maxAbsDy;
+
+            int minStartX = signedDx >= 0 ? interior.x : interior.x - signedDx;
+            int maxStartX = signedDx >= 0 ? (interior.x + interior.width - signedDx) : (interior.x + interior.width);
+            int minStartY = signedDy >= 0 ? interior.y : interior.y - signedDy;
+            int maxStartY = signedDy >= 0 ? (interior.y + interior.height - signedDy) : (interior.y + interior.height);
+
+            if (maxStartX <= minStartX || maxStartY <= minStartY)
+            {
+                return;
+            }
+            int sx;
+            int sy;
+            Point cur = nearCurrentCursor ? cursorPosSupplier.get() : null;
+            if (cur != null && interior.contains(cur.getX(), cur.getY()))
+            {
+                int nearMinX = Math.max(minStartX, cur.getX() - 45);
+                int nearMaxX = Math.min(maxStartX, cur.getX() + 46);
+                int nearMinY = Math.max(minStartY, cur.getY() - 45);
+                int nearMaxY = Math.min(maxStartY, cur.getY() + 46);
+                sx = nearMaxX > nearMinX
+                        ? (nearMinX + rng.nextInt(nearMaxX - nearMinX))
+                        : (minStartX + rng.nextInt(maxStartX - minStartX));
+                sy = nearMaxY > nearMinY
+                        ? (nearMinY + rng.nextInt(nearMaxY - nearMinY))
+                        : (minStartY + rng.nextInt(maxStartY - minStartY));
+            }
+            else
+            {
+                sx = minStartX + rng.nextInt(maxStartX - minStartX);
+                sy = minStartY + rng.nextInt(maxStartY - minStartY);
+            }
+            int ex = Math.max(interior.x, Math.min(interior.x + interior.width - 1, sx + signedDx));
+            int ey = Math.max(interior.y, Math.min(interior.y + interior.height - 1, sy + signedDy));
+            Point startPt = new Point(sx, sy);
+            Point endPt = new Point(ex, ey);
+            if (!customMiddleMouseDraggerForTest && brisk)
+            {
+                performMiddleMouseDrag(startPt, endPt, true);
+            }
+            else
+            {
+                middleMouseDragger.accept(startPt, endPt);
+            }
         });
     }
 
@@ -1586,6 +2136,85 @@ public final class VardorvisHumanizedInput
             }
         }
         return centers;
+    }
+
+    private static Rectangle findAdjacentEmptySlotBounds(Client client, int preferredSlot)
+    {
+        if (client == null || preferredSlot < 0 || preferredSlot >= 28)
+        {
+            return null;
+        }
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        Item[] items = inv != null ? inv.getItems() : null;
+        Widget invContainer = client.getWidget(InterfaceID.Inventory.ITEMS);
+        if (invContainer == null || invContainer.isHidden())
+        {
+            return null;
+        }
+        Widget[] children = invContainer.getDynamicChildren();
+        if (children == null)
+        {
+            return null;
+        }
+        int row = preferredSlot / 4;
+        List<Integer> candidates = new ArrayList<>(4);
+        if (preferredSlot - 1 >= 0 && (preferredSlot - 1) / 4 == row)
+        {
+            candidates.add(preferredSlot - 1);
+        }
+        if (preferredSlot + 1 < 28 && (preferredSlot + 1) / 4 == row)
+        {
+            candidates.add(preferredSlot + 1);
+        }
+        if (preferredSlot - 4 >= 0)
+        {
+            candidates.add(preferredSlot - 4);
+        }
+        if (preferredSlot + 4 < 28)
+        {
+            candidates.add(preferredSlot + 4);
+        }
+        for (int candidate : candidates)
+        {
+            boolean occupied = items != null && candidate < items.length
+                    && items[candidate] != null && items[candidate].getId() > 0 && items[candidate].getQuantity() > 0;
+            if (!occupied && candidate < children.length && children[candidate] != null && !children[candidate].isHidden())
+            {
+                Rectangle b = children[candidate].getBounds();
+                if (b != null && b.width > 0 && b.height > 0)
+                {
+                    return b;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Rectangle resolveViewportBounds(Client client)
+    {
+        if (client == null)
+        {
+            return null;
+        }
+        int vw = client.getViewportWidth();
+        int vh = client.getViewportHeight();
+        if (vw > 0 && vh > 0)
+        {
+            return new Rectangle(client.getViewportXOffset(), client.getViewportYOffset(), vw, vh);
+        }
+        return null;
+    }
+
+    private static Rectangle resolveSafeViewportInterior(Client client, int padPx)
+    {
+        Rectangle vp = resolveViewportBounds(client);
+        if (vp == null)
+        {
+            return null;
+        }
+        int padX = Math.min(padPx, Math.max(0, vp.width / 4));
+        int padY = Math.min(padPx, Math.max(0, vp.height / 4));
+        return new Rectangle(vp.x + padX, vp.y + padY, Math.max(1, vp.width - padX * 2), Math.max(1, vp.height - padY * 2));
     }
 
     private static InventoryDispatch buildInventoryDispatch(

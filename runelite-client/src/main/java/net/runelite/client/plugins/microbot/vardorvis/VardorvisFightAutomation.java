@@ -26,6 +26,7 @@ import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
+import net.runelite.api.gameval.VarClientID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
@@ -230,8 +231,6 @@ public final class VardorvisFightAutomation
     private int betweenKillIdleUntilTick = -1;
     private boolean betweenKillIdleStarted = false;
     private int killsSinceCameraNudge = 0;
-    private boolean reattackHesitationPending = false;
-    private int hesitateUntilTick = -1;
     private int deferredTendrilTick = -10;
     private int thrallDriftReadyTick = -1;
     private int specDriftReadyTick = -1;
@@ -242,6 +241,16 @@ public final class VardorvisFightAutomation
     private boolean staggerStartAttack = false;
     private int startKillPrayerArmedTick = -1;
     private int lastQuickPrayerOrbTick = -10;
+    private int lastOffscreenCameraNudgeTick = -10;
+    private int eatNoticeReadyTick = -1;
+    private int prayerPotNoticeReadyTick = -1;
+    private int boostNoticeReadyTick = -1;
+    private int reattackReadyTick = -1;
+    private int nextIdleFidgetTick = -1;
+    private int nextMidFightCameraTick = -1;
+    private boolean idleDriftDoneThisPause = false;
+    private boolean betweenKillRecoveryRecorded = false;
+    private long lastLeftArenaMillis = 0L;
 
     private final Map<Integer, Integer> sporeClickedTick = new HashMap<>();
     private final VardorvisHumanizer humanizer = new VardorvisHumanizer();
@@ -353,8 +362,6 @@ public final class VardorvisFightAutomation
         betweenKillIdleUntilTick = -1;
         betweenKillIdleStarted = false;
         killsSinceCameraNudge = 0;
-        reattackHesitationPending = false;
-        hesitateUntilTick = -1;
         deferredTendrilTick = -10;
         thrallDriftReadyTick = -1;
         specDriftReadyTick = -1;
@@ -364,6 +371,16 @@ public final class VardorvisFightAutomation
         staggerStartAttack = false;
         startKillPrayerArmedTick = -1;
         lastQuickPrayerOrbTick = -10;
+        lastOffscreenCameraNudgeTick = -10;
+        eatNoticeReadyTick = -1;
+        prayerPotNoticeReadyTick = -1;
+        boostNoticeReadyTick = -1;
+        reattackReadyTick = -1;
+        nextIdleFidgetTick = -1;
+        nextMidFightCameraTick = -1;
+        idleDriftDoneThisPause = false;
+        betweenKillRecoveryRecorded = false;
+        lastLeftArenaMillis = 0L;
         sporeClickedTick.clear();
         humanizedPrayerDebouncer.reset();
         humanizedInput.cancelPending(preserveEscapeTeleport);
@@ -397,13 +414,16 @@ public final class VardorvisFightAutomation
         lastThrallTick = -VardorvisPlugin.THRALL_RECAST_DEBOUNCE_TICKS;
         lastHoverTick = -10;
         killInitialized = false;
-        reattackHesitationPending = false;
-        hesitateUntilTick = -1;
         deferredTendrilTick = -10;
         thrallDriftReadyTick = -1;
         specDriftReadyTick = -1;
         deathChargeDriftReadyTick = -1;
         startKillPrayerArmedTick = -1;
+        eatNoticeReadyTick = -1;
+        prayerPotNoticeReadyTick = -1;
+        boostNoticeReadyTick = -1;
+        reattackReadyTick = -1;
+        nextMidFightCameraTick = -1;
         sporeClickedTick.clear();
         humanizedPrayerDebouncer.reset();
         humanizedInput.cancelPending(false);
@@ -414,18 +434,40 @@ public final class VardorvisFightAutomation
         onBossDefeated(totalTicks, null);
     }
 
+    public void onLeftArena(long nowMillis)
+    {
+        if (lastLeftArenaMillis <= 0L && nowMillis > 0L)
+        {
+            lastLeftArenaMillis = nowMillis;
+        }
+    }
+
+    public void onEnteredArena(long nowMillis)
+    {
+        if (lastLeftArenaMillis > 0L && nowMillis > lastLeftArenaMillis)
+        {
+            humanizer.recordRestRecovery(nowMillis - lastLeftArenaMillis);
+            lastLeftArenaMillis = 0L;
+        }
+    }
+
     public void onBossDefeated(int totalTicks, VardorvisConfig config)
     {
         resetFightOnly();
         lastKillTick = totalTicks;
         statusLabel = "Loot Wait";
         HumanizationProfile profile = resolveProfile(config);
+        humanizer.onKillCompleted();
         postKillLootWaitTicks = humanizer.rollPostKillLootWaitTicks(profile);
         currentLootIntervalTicks = humanizer.rollLootClickIntervalTicks(profile);
         postKillPrayerDisableTick = totalTicks + humanizer.rollPostKillPrayerDisableDelayTicks(profile);
         betweenKillIdleDuration = humanizer.rollBetweenKillIdlePauseTicks(profile);
         betweenKillIdleUntilTick = -1;
         betweenKillIdleStarted = false;
+        nextIdleFidgetTick = -1;
+        nextMidFightCameraTick = -1;
+        idleDriftDoneThisPause = false;
+        betweenKillRecoveryRecorded = false;
         betweenKillPrepOrder = humanizer.rollBetweenKillPrepOrder(profile);
         skipSparseVialThisKill = false;
         staggerStartAttack = humanizer.shouldStaggerStartAttackOneTick(profile);
@@ -524,7 +566,15 @@ public final class VardorvisFightAutomation
                     && plugin.isFullAutomationActive()
                     && plugin.isStrangleActive();
             humanizedInput.scheduleStrangleSequence(
-                    client, plugin.getClientThread(), humanizer, config, plugin.getVariant(), strangleGuard);
+                    client,
+                    plugin.getClientThread(),
+                    humanizer,
+                    config,
+                    plugin.getVariant(),
+                    config.allowSafeMinorMistakes(),
+                    client.getBoostedSkillLevel(Skill.HITPOINTS),
+                    plugin.getBleedTicksRemaining(),
+                    strangleGuard);
             return;
         }
         popActiveStrangleSpores(client, clientInvoker, totalTicks);
@@ -619,7 +669,15 @@ public final class VardorvisFightAutomation
             {
                 BooleanSupplier strangleGuard = () -> combatGuard.getAsBoolean() && plugin.isStrangleActive();
                 humanizedInput.scheduleStrangleSequence(
-                        client, plugin.getClientThread(), humanizer, config, plugin.getVariant(), strangleGuard);
+                        client,
+                        plugin.getClientThread(),
+                        humanizer,
+                        config,
+                        plugin.getVariant(),
+                        config.allowSafeMinorMistakes(),
+                        currentHp,
+                        plugin.getBleedTicksRemaining(),
+                        strangleGuard);
             }
             else
             {
@@ -647,7 +705,7 @@ public final class VardorvisFightAutomation
                 eatThreshold, comboThreshold, false, totalTicks, combatGuard))
         {
             criticalActionThisTick = true;
-            reattackHesitationPending = true;
+            reattackReadyTick = -1;
         }
 
         // 4. Hazard dodging (prioritized over attacking; never walk and attack on the same tick)
@@ -734,14 +792,20 @@ public final class VardorvisFightAutomation
                 );
                 boolean urgentHazard = standingUnderBoss || (playerTemplate != null && immediateDanger.contains(playerTemplate));
                 WorldPoint chosen = pickAndWalkFirstClickableTile(
-                        client, config, plugin, candidates, totalTicks, urgentHazard, combatGuard);
+                        client, config, plugin, candidates, bossTiles, immediateDanger, walkable,
+                        currentHp, totalTicks, urgentHazard, combatGuard);
                 if (chosen != null)
                 {
                     issuedMoveThisTick = true;
                     criticalActionThisTick = true;
-                    reattackHesitationPending = true;
+                    reattackReadyTick = -1;
                     activeMoveTarget = chosen;
                     statusLabel = "Dodging";
+                    if (humanized && nextMidFightCameraTick > totalTicks + 6
+                            && humanizer.getRandom().nextDouble() < 0.35)
+                    {
+                        nextMidFightCameraTick = totalTicks + humanizer.sampleSkewedTicks(3, 3.0, 0.4, 10);
+                    }
                 }
             }
         }
@@ -762,61 +826,58 @@ public final class VardorvisFightAutomation
             }
         }
 
-        // 6. Routine actions (throttled by per-tick human action budget when humanized)
+        // 6. Routine actions (weighted shuffled order & throttled by per-tick human action budget)
         boolean canRunRoutine = !humanized || (!criticalActionThisTick && routineActionsThisTick < maxRoutineActions);
-
-        if (humanized && !drankPrayerCritical && canRunRoutine && canDrinkPotion(totalTicks))
+        for (VardorvisHumanizer.RoutineActionType actionType : humanizer.rollRoutineActionOrder(profile))
         {
-            if (tryDrinkPrayerPotionHumanized(client, config, plugin, invItems,
-                    thresholds.getPrayerDrinkThreshold(), totalTicks, combatGuard))
+            if (!canRunRoutine)
             {
-                routineActionsThisTick++;
-                canRunRoutine = routineActionsThisTick < maxRoutineActions;
+                break;
             }
-        }
-
-        if (canRunRoutine && canDrinkPotion(totalTicks))
-        {
-            if (tryDrinkCombatOrStaminaOrDressing(
-                    client, config, plugin, clientInvoker, invItems, currentHp, true, totalTicks,
-                    eatThreshold,
-                    humanized ? thresholds.getCombatReboostThreshold() : config.combatReboostThreshold(),
-                    humanized ? thresholds.getStaminaThreshold() : config.staminaEnergyThreshold(),
-                    combatGuard))
+            boolean executed = false;
+            switch (actionType)
             {
-                recordPotionDrinkTick(totalTicks);
+                case PRAYER_POT:
+                    if (humanized && !drankPrayerCritical && canDrinkPotion(totalTicks))
+                    {
+                        executed = tryDrinkPrayerPotionHumanized(client, config, plugin, invItems,
+                                thresholds.getPrayerDrinkThreshold(), totalTicks, combatGuard);
+                    }
+                    break;
+                case COMBAT_STAMINA:
+                    if (canDrinkPotion(totalTicks) && tryDrinkCombatOrStaminaOrDressing(
+                            client, config, plugin, clientInvoker, invItems, currentHp, true, totalTicks,
+                            eatThreshold,
+                            humanized ? thresholds.getCombatReboostThreshold() : config.combatReboostThreshold(),
+                            humanized ? thresholds.getStaminaThreshold() : config.staminaEnergyThreshold(),
+                            combatGuard))
+                    {
+                        executed = true;
+                    }
+                    break;
+                case THRALL:
+                    if (humanized)
+                    {
+                        executed = tryCastThrallHumanized(client, config, plugin, totalTicks, combatGuard);
+                    }
+                    break;
+                case DEATH_CHARGE:
+                    executed = tryCastDeathCharge(
+                            client, config, plugin, clientInvoker, boss, totalTicks,
+                            humanized ? thresholds.getDeathChargeHp() : config.deathChargeHpThreshold(), combatGuard);
+                    break;
+                case SPEC:
+                    executed = tryActivateSpecialAttack(client, config, plugin, clientInvoker, boss, totalTicks, combatGuard);
+                    break;
+                case RUN_ORB:
+                    executed = ensureRunEnabled(client, config, plugin, clientInvoker, totalTicks, combatGuard);
+                    break;
+            }
+            if (executed)
+            {
                 routineActionsThisTick++;
                 canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
             }
-        }
-
-        if (humanized && canRunRoutine)
-        {
-            if (tryCastThrallHumanized(client, config, plugin, totalTicks, combatGuard))
-            {
-                routineActionsThisTick++;
-                canRunRoutine = routineActionsThisTick < maxRoutineActions;
-            }
-        }
-
-        if (canRunRoutine && tryCastDeathCharge(
-                client, config, plugin, clientInvoker, boss, totalTicks,
-                humanized ? thresholds.getDeathChargeHp() : config.deathChargeHpThreshold(), combatGuard))
-        {
-            routineActionsThisTick++;
-            canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
-        }
-
-        if (canRunRoutine && tryActivateSpecialAttack(client, config, plugin, clientInvoker, boss, totalTicks, combatGuard))
-        {
-            routineActionsThisTick++;
-            canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
-        }
-
-        if (canRunRoutine && ensureRunEnabled(client, config, plugin, clientInvoker, totalTicks, combatGuard))
-        {
-            routineActionsThisTick++;
-            canRunRoutine = !humanized || routineActionsThisTick < maxRoutineActions;
         }
 
         // 7. Attack / Re-attack Vardorvis (never on same tick as a walk command)
@@ -826,15 +887,13 @@ public final class VardorvisFightAutomation
             boolean interactingBoss = local != null && local.getInteracting() == boss;
             if (!interactingBoss && totalTicks - lastAttackTick >= 2)
             {
-                if (humanized && reattackHesitationPending)
+                if (humanized && reattackReadyTick < 0)
                 {
-                    reattackHesitationPending = false;
-                    if (humanizer.shouldHesitateReAttack(profile))
-                    {
-                        hesitateUntilTick = totalTicks + 1;
-                    }
+                    int recentDisruption = Math.max(lastMoveTick, lastFoodEatTick);
+                    int anchor = (recentDisruption >= totalTicks - 3) ? recentDisruption : (totalTicks - 1);
+                    reattackReadyTick = anchor + humanizer.sampleReattackGapTicks(profile);
                 }
-                if (!humanized || totalTicks >= hesitateUntilTick)
+                if (!humanized || totalTicks >= reattackReadyTick)
                 {
                     boolean safeApproach = playerTemplate != null && VardorvisArenaSolver.hasSafeMeleeApproach(
                             playerTemplate, bossSw, bossSize, weaponRange, immediateDanger, walkable);
@@ -843,6 +902,7 @@ public final class VardorvisFightAutomation
                         if (tryAttackVardorvis(client, config, plugin, boss, totalTicks, combatGuard))
                         {
                             attackedThisTick = true;
+                            reattackReadyTick = -1;
                             statusLabel = "Fighting";
                         }
                     }
@@ -853,10 +913,11 @@ public final class VardorvisFightAutomation
                                 spikeTiles, axeCurrentTiles, axeImminentTiles, axePathTiles, walkable,
                                 plugin.getVariant() == VardorvisVariant.AWAKENED);
                         if (meleeStep != null && tryWalkToTemplateTile(
-                                client, config, plugin, meleeStep, totalTicks, false, combatGuard))
+                                client, config, plugin, meleeStep, null, totalTicks, false, combatGuard))
                         {
                             issuedMoveThisTick = true;
                             activeMoveTarget = meleeStep;
+                            reattackReadyTick = -1;
                             statusLabel = "Repositioning";
                         }
                         else
@@ -872,7 +933,7 @@ public final class VardorvisFightAutomation
             }
             else if (interactingBoss)
             {
-                reattackHesitationPending = false;
+                reattackReadyTick = -1;
                 statusLabel = "Fighting";
             }
         }
@@ -891,18 +952,50 @@ public final class VardorvisFightAutomation
             }
         }
 
-        // 9. Anticipatory hovering on quiet active fight ticks
+        // 9. Mid-fight camera rotations or anticipatory hovering on quiet safe fight ticks
         if (humanized
                 && config.enableCameraAndHover()
                 && !criticalActionThisTick
                 && !issuedMoveThisTick
                 && !attackedThisTick
-                && routineActionsThisTick == 0
-                && totalTicks - lastHoverTick >= 4
-                && humanizer.shouldAnticipatoryHover(profile))
+                && routineActionsThisTick == 0)
         {
-            scheduleAnticipatoryHover(client, config, plugin, boss, invItems, currentHp, eatThreshold, combatGuard);
-            lastHoverTick = totalTicks;
+            if (nextMidFightCameraTick < 0)
+            {
+                nextMidFightCameraTick = totalTicks + humanizer.rollMidFightCameraIntervalTicks(profile);
+            }
+            boolean hasHeadThreat = !plugin.getHeadProjectiles().isEmpty() || !plugin.getHeadNpcs().isEmpty();
+            boolean inHazardDanger = needsDodge
+                    || standingUnderBoss
+                    || plugin.isPlayerInHazardDanger()
+                    || (playerTemplate != null
+                    && (spikeTiles.contains(playerTemplate)
+                    || axeCurrentTiles.contains(playerTemplate)
+                    || axePathTiles.contains(playerTemplate)));
+            boolean interactingBoss = local != null && local.getInteracting() == boss;
+            if (!humanizedInput.hasPendingUrgentWork()
+                    && humanizer.shouldTriggerMidFightCameraNudge(
+                    profile,
+                    config.enableCameraAndHover(),
+                    plugin.getVariant(),
+                    currentHp,
+                    eatThreshold,
+                    hasHeadThreat,
+                    inHazardDanger,
+                    plugin.isStrangleActive(),
+                    interactingBoss,
+                    totalTicks,
+                    nextMidFightCameraTick))
+            {
+                dispatchMidFightCameraNudge(client, config, plugin, profile, combatGuard);
+                lastHoverTick = totalTicks;
+                nextMidFightCameraTick = totalTicks + humanizer.rollMidFightCameraIntervalTicks(profile);
+            }
+            else if (totalTicks - lastHoverTick >= 4 && humanizer.shouldAnticipatoryHover(profile))
+            {
+                scheduleAnticipatoryHover(client, config, plugin, boss, invItems, currentHp, eatThreshold, combatGuard);
+                lastHoverTick = totalTicks;
+            }
         }
     }
 
@@ -1042,17 +1135,15 @@ public final class VardorvisFightAutomation
                 {
                     betweenKillIdleStarted = true;
                     betweenKillIdleUntilTick = totalTicks + betweenKillIdleDuration;
+                    nextIdleFidgetTick = totalTicks + humanizer.rollIdleFidgetIntervalTicks(profile);
+                    idleDriftDoneThisPause = false;
                     disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
                     if (config.enableCameraAndHover())
                     {
                         if (humanizer.shouldTriggerBetweenKillCameraNudge(profile, killsSinceCameraNudge))
                         {
                             killsSinceCameraNudge = 0;
-                            humanizedInput.scheduleCameraArrowNudge(
-                                    humanizer.sampleCameraYawHoldMs(profile),
-                                    humanizer.sampleCameraPitchHoldMs(profile, 320),
-                                    humanizer.sampleLogNormalMs(120, 420, 1.0),
-                                    combatGuard);
+                            dispatchCameraNudge(client, config, plugin, profile, 120, 420, combatGuard);
                         }
                         else if (betweenKillIdleDuration >= 15 && humanizer.shouldGlanceHarmlessTabDuringPause(profile))
                         {
@@ -1071,6 +1162,7 @@ public final class VardorvisFightAutomation
                         }
                         else if (humanizer.shouldDriftOffCanvasDuringWait(profile))
                         {
+                            idleDriftDoneThisPause = true;
                             humanizedInput.scheduleOffCanvasDrift(
                                     humanizer.sampleLogNormalMs(180, 500, 1.0), combatGuard);
                         }
@@ -1078,19 +1170,72 @@ public final class VardorvisFightAutomation
                 }
                 if (totalTicks < betweenKillIdleUntilTick)
                 {
+                    if (config.enableCameraAndHover() && !idleDriftDoneThisPause && totalTicks >= nextIdleFidgetTick)
+                    {
+                        nextIdleFidgetTick = totalTicks + humanizer.rollIdleFidgetIntervalTicks(profile);
+                        double r = humanizer.getRandom().nextDouble();
+                        if (r < 0.55)
+                        {
+                            humanizedInput.scheduleMouseFidget(
+                                    client,
+                                    plugin.getClientThread(),
+                                    humanizer,
+                                    profile,
+                                    humanizer.sampleLogNormalMs(120, 420, 1.0),
+                                    combatGuard);
+                        }
+                        else if (r < 0.75)
+                        {
+                            int zoom = client.getVarcIntValue(client.isResized()
+                                    ? VarClientID.CAMERA_ZOOM_BIG
+                                    : VarClientID.CAMERA_ZOOM_SMALL);
+                            int dir = humanizer.sampleScrollZoomDirection(profile, zoom);
+                            if (dir != 0)
+                            {
+                                humanizedInput.scheduleScrollZoom(
+                                        client,
+                                        plugin.getClientThread(),
+                                        dir,
+                                        humanizer.sampleLogNormalMs(140, 420, 1.0),
+                                        combatGuard);
+                            }
+                        }
+                        else if (r < 0.90 && humanizer.shouldGlanceHarmlessTabDuringPause(profile))
+                        {
+                            InterfaceTab home = humanizer.getPersonality() != null
+                                    ? humanizer.getPersonality().getPreferredHomeTab()
+                                    : InterfaceTab.INVENTORY;
+                            humanizedInput.scheduleHarmlessTabGlance(
+                                    client,
+                                    plugin.getClientThread(),
+                                    config,
+                                    humanizer,
+                                    humanizer.pickHarmlessGlanceTab(),
+                                    home,
+                                    humanizer.sampleLogNormalMs(180, 520, 1.0),
+                                    combatGuard);
+                        }
+                        else
+                        {
+                            idleDriftDoneThisPause = true;
+                            humanizedInput.scheduleOffCanvasDrift(
+                                    humanizer.sampleLogNormalMs(180, 480, 1.0), combatGuard);
+                        }
+                    }
                     statusLabel = betweenKillIdleDuration >= 15 ? "Micro-Break" : "Idle Pause";
                     return;
+                }
+                if (!betweenKillRecoveryRecorded)
+                {
+                    betweenKillRecoveryRecorded = true;
+                    humanizer.recordRestRecovery(betweenKillIdleDuration * 600L);
                 }
             }
             else if (humanized && config.enableCameraAndHover()
                     && humanizer.shouldTriggerBetweenKillCameraNudge(profile, killsSinceCameraNudge))
             {
                 killsSinceCameraNudge = 0;
-                humanizedInput.scheduleCameraArrowNudge(
-                        humanizer.sampleCameraYawHoldMs(profile),
-                        humanizer.sampleCameraPitchHoldMs(profile, 320),
-                        humanizer.sampleLogNormalMs(80, 260, 1.0),
-                        combatGuard);
+                dispatchCameraNudge(client, config, plugin, profile, 80, 260, combatGuard);
             }
 
             if (totalTicks - lastAttackTick >= 3)
@@ -1109,13 +1254,14 @@ public final class VardorvisFightAutomation
                         {
                             if (totalTicks - lastQuickPrayerOrbTick >= 2)
                             {
+                                int delayMs = humanizer.sampleRoutineActionDelayMs(profile);
                                 humanizedInput.scheduleQuickPrayerOrbToggle(
                                         client,
                                         plugin.getClientThread(),
                                         true,
-                                        humanizer.sampleCombatActionDelayMs(profile),
+                                        delayMs,
                                         combatGuard);
-                                lastQuickPrayerOrbTick = totalTicks;
+                                lastQuickPrayerOrbTick = totalTicks + tickOffsetForDelay(delayMs);
                             }
                         }
                         else
@@ -1260,11 +1406,14 @@ public final class VardorvisFightAutomation
                     if (potSlot != null)
                     {
                         disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
-                        if (canDrinkPotion(totalTicks)
-                                && invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                                potSlot.getSlot(), potSlot.getItemId(), "Drink", 2, false, false, totalTicks, combatGuard))
+                        if (canDrinkPotion(totalTicks))
                         {
-                            recordPotionDrinkTick(totalTicks);
+                            int delayMs = humanized ? humanizer.sampleRoutineActionDelayMs(profile) : 0;
+                            if (invokeInventoryActionWithDelay(client, config, plugin, clientInvoker,
+                                    potSlot.getSlot(), potSlot.getItemId(), "Drink", 2, delayMs, false, false, combatGuard))
+                            {
+                                recordPotionDrinkTick(totalTicks + tickOffsetForDelay(delayMs));
+                            }
                         }
                         result = "Restoring Prayer";
                     }
@@ -1275,12 +1424,11 @@ public final class VardorvisFightAutomation
                 if (needsBetweenKillPrePot(client, config, invItems, currentHp, eatThresh, reboostThresh, stamThresh))
                 {
                     disablePrayersIfIdle(client, config, plugin, prayerDebouncer, tick, totalTicks, combatGuard);
-                    if (canDrinkPotion(totalTicks)
-                            && tryDrinkCombatOrStaminaOrDressing(
-                            client, config, plugin, clientInvoker, invItems, currentHp, false, totalTicks,
-                            eatThresh, reboostThresh, stamThresh, combatGuard))
+                    if (canDrinkPotion(totalTicks))
                     {
-                        recordPotionDrinkTick(totalTicks);
+                        tryDrinkCombatOrStaminaOrDressing(
+                                client, config, plugin, clientInvoker, invItems, currentHp, false, totalTicks,
+                                eatThresh, reboostThresh, stamThresh, combatGuard);
                     }
                     result = "Pre-Potting";
                 }
@@ -1364,13 +1512,14 @@ public final class VardorvisFightAutomation
             {
                 if (totalTicks - lastQuickPrayerOrbTick >= 2)
                 {
+                    int delayMs = humanizer.sampleRoutineActionDelayMs(profile);
                     humanizedInput.scheduleQuickPrayerOrbToggle(
                             client,
                             plugin.getClientThread(),
                             false,
-                            humanizer.sampleCombatActionDelayMs(profile),
+                            delayMs,
                             combatGuard);
-                    lastQuickPrayerOrbTick = totalTicks;
+                    lastQuickPrayerOrbTick = totalTicks + tickOffsetForDelay(delayMs);
                 }
                 return;
             }
@@ -1387,7 +1536,7 @@ public final class VardorvisFightAutomation
                 return;
             }
             Collections.shuffle(activePrayers, humanizer.getRandom());
-            int cumulativeDelay = humanizer.sampleCombatActionDelayMs(profile);
+            int cumulativeDelay = humanizer.sampleRoutineActionDelayMs(profile);
             for (int i = 0; i < activePrayers.size(); i++)
             {
                 Rs2PrayerEnum prayer = activePrayers.get(i);
@@ -1534,6 +1683,7 @@ public final class VardorvisFightAutomation
         HumanizationProfile profile = resolveProfile(config);
         if (profile != HumanizationProfile.OFF)
         {
+            int delayMs = humanizer.sampleRoutineActionDelayMs(profile);
             humanizedInput.scheduleOrbClick(
                     client,
                     plugin.getClientThread(),
@@ -1541,9 +1691,9 @@ public final class VardorvisFightAutomation
                     1,
                     "Toggle Run",
                     "",
-                    humanizer.sampleCombatActionDelayMs(profile),
+                    delayMs,
                     combatGuard);
-            lastRunToggleTick = totalTicks;
+            lastRunToggleTick = totalTicks + tickOffsetForDelay(delayMs);
             return true;
         }
         if (clientInvoker.invokeWidgetOp(client, runComponentId, 1, "Toggle Run", ""))
@@ -1569,6 +1719,7 @@ public final class VardorvisFightAutomation
     {
         if (currentHp > eatThreshold)
         {
+            eatNoticeReadyTick = -1;
             return false;
         }
 
@@ -1583,6 +1734,22 @@ public final class VardorvisFightAutomation
 
         if (profile != HumanizationProfile.OFF)
         {
+            boolean urgentLowHp = urgentDodgeDelay || currentHp <= comboThreshold + 10 || shouldCombo;
+            if (!urgentLowHp)
+            {
+                if (!canEatHard && karambwan == null)
+                {
+                    return false;
+                }
+                if (eatNoticeReadyTick < 0)
+                {
+                    eatNoticeReadyTick = totalTicks + Math.min(2, humanizer.sampleNoticeTicks(profile));
+                }
+                if (totalTicks < eatNoticeReadyTick)
+                {
+                    return false;
+                }
+            }
             if (canEatHard && karambwan != null)
             {
                 int initialDelay = urgentDodgeDelay
@@ -1593,6 +1760,7 @@ public final class VardorvisFightAutomation
                         client,
                         plugin.getClientThread(),
                         config,
+                        humanizer,
                         hardFood.getSlot(),
                         hardFood.getItemId(),
                         karambwan.getSlot(),
@@ -1600,32 +1768,40 @@ public final class VardorvisFightAutomation
                         initialDelay,
                         comboGap,
                         combatGuard);
-                lastFoodEatTick = totalTicks;
-                lastKarambwanEatTick = totalTicks;
+                lastFoodEatTick = totalTicks + tickOffsetForDelay(initialDelay);
+                lastKarambwanEatTick = totalTicks + tickOffsetForDelay(initialDelay + comboGap);
+                eatNoticeReadyTick = -1;
                 humanizer.rerollEatThresholds(config);
                 return true;
             }
             boolean ate = false;
             if (canEatHard)
             {
-                if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                        hardFood.getSlot(), hardFood.getItemId(), "Eat", 2, true, false, totalTicks, combatGuard))
+                int delayMs = urgentLowHp
+                        ? (urgentDodgeDelay ? humanizer.sampleDodgeDelayMs(profile, true) : humanizer.sampleCombatActionDelayMs(profile))
+                        : humanizer.sampleSafeRoutineEatDelayMs(profile);
+                if (invokeInventoryActionWithDelay(client, config, plugin, clientInvoker,
+                        hardFood.getSlot(), hardFood.getItemId(), "Eat", 2, delayMs, urgentLowHp, false, combatGuard))
                 {
-                    lastFoodEatTick = totalTicks;
+                    lastFoodEatTick = totalTicks + tickOffsetForDelay(delayMs);
                     ate = true;
                 }
             }
             if (karambwan != null)
             {
-                if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                        karambwan.getSlot(), karambwan.getItemId(), "Eat", 2, true, false, totalTicks, combatGuard))
+                int delayMs = urgentLowHp
+                        ? (urgentDodgeDelay ? humanizer.sampleDodgeDelayMs(profile, true) : humanizer.sampleCombatActionDelayMs(profile))
+                        : humanizer.sampleSafeRoutineEatDelayMs(profile);
+                if (invokeInventoryActionWithDelay(client, config, plugin, clientInvoker,
+                        karambwan.getSlot(), karambwan.getItemId(), "Eat", 2, delayMs, urgentLowHp, false, combatGuard))
                 {
-                    lastKarambwanEatTick = totalTicks;
+                    lastKarambwanEatTick = totalTicks + tickOffsetForDelay(delayMs);
                     ate = true;
                 }
             }
             if (ate)
             {
+                eatNoticeReadyTick = -1;
                 humanizer.rerollEatThresholds(config);
             }
             return ate;
@@ -1663,20 +1839,22 @@ public final class VardorvisFightAutomation
         ItemSlot hardFood = selectHardFoodSlot(client, invItems, preferredId, profile);
         if (hardFood != null && totalTicks - lastFoodEatTick >= FOOD_EAT_COOLDOWN_TICKS)
         {
-            if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                    hardFood.getSlot(), hardFood.getItemId(), "Eat", 2, false, false, totalTicks, combatGuard))
+            int delayMs = profile != HumanizationProfile.OFF ? humanizer.sampleSafeRoutineEatDelayMs(profile) : 0;
+            if (invokeInventoryActionWithDelay(client, config, plugin, clientInvoker,
+                    hardFood.getSlot(), hardFood.getItemId(), "Eat", 2, delayMs, false, false, combatGuard))
             {
-                lastFoodEatTick = totalTicks;
+                lastFoodEatTick = totalTicks + tickOffsetForDelay(delayMs);
                 return true;
             }
         }
         ItemSlot karambwan = selectKarambwanSlot(client, invItems, profile);
         if (karambwan != null && totalTicks - lastKarambwanEatTick >= KARAMBWAN_EAT_COOLDOWN_TICKS)
         {
-            if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                    karambwan.getSlot(), karambwan.getItemId(), "Eat", 2, false, false, totalTicks, combatGuard))
+            int delayMs = profile != HumanizationProfile.OFF ? humanizer.sampleSafeRoutineEatDelayMs(profile) : 0;
+            if (invokeInventoryActionWithDelay(client, config, plugin, clientInvoker,
+                    karambwan.getSlot(), karambwan.getItemId(), "Eat", 2, delayMs, false, false, combatGuard))
             {
-                lastKarambwanEatTick = totalTicks;
+                lastKarambwanEatTick = totalTicks + tickOffsetForDelay(delayMs);
                 return true;
             }
         }
@@ -1707,22 +1885,37 @@ public final class VardorvisFightAutomation
                 totalTicks,
                 lastPrayerPotionTick))
         {
+            prayerPotNoticeReadyTick = -1;
             return false;
         }
         HumanizationProfile profile = resolveProfile(config);
         VardorvisPlugin.PrayerPotionSlot potSlot = selectPrayerPotionSlot(client, invItems, profile);
         if (potSlot == null)
         {
+            prayerPotNoticeReadyTick = -1;
             return false;
         }
         boolean urgent = currentPrayer < 10;
+        if (!urgent)
+        {
+            if (prayerPotNoticeReadyTick < 0)
+            {
+                prayerPotNoticeReadyTick = totalTicks + humanizer.sampleNoticeTicks(profile);
+            }
+            if (totalTicks < prayerPotNoticeReadyTick)
+            {
+                return false;
+            }
+        }
         int delayMs = urgent
                 ? humanizer.sampleDodgeDelayMs(profile, true)
-                : humanizer.sampleCombatActionDelayMs(profile);
+                : humanizer.sampleRoutineActionDelayMs(profile);
         humanizedInput.scheduleInventoryAction(
                 client,
                 plugin.getClientThread(),
                 config,
+                humanizer,
+                config.allowSafeMinorMistakes(),
                 potSlot.getSlot(),
                 potSlot.getItemId(),
                 "Drink",
@@ -1731,8 +1924,10 @@ public final class VardorvisFightAutomation
                 urgent,
                 false,
                 combatGuard);
-        lastPrayerPotionTick = totalTicks;
-        recordPotionDrinkTick(totalTicks);
+        int offset = tickOffsetForDelay(delayMs);
+        lastPrayerPotionTick = totalTicks + offset;
+        recordPotionDrinkTick(totalTicks + offset);
+        prayerPotNoticeReadyTick = -1;
         humanizer.rerollPrayerThreshold(config);
         return true;
     }
@@ -1798,6 +1993,7 @@ public final class VardorvisFightAutomation
             return false;
         }
 
+        int delayMs = humanizer.sampleRoutineActionDelayMs(profile);
         humanizedInput.scheduleSpellCast(
                 client,
                 plugin.getClientThread(),
@@ -1805,9 +2001,9 @@ public final class VardorvisFightAutomation
                 humanizer,
                 componentId,
                 targetThrall.getName(),
-                humanizer.sampleCombatActionDelayMs(profile),
+                delayMs,
                 combatGuard);
-        lastThrallTick = totalTicks;
+        lastThrallTick = totalTicks + tickOffsetForDelay(delayMs);
         thrallDriftReadyTick = -1;
         return true;
     }
@@ -1827,6 +2023,11 @@ public final class VardorvisFightAutomation
             BooleanSupplier combatGuard)
     {
         HumanizationProfile profile = resolveProfile(config);
+        boolean humanized = profile != HumanizationProfile.OFF;
+
+        ItemSlot candidateSlot = null;
+        String candidateOption = "Drink";
+
         ItemSlot combatSlot = selectCombatPotionSlot(client, invItems, profile);
         if (combatSlot != null)
         {
@@ -1845,36 +2046,63 @@ public final class VardorvisFightAutomation
                     divineTime,
                     inActiveFight))
             {
-                if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                        combatSlot.getSlot(), combatSlot.getItemId(), "Drink", 2, false, false, totalTicks, combatGuard))
-                {
-                    return true;
-                }
+                candidateSlot = combatSlot;
             }
         }
 
-        int runPct = client.getEnergy() / 100;
-        boolean staminaActive = client.getVarbitValue(VarbitID.STAMINA_ACTIVE) != 0;
-        if (shouldDrinkStamina(config.autoDrinkStamina(), runPct, staminaThreshold, staminaActive))
+        if (candidateSlot == null)
         {
-            ItemSlot stamSlot = selectStaminaPotionSlot(client, invItems, profile);
-            if (stamSlot != null && invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                    stamSlot.getSlot(), stamSlot.getItemId(), "Drink", 2, false, false, totalTicks, combatGuard))
+            int runPct = client.getEnergy() / 100;
+            boolean staminaActive = client.getVarbitValue(VarbitID.STAMINA_ACTIVE) != 0;
+            if (shouldDrinkStamina(config.autoDrinkStamina(), runPct, staminaThreshold, staminaActive))
             {
-                return true;
+                candidateSlot = selectStaminaPotionSlot(client, invItems, profile);
             }
         }
 
-        if (inActiveFight && plugin.getBleedTicksRemaining() >= 6)
+        if (candidateSlot == null && inActiveFight && plugin.getBleedTicksRemaining() >= 6)
         {
             ItemSlot dressing = findBestHaemostaticSlot(invItems);
-            if (dressing != null && invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                    dressing.getSlot(), dressing.getItemId(), "Use", 2, false, false, totalTicks, combatGuard))
+            if (dressing != null)
             {
-                return true;
+                candidateSlot = dressing;
+                candidateOption = "Use";
             }
         }
 
+        if (candidateSlot == null)
+        {
+            if (inActiveFight)
+            {
+                boostNoticeReadyTick = -1;
+            }
+            return false;
+        }
+
+        if (humanized && inActiveFight)
+        {
+            if (boostNoticeReadyTick < 0)
+            {
+                boostNoticeReadyTick = totalTicks + humanizer.sampleNoticeTicks(profile);
+            }
+            if (totalTicks < boostNoticeReadyTick)
+            {
+                return false;
+            }
+        }
+
+        int delayMs = humanized ? humanizer.sampleRoutineActionDelayMs(profile) : 0;
+        if (invokeInventoryActionWithDelay(client, config, plugin, clientInvoker,
+                candidateSlot.getSlot(), candidateSlot.getItemId(), candidateOption, 2,
+                delayMs, false, false, combatGuard))
+        {
+            recordPotionDrinkTick(totalTicks + tickOffsetForDelay(delayMs));
+            if (inActiveFight)
+            {
+                boostNoticeReadyTick = -1;
+            }
+            return true;
+        }
         return false;
     }
 
@@ -1928,6 +2156,7 @@ public final class VardorvisFightAutomation
             {
                 return false;
             }
+            int delayMs = humanizer.sampleRoutineActionDelayMs(profile);
             humanizedInput.scheduleSpellCast(
                     client,
                     plugin.getClientThread(),
@@ -1935,9 +2164,9 @@ public final class VardorvisFightAutomation
                     humanizer,
                     InterfaceID.MagicSpellbook.DEATH_CHARGE,
                     "Death Charge",
-                    humanizer.sampleCombatActionDelayMs(profile),
+                    delayMs,
                     combatGuard);
-            lastDeathChargeTick = totalTicks;
+            lastDeathChargeTick = totalTicks + tickOffsetForDelay(delayMs);
             deathChargeDriftReadyTick = -1;
             return true;
         }
@@ -1995,6 +2224,7 @@ public final class VardorvisFightAutomation
             {
                 return false;
             }
+            int delayMs = humanizer.sampleRoutineActionDelayMs(profile);
             humanizedInput.scheduleOrbClick(
                     client,
                     plugin.getClientThread(),
@@ -2002,9 +2232,9 @@ public final class VardorvisFightAutomation
                     1,
                     "Use",
                     "<col=00ff00>Special Attack</col>",
-                    humanizer.sampleCombatActionDelayMs(profile),
+                    delayMs,
                     combatGuard);
-            lastSpecToggleTick = totalTicks;
+            lastSpecToggleTick = totalTicks + tickOffsetForDelay(delayMs);
             specDriftReadyTick = -1;
             return true;
         }
@@ -2021,6 +2251,10 @@ public final class VardorvisFightAutomation
             VardorvisConfig config,
             VardorvisPlugin plugin,
             List<WorldPoint> candidates,
+            Set<WorldPoint> bossTiles,
+            Set<WorldPoint> immediateDanger,
+            Set<WorldPoint> walkable,
+            int currentHp,
             int totalTicks,
             boolean urgent,
             BooleanSupplier combatGuard)
@@ -2029,9 +2263,18 @@ public final class VardorvisFightAutomation
         {
             return null;
         }
+        HumanizationProfile profile = resolveProfile(config);
         for (WorldPoint tile : candidates)
         {
-            if (tryWalkToTemplateTile(client, config, plugin, tile, totalTicks, urgent, combatGuard))
+            WorldPoint misclickTile = null;
+            if (!urgent && profile != HumanizationProfile.OFF
+                    && humanizer.shouldMisclickWalkAdjacentTile(
+                    profile, config.allowSafeMinorMistakes(), plugin.getVariant(),
+                    currentHp, plugin.getBleedTicksRemaining(), urgent))
+            {
+                misclickTile = findAdjacentSafeMisclickTile(tile, bossTiles, immediateDanger, walkable, humanizer);
+            }
+            if (tryWalkToTemplateTile(client, config, plugin, tile, misclickTile, totalTicks, urgent, combatGuard))
             {
                 return tile;
             }
@@ -2039,11 +2282,48 @@ public final class VardorvisFightAutomation
         return null;
     }
 
+    private static WorldPoint findAdjacentSafeMisclickTile(
+            WorldPoint targetTile,
+            Set<WorldPoint> bossTiles,
+            Set<WorldPoint> immediateDanger,
+            Set<WorldPoint> walkable,
+            VardorvisHumanizer humanizer)
+    {
+        if (targetTile == null || walkable == null || walkable.isEmpty())
+        {
+            return null;
+        }
+        List<WorldPoint> options = new ArrayList<>();
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                if (dx == 0 && dy == 0)
+                {
+                    continue;
+                }
+                WorldPoint adj = new WorldPoint(targetTile.getX() + dx, targetTile.getY() + dy, targetTile.getPlane());
+                if (walkable.contains(adj)
+                        && (bossTiles == null || !bossTiles.contains(adj))
+                        && (immediateDanger == null || !immediateDanger.contains(adj)))
+                {
+                    options.add(adj);
+                }
+            }
+        }
+        if (options.isEmpty())
+        {
+            return null;
+        }
+        return options.get(humanizer.getRandom().nextInt(options.size()));
+    }
+
     private boolean tryWalkToTemplateTile(
             Client client,
             VardorvisConfig config,
             VardorvisPlugin plugin,
             WorldPoint templateTile,
+            WorldPoint misclickTile,
             int totalTicks,
             boolean urgent,
             BooleanSupplier combatGuard)
@@ -2084,7 +2364,7 @@ public final class VardorvisFightAutomation
                     : humanizer.sampleCombatActionDelayMs(profile);
             boolean doubleClick = urgent && humanizer.shouldDoubleClickDodge(profile);
             humanizedInput.scheduleWalkTile(
-                    client, plugin.getClientThread(), plugin, templateTile, humanizer, profile,
+                    client, plugin.getClientThread(), plugin, templateTile, misclickTile, humanizer, profile,
                     delayMs, urgent, doubleClick, combatGuard);
             lastMoveTick = totalTicks;
             return true;
@@ -2136,6 +2416,11 @@ public final class VardorvisFightAutomation
         HumanizationProfile profile = resolveProfile(config);
         if (profile != HumanizationProfile.OFF)
         {
+            if (!isNpcHullOnScreen(client, boss))
+            {
+                maybeNudgeCameraForOffscreenTarget(client, config, plugin, combatGuard, totalTicks);
+                return false;
+            }
             humanizedInput.scheduleNpcAttack(
                     client,
                     plugin.getClientThread(),
@@ -2322,15 +2607,23 @@ public final class VardorvisFightAutomation
         HumanizationProfile profile = resolveProfile(config);
         if (profile != HumanizationProfile.OFF)
         {
+            if (!isLocalPointOnScreen(client, lp))
+            {
+                maybeNudgeCameraForOffscreenTarget(client, config, plugin, combatGuard, totalTicks);
+                return false;
+            }
+            int delayMs = humanizer.sampleRoutineActionDelayMs(profile);
             humanizedInput.scheduleGroundLoot(
                     client,
                     plugin.getClientThread(),
                     lp,
                     loot.getTileItem().getId(),
                     loot.getName(),
-                    humanizer.sampleCombatActionDelayMs(profile),
+                    humanizer,
+                    profile,
+                    delayMs,
                     combatGuard);
-            lastLootTick = totalTicks;
+            lastLootTick = totalTicks + tickOffsetForDelay(delayMs);
             return true;
         }
 
@@ -2371,10 +2664,12 @@ public final class VardorvisFightAutomation
         {
             return false;
         }
-        if (invokeInventoryActionDispatch(client, config, plugin, clientInvoker,
-                vialSlot.getSlot(), vialSlot.getItemId(), "Drop", 7, false, false, totalTicks, combatGuard))
+        HumanizationProfile profile = resolveProfile(config);
+        int delayMs = profile != HumanizationProfile.OFF ? humanizer.sampleRoutineActionDelayMs(profile) : 0;
+        if (invokeInventoryActionWithDelay(client, config, plugin, clientInvoker,
+                vialSlot.getSlot(), vialSlot.getItemId(), "Drop", 7, delayMs, false, false, combatGuard))
         {
-            lastVialDropTick = totalTicks;
+            lastVialDropTick = totalTicks + tickOffsetForDelay(delayMs);
             return true;
         }
         return false;
@@ -2404,6 +2699,8 @@ public final class VardorvisFightAutomation
                     client,
                     plugin.getClientThread(),
                     config,
+                    humanizer,
+                    false,
                     tpSlot.getSlot(),
                     tpSlot.getItemId(),
                     tpSlot.getAction(),
@@ -2425,7 +2722,7 @@ public final class VardorvisFightAutomation
         return false;
     }
 
-    private boolean invokeInventoryActionDispatch(
+    private boolean invokeInventoryActionWithDelay(
             Client client,
             VardorvisConfig config,
             VardorvisPlugin plugin,
@@ -2434,21 +2731,20 @@ public final class VardorvisFightAutomation
             int itemId,
             String option,
             int defaultIdentifier,
+            int delayMs,
             boolean urgent,
             boolean isEscape,
-            int totalTicks,
             BooleanSupplier activeGuard)
     {
         HumanizationProfile profile = resolveProfile(config);
         if (profile != HumanizationProfile.OFF)
         {
-            int delayMs = isEscape
-                    ? humanizer.sampleEmergencyTeleportDelayMs(profile)
-                    : (urgent ? humanizer.sampleDodgeDelayMs(profile, true) : humanizer.sampleCombatActionDelayMs(profile));
             humanizedInput.scheduleInventoryAction(
                     client,
                     plugin.getClientThread(),
                     config,
+                    humanizer,
+                    config.allowSafeMinorMistakes(),
                     slot,
                     itemId,
                     option,
@@ -2460,6 +2756,154 @@ public final class VardorvisFightAutomation
             return true;
         }
         return invokeItemAction(client, clientInvoker, slot, itemId, option, defaultIdentifier);
+    }
+
+    private static int tickOffsetForDelay(int delayMs)
+    {
+        return delayMs > 0 ? (delayMs / 600) : 0;
+    }
+
+    private void dispatchCameraNudge(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            HumanizationProfile profile,
+            int minDelayMs,
+            int maxDelayMs,
+            BooleanSupplier combatGuard)
+    {
+        int currentPitch = client != null ? client.getCameraPitch() : 320;
+        if (currentPitch <= 0)
+        {
+            currentPitch = 320;
+        }
+        int delayMs = humanizer.sampleLogNormalMs(minDelayMs, maxDelayMs, 1.0);
+        if (humanizer.shouldUseMiddleMouseCameraDrag(profile))
+        {
+            int dx = humanizer.sampleCameraDragDeltaX(profile);
+            int dy = humanizer.sampleCameraDragDeltaY(profile, currentPitch);
+            humanizedInput.scheduleCameraMiddleMouseDrag(
+                    client, plugin.getClientThread(), humanizer, dx, dy, delayMs, combatGuard);
+            if (currentPitch < VardorvisHumanizer.SAFE_PITCH_MIN || currentPitch > VardorvisHumanizer.SAFE_PITCH_MAX)
+            {
+                int pitchHold = humanizer.sampleCameraPitchHoldMs(profile, currentPitch);
+                if (pitchHold != 0)
+                {
+                    humanizedInput.scheduleCameraArrowNudge(
+                            0, pitchHold, delayMs + humanizer.sampleLogNormalMs(180, 380, 1.0), combatGuard);
+                }
+            }
+        }
+        else
+        {
+            humanizedInput.scheduleCameraArrowNudge(
+                    humanizer.sampleCameraYawHoldMs(profile),
+                    humanizer.sampleCameraPitchHoldMs(profile, currentPitch),
+                    delayMs,
+                    combatGuard);
+        }
+    }
+
+    private void dispatchMidFightCameraNudge(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            HumanizationProfile profile,
+            BooleanSupplier combatGuard)
+    {
+        int currentPitch = client != null ? client.getCameraPitch() : 320;
+        if (currentPitch <= 0)
+        {
+            currentPitch = 320;
+        }
+        int delayMs = humanizer.sampleLogNormalMs(70, 210, 1.0);
+        if (humanizer.shouldUseMiddleMouseCameraDrag(profile))
+        {
+            int dx = humanizer.sampleMidFightCameraDragDeltaX(profile);
+            int dy = humanizer.sampleMidFightCameraDragDeltaY(profile, currentPitch);
+            humanizedInput.scheduleCameraMiddleMouseDrag(
+                    client, plugin.getClientThread(), humanizer, dx, dy, delayMs, true, true, combatGuard);
+            if (currentPitch < VardorvisHumanizer.SAFE_PITCH_MIN || currentPitch > VardorvisHumanizer.SAFE_PITCH_MAX)
+            {
+                int pitchHold = humanizer.sampleMidFightCameraPitchHoldMs(profile, currentPitch);
+                if (pitchHold != 0)
+                {
+                    humanizedInput.scheduleCameraArrowNudge(
+                            0, pitchHold, delayMs + humanizer.sampleLogNormalMs(120, 260, 1.0), combatGuard);
+                }
+            }
+        }
+        else
+        {
+            humanizedInput.scheduleCameraArrowNudge(
+                    humanizer.sampleMidFightCameraYawHoldMs(profile),
+                    humanizer.sampleMidFightCameraPitchHoldMs(profile, currentPitch),
+                    delayMs,
+                    combatGuard);
+        }
+    }
+
+    private void maybeNudgeCameraForOffscreenTarget(
+            Client client,
+            VardorvisConfig config,
+            VardorvisPlugin plugin,
+            BooleanSupplier combatGuard,
+            int totalTicks)
+    {
+        if (config == null || !config.enableCameraAndHover() || totalTicks - lastOffscreenCameraNudgeTick < 5)
+        {
+            return;
+        }
+        lastOffscreenCameraNudgeTick = totalTicks;
+        dispatchCameraNudge(client, config, plugin, resolveProfile(config), 60, 220, combatGuard);
+    }
+
+    private static boolean isNpcHullOnScreen(Client client, NPC boss)
+    {
+        if (client == null || boss == null || boss.isDead())
+        {
+            return false;
+        }
+        Shape hull = boss.getConvexHull();
+        if (hull == null)
+        {
+            return false;
+        }
+        Rectangle hb = hull.getBounds();
+        if (hb == null || hb.width <= 0 || hb.height <= 0)
+        {
+            return false;
+        }
+        int vw = client.getViewportWidth();
+        int vh = client.getViewportHeight();
+        if (vw <= 0 || vh <= 0)
+        {
+            return true;
+        }
+        Rectangle vp = new Rectangle(client.getViewportXOffset(), client.getViewportYOffset(), vw, vh);
+        return vp.intersects(hb) && (hull.contains(hb.getCenterX(), hb.getCenterY())
+                || vp.contains(hb.getCenterX(), hb.getCenterY()));
+    }
+
+    private boolean isLocalPointOnScreen(Client client, LocalPoint lp)
+    {
+        if (client == null || lp == null)
+        {
+            return false;
+        }
+        Point pt = canvasPointProjector.apply(client, lp);
+        if (pt == null)
+        {
+            return false;
+        }
+        int vw = client.getViewportWidth();
+        int vh = client.getViewportHeight();
+        if (vw > 0 && vh > 0)
+        {
+            Rectangle vp = new Rectangle(client.getViewportXOffset(), client.getViewportYOffset(), vw, vh);
+            return vp.contains(pt.getX(), pt.getY());
+        }
+        return pt.getX() > 0 && pt.getY() > 0;
     }
 
     private ItemSlot selectHardFoodSlot(Client client, Item[] invItems, int preferredId, HumanizationProfile profile)

@@ -28,6 +28,7 @@ import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
@@ -35,6 +36,7 @@ import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import org.junit.Test;
 
+import java.awt.Polygon;
 import java.awt.Rectangle;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -42,6 +44,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -430,8 +433,20 @@ public class VardorvisFightAutomationTest
         VardorvisHumanizedInput input = plugin.getFightAutomation().getHumanizedInput();
         input.setSynchronousTestModeForTest(true);
         input.setPausedSupplierForTest(() -> false);
-        input.setTabIndexReaderForTest(c -> 3); // Inventory already open unless switched
-        input.setKeyPresserForTest(key -> {});
+        AtomicInteger openTab = new AtomicInteger(3); // Inventory already open unless switched
+        input.setTabIndexReaderForTest(c -> openTab.get());
+        when(client.getVarbitValue(InterfaceTab.MAGIC.getHotkeyVarbit())).thenReturn(6);
+        when(client.getVarbitValue(InterfaceTab.INVENTORY.getHotkeyVarbit())).thenReturn(13);
+        input.setKeyPresserForTest(key -> {
+            if (key == java.awt.event.KeyEvent.VK_F6)
+            {
+                openTab.set(InterfaceTab.MAGIC.getVarcIntIndex());
+            }
+            else if (key == java.awt.event.KeyEvent.VK_ESCAPE)
+            {
+                openTab.set(InterfaceTab.INVENTORY.getVarcIntIndex());
+            }
+        });
 
         List<NewMenuEntry> dispatched = new ArrayList<>();
         input.setMenuInvokerForTest((entry, bounds) -> dispatched.add(entry));
@@ -515,12 +530,27 @@ public class VardorvisFightAutomationTest
         };
         setField(plugin, "config", balancedConfig);
 
-        // On a quiet tick with Prayer pot + Death Charge + Spec all eligible, BALANCED caps routine actions to 1
+        // On quiet ticks with Prayer pot + Death Charge + Spec all eligible, BALANCED caps routine actions to <= 1 per tick
+        // and executes exactly 1 when notice/drift timers are ready
+        setField(plugin.getFightAutomation(), "prayerPotNoticeReadyTick", 20);
+        setField(plugin.getFightAutomation(), "deathChargeDriftReadyTick", 20);
+        setField(plugin.getFightAutomation(), "specDriftReadyTick", 20);
         plugin.getFightAutomation().onActiveFightTick(client, balancedConfig, plugin, plugin.getClientInvoker(), 20);
         long routineClicks = dispatched.stream()
                 .filter(e -> e.getType() != MenuAction.NPC_SECOND_OPTION)
                 .count();
         assertEquals(1L, routineClicks);
+
+        // Across subsequent ticks with notice/drift delays active, never exceeds 1 routine action per tick
+        for (int t = 21; t <= 24; t++)
+        {
+            dispatched.clear();
+            plugin.getFightAutomation().onActiveFightTick(client, balancedConfig, plugin, plugin.getClientInvoker(), t);
+            long tickRoutineClicks = dispatched.stream()
+                    .filter(e -> e.getType() != MenuAction.NPC_SECOND_OPTION)
+                    .count();
+            assertTrue("Balanced mode must never exceed 1 routine action per tick", tickRoutineClicks <= 1L);
+        }
 
         // Emergency teleport in BALANCED mode still executes even though disableFullAutomation(..., true) runs immediately
         dispatched.clear();
@@ -925,6 +955,93 @@ public class VardorvisFightAutomationTest
         assertTrue(dispatched.stream().anyMatch(e -> "Attack".equals(e.getOption())));
     }
 
+    @Test
+    public void testMidFightCameraRotationFiresOnQuietSafeTickAndSkipsUnderThreat() throws Exception
+    {
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = setupBasicFightClient(plugin);
+        NPC boss = plugin.getVardorvisNpc();
+        Player local = client.getLocalPlayer();
+        when(local.getInteracting()).thenReturn(boss);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(95);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.getCameraPitch()).thenReturn(310);
+
+        VardorvisConfig config = new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+
+            @Override
+            public VardorvisConfig.HumanizationProfile humanizationProfile()
+            {
+                return VardorvisConfig.HumanizationProfile.BALANCED;
+            }
+
+            @Override
+            public boolean enableCameraAndHover()
+            {
+                return true;
+            }
+
+            @Override
+            public boolean autoCastDeathCharge()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSpecialAttack()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoDrinkCombatPotion()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoDrinkStamina()
+            {
+                return false;
+            }
+        };
+        setField(plugin, "config", config);
+
+        VardorvisFightAutomation auto = plugin.getFightAutomation();
+        VardorvisHumanizedInput input = auto.getHumanizedInput();
+        input.setSynchronousTestModeForTest(true);
+        input.setPausedSupplierForTest(() -> false);
+        auto.setScriptPausedSupplierForTest(() -> false);
+        auto.setWeaponRangeSupplierForTest(() -> 1);
+
+        List<String> cameraEvents = new ArrayList<>();
+        input.setMiddleMouseDraggerForTest((s, e) -> cameraEvents.add("DRAG"));
+        input.setKeyHolderForTest((k, ms) -> cameraEvents.add("KEY:" + k));
+
+        // 1. Under hazard threat, mid-fight camera rotation MUST NOT fire even when timer is due
+        plugin.getSpikeDangerTiles().add(new WorldPoint(1128, 3417, 0));
+        setField(auto, "nextMidFightCameraTick", 40);
+        auto.onActiveFightTick(client, config, plugin, plugin.getClientInvoker(), 40);
+        assertTrue("Camera rotation must skip while standing on hazard", cameraEvents.isEmpty());
+
+        // 2. On a quiet safe tick with timer due, mid-fight camera rotation fires and reschedules timer
+        plugin.getSpikeDangerTiles().clear();
+        setField(auto, "nextMidFightCameraTick", 41);
+        auto.onActiveFightTick(client, config, plugin, plugin.getClientInvoker(), 41);
+        assertFalse("Expected mid-fight camera rotation on quiet safe tick", cameraEvents.isEmpty());
+
+        Field nextTickField = VardorvisFightAutomation.class.getDeclaredField("nextMidFightCameraTick");
+        nextTickField.setAccessible(true);
+        int rescheduled = (int) nextTickField.get(auto);
+        assertTrue("Expected nextMidFightCameraTick to advance past 41", rescheduled > 41);
+    }
+
     private static Client setupBasicFightClient(VardorvisPlugin plugin) throws Exception
     {
         Client client = mock(Client.class);
@@ -943,6 +1060,11 @@ public class VardorvisFightAutomationTest
         when(client.getRealSkillLevel(Skill.STRENGTH)).thenReturn(99);
         when(client.getEnergy()).thenReturn(10000);
         when(client.getVarpValue(VarPlayerID.OPTION_RUN)).thenReturn(1);
+        when(client.getViewportWidth()).thenReturn(765);
+        when(client.getViewportHeight()).thenReturn(503);
+        when(client.getViewportXOffset()).thenReturn(0);
+        when(client.getViewportYOffset()).thenReturn(0);
+        when(client.getCameraPitch()).thenReturn(320);
         when(client.isMenuOpen()).thenReturn(false);
         when(client.isWidgetSelected()).thenReturn(false);
 
@@ -964,6 +1086,8 @@ public class VardorvisFightAutomationTest
         when(boss.isDead()).thenReturn(false);
         when(boss.getWorldLocation()).thenReturn(new WorldPoint(1128, 3418, 0));
         when(boss.getWorldView()).thenReturn(wv);
+        when(boss.getConvexHull()).thenReturn(
+                new Polygon(new int[]{300, 360, 300, 240}, new int[]{180, 240, 300, 240}, 4));
         NPCComposition bossComp = mock(NPCComposition.class);
         when(bossComp.getSize()).thenReturn(2);
         when(bossComp.getActions()).thenReturn(new String[]{null, "Attack", null, null, null});

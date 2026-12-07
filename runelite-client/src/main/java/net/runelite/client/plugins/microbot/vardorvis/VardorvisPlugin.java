@@ -436,6 +436,9 @@ public class VardorvisPlugin extends Plugin
     private int lazyRevertUntilTick = -1;
     private Prayer lazyRevertPrayer;
     private int telegraphReadyTick = -1;
+    private int lateHeadGazeUntilTick = -1;
+    private int lastLateHeadGazeMistakeTick = -50;
+    private boolean wasInVardorvisArena = false;
 
     private final HotkeyListener stopAutomationHotkeyListener = new HotkeyListener(
             () -> config != null ? config.stopAutomationKeybind() : Keybind.NOT_SET)
@@ -607,6 +610,9 @@ public class VardorvisPlugin extends Plugin
         lazyRevertUntilTick = -1;
         lazyRevertPrayer = null;
         telegraphReadyTick = -1;
+        lateHeadGazeUntilTick = -1;
+        lastLateHeadGazeMistakeTick = -50;
+        wasInVardorvisArena = false;
         prayerDebouncer.reset();
         fightAutomation.reset();
     }
@@ -635,6 +641,7 @@ public class VardorvisPlugin extends Plugin
         lazyRevertUntilTick = -1;
         lazyRevertPrayer = null;
         telegraphReadyTick = -1;
+        lateHeadGazeUntilTick = -1;
         fightStartInstant = null;
         prayerDebouncer.reset();
         fightAutomation.resetFightOnly();
@@ -858,6 +865,23 @@ public class VardorvisPlugin extends Plugin
             headGazeTelegraphTicks = 0;
             telegraphReadyTick = -1;
             lazyRevertPrayer = null;
+            if (required == Prayer.PROTECT_FROM_MISSILES
+                    && isFullAutomationActive()
+                    && config != null
+                    && config.humanizationProfile() != VardorvisConfig.HumanizationProfile.OFF
+                    && totalTicks - lastLateHeadGazeMistakeTick >= 40
+                    && fightAutomation.getHumanizer().shouldDelayHeadGazeLateMistake(
+                            config.humanizationProfile(),
+                            config.allowSafeMinorMistakes(),
+                            variant,
+                            client.getBoostedSkillLevel(Skill.HITPOINTS),
+                            bleedTicksRemaining,
+                            strangleActive,
+                            playerInHazardDanger))
+            {
+                lateHeadGazeUntilTick = totalTicks + 1;
+                lastLateHeadGazeMistakeTick = totalTicks;
+            }
             triggerMechanicSoundAlert();
             handleAutoPrayers();
         }
@@ -959,6 +983,16 @@ public class VardorvisPlugin extends Plugin
 
         totalTicks++;
         refreshArenaPresence();
+
+        if (inVardorvisArena && !wasInVardorvisArena)
+        {
+            fightAutomation.onEnteredArena(System.currentTimeMillis());
+        }
+        else if (!inVardorvisArena && wasInVardorvisArena)
+        {
+            fightAutomation.onLeftArena(System.currentTimeMillis());
+        }
+        wasInVardorvisArena = inVardorvisArena;
 
         if (!inVardorvisArena)
         {
@@ -1159,6 +1193,7 @@ public class VardorvisPlugin extends Plugin
             headGazeTelegraphPrayer = null;
             headGazeTelegraphTicks = 0;
             telegraphReadyTick = -1;
+            lateHeadGazeUntilTick = -1;
             if (headProjectiles.isEmpty()
                     && landedPrayer != null
                     && isFullAutomationActive()
@@ -1540,7 +1575,11 @@ public class VardorvisPlugin extends Plugin
             Prayer targetOverhead = getRequiredOverheadPrayer();
             if (humanizedAuto)
             {
-                if (headProjectiles.isEmpty() && headGazeTelegraphPrayer != null && totalTicks < telegraphReadyTick)
+                if (totalTicks < lateHeadGazeUntilTick && targetOverhead == Prayer.PROTECT_FROM_MISSILES)
+                {
+                    targetOverhead = Prayer.PROTECT_FROM_MELEE;
+                }
+                else if (headProjectiles.isEmpty() && headGazeTelegraphPrayer != null && totalTicks < telegraphReadyTick)
                 {
                     targetOverhead = Prayer.PROTECT_FROM_MELEE;
                 }
