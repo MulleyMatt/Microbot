@@ -35,7 +35,7 @@ public interface VardorvisConfig extends Config
 
     @ConfigSection(
             name = "Fight & Micro-Assists",
-            description = "Opt-in client-thread-safe auto-prayer, auto-drink prayer potions, auto-thralls, and prayer tab markers",
+            description = "Opt-in client-thread-safe auto-prayer, auto-drink prayer potions, auto-eat food, auto-thralls, and prayer tab markers",
             position = 1
     )
     String fightAssistsSection = "fightAssistsSection";
@@ -419,10 +419,35 @@ public interface VardorvisConfig extends Config
     }
 
     @ConfigItem(
+            name = "Auto-Eat Food",
+            keyName = "autoEatFood",
+            description = "Automatically eats food from your inventory (configured Primary Food first, then other hard food, Cooked Karambwan, or any safe edible food) when Hitpoints drop below the threshold during combat",
+            position = 5,
+            section = fightAssistsSection
+    )
+    default boolean autoEatFood()
+    {
+        return true;
+    }
+
+    @Range(min = 1, max = 99)
+    @ConfigItem(
+            name = "Auto-Eat HP Threshold",
+            keyName = "autoEatHpThreshold",
+            description = "Eats food when Hitpoints drop below this value (default: 40, eats at 39 or lower)",
+            position = 6,
+            section = fightAssistsSection
+    )
+    default int autoEatHpThreshold()
+    {
+        return 40;
+    }
+
+    @ConfigItem(
             name = "Auto-Cast Thralls",
             keyName = "autoCastThrall",
             description = "Automatically summons your Thrall on cooldown during the fight (requires Arceuus spellbook, Book of the Dead, and runes)",
-            position = 5,
+            position = 7,
             section = fightAssistsSection
     )
     default boolean autoCastThrall()
@@ -434,7 +459,7 @@ public interface VardorvisConfig extends Config
             name = "Thrall Style",
             keyName = "thrallStyle",
             description = "Which Thrall style to summon when Auto-Cast Thralls is enabled (uses highest tier unlocked)",
-            position = 6,
+            position = 8,
             section = fightAssistsSection
     )
     default ThrallStyle thrallStyle()
@@ -446,7 +471,7 @@ public interface VardorvisConfig extends Config
             name = "Prayer Helper Box",
             keyName = "prayerHelper",
             description = "Displays a floating overhead prayer box above the chatbox with incoming Head Gaze countdown",
-            position = 7,
+            position = 9,
             section = fightAssistsSection
     )
     default boolean prayerHelper()
@@ -458,7 +483,7 @@ public interface VardorvisConfig extends Config
             name = "Prayer Tab Marker",
             keyName = "prayerMarker",
             description = "Highlights the required overhead prayer inside the Prayer book tab (Green = active, Red = off)",
-            position = 8,
+            position = 10,
             section = fightAssistsSection
     )
     default boolean prayerMarker()

@@ -82,18 +82,26 @@ public final class VardorvisFightAutomation
     public static final int[] HARD_FOOD_PRIORITY_IDS = {
             ItemID.ANGLERFISH,
             ItemID.BLIGHTED_ANGLERFISH,
+            ItemID.MARLIN,
             ItemID.MANTARAY,
             ItemID.BLIGHTED_MANTARAY,
+            ItemID.BLUEFIN,
             ItemID.DARK_CRAB,
             ItemID.SEATURTLE,
             ItemID.ANTELOPEMOON_COOKED,
+            ItemID.DASHINGKEBBIT_COOKED,
             ItemID.ANTELOPESUN_COOKED,
             ItemID.POTATO_TUNA_SWEETCORN,
             ItemID.SHARK,
             ItemID.HALIBUT,
+            ItemID.POTATO_MUSHROOM_ONION,
             ItemID.MONKFISH,
             ItemID.SWORDFISH,
-            ItemID.LOBSTER
+            ItemID.LOBSTER,
+            ItemID.HALF_PINEAPPLE_PIZZA,
+            ItemID.PINEAPPLE_PIZZA,
+            ItemID.HALF_SUMMER_PIE,
+            ItemID.SUMMER_PIE
     };
 
     public static final int[] KARAMBWAN_IDS = {

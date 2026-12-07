@@ -526,6 +526,357 @@ public class VardorvisPluginTest
     }
 
     @Test
+    public void testFindBestAutoEatFoodSlotPrioritizesPreferredHardFoodKarambwanAndSafeFallback()
+    {
+        assertNull(VardorvisPlugin.findBestAutoEatFoodSlot(null, ItemID.ANGLERFISH, null));
+        assertNull(VardorvisPlugin.findBestAutoEatFoodSlot(new Item[0], ItemID.ANGLERFISH, null));
+
+        // Zero-quantity and non-food potion items are ignored
+        ItemComposition potionComp = mock(ItemComposition.class);
+        when(potionComp.getInventoryActions()).thenReturn(new String[]{"Drink", "Use", null, null, "Drop"});
+        assertNull(VardorvisPlugin.findBestAutoEatFoodSlot(
+                new Item[]{
+                        new Item(ItemID.SHARK, 0),
+                        new Item(ItemID._4DOSEPRAYERRESTORE, 1)
+                },
+                ItemID.ANGLERFISH,
+                id -> potionComp));
+
+        // Configured preferred food beats higher-ranked hard food
+        VardorvisFightAutomation.ItemSlot preferred = VardorvisPlugin.findBestAutoEatFoodSlot(
+                new Item[]{
+                        new Item(ItemID.MANTARAY, 1),
+                        new Item(ItemID.SHARK, 1),
+                        new Item(ItemID.TBWT_COOKED_KARAMBWAN, 1)
+                },
+                ItemID.SHARK,
+                null);
+        assertNotNull(preferred);
+        assertEquals(1, preferred.getSlot());
+        assertEquals(ItemID.SHARK, preferred.getItemId());
+
+        // Ranked hard food (including newly added Marlin/Bluefin) beats Cooked karambwan
+        VardorvisFightAutomation.ItemSlot marlin = VardorvisPlugin.findBestAutoEatFoodSlot(
+                new Item[]{
+                        new Item(ItemID.TBWT_COOKED_KARAMBWAN, 1),
+                        new Item(ItemID.BLUEFIN, 1),
+                        new Item(ItemID.MARLIN, 1)
+                },
+                ItemID.ANGLERFISH,
+                null);
+        assertNotNull(marlin);
+        assertEquals(2, marlin.getSlot());
+        assertEquals(ItemID.MARLIN, marlin.getItemId());
+
+        // Falls back to Cooked karambwan when no hard food remains
+        VardorvisFightAutomation.ItemSlot karambwan = VardorvisPlugin.findBestAutoEatFoodSlot(
+                new Item[]{
+                        new Item(ItemID._4DOSEPRAYERRESTORE, 1),
+                        new Item(ItemID.TBWT_COOKED_KARAMBWAN, 1)
+                },
+                ItemID.ANGLERFISH,
+                null);
+        assertNotNull(karambwan);
+        assertEquals(1, karambwan.getSlot());
+        assertEquals(ItemID.TBWT_COOKED_KARAMBWAN, karambwan.getItemId());
+
+        // Hazardous items, noted foods (getNote() == 799), and Drink-only items are skipped in favor of safe unnoted Eat item
+        ItemComposition notedShark = mock(ItemComposition.class);
+        when(notedShark.getNote()).thenReturn(799);
+        when(notedShark.getInventoryActions()).thenReturn(new String[]{"Eat", null, null, null, "Drop"});
+
+        ItemComposition genericEat = mock(ItemComposition.class);
+        when(genericEat.getNote()).thenReturn(-1);
+        when(genericEat.getInventoryActions()).thenReturn(new String[]{"Eat", null, null, null, "Drop"});
+
+        VardorvisFightAutomation.ItemSlot safeFallback = VardorvisPlugin.findBestAutoEatFoodSlot(
+                new Item[]{
+                        new Item(ItemID.ROCKCAKE, 1),
+                        new Item(ItemID.DS2_ORB, 1),
+                        new Item(ItemID.NIGHTSHADE, 1),
+                        new Item(ItemID.TBWT_POORLY_COOKED_KARAMBWAN, 1),
+                        new Item(ItemID.SHARK + 1, 1),
+                        new Item(ItemID._4DOSE2RESTORE, 1),
+                        new Item(ItemID.TROUT, 1)
+                },
+                ItemID.ANGLERFISH,
+                id -> {
+                    if (id == ItemID.SHARK + 1)
+                    {
+                        return notedShark;
+                    }
+                    if (id == ItemID._4DOSE2RESTORE)
+                    {
+                        return potionComp;
+                    }
+                    return genericEat;
+                });
+        assertNotNull(safeFallback);
+        assertEquals(6, safeFallback.getSlot());
+        assertEquals(ItemID.TROUT, safeFallback.getItemId());
+    }
+
+    @Test
+    public void testShouldAttemptAutoEatDecisionGuards()
+    {
+        // Strict < 40 threshold (eats at 39 or 1, skips at 40 or 0)
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, false, 40, 99, 40, 10, 0));
+        assertTrue(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, false, 39, 99, 40, 10, 0));
+        assertTrue(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, false, 1, 99, 40, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, false, 0, 99, 40, 10, 0));
+
+        // Do not eat if already at/above max HP
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, false, 35, 35, 40, 10, 0));
+
+        // Disabled, not in active fight, player dead, boss dead, UI busy
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                false, true, true, false, false, 20, 99, 40, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, false, true, false, false, 20, 99, 40, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, false, false, false, 20, 99, 40, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, true, false, 20, 99, 40, 10, 0));
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, true, 20, 99, 40, 10, 0));
+
+        // 3-tick eat cooldown
+        assertFalse(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, false, 20, 99, 40, 12, 10));
+        assertTrue(VardorvisPlugin.shouldAttemptAutoEat(
+                true, true, true, false, false, 20, 99, 40, 13, 10));
+    }
+
+    @Test
+    public void testAutoEatFoodRuntimeDispatchCooldownStrangleAndFullAutoExclusion() throws Exception
+    {
+        VardorvisConfig defaultConfig = new VardorvisConfig()
+        {
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoDrinkPrayerPotion()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean lowPrayerSoundAlert()
+            {
+                return false;
+            }
+        };
+        assertTrue(defaultConfig.autoEatFood());
+        assertEquals(40, defaultConfig.autoEatHpThreshold());
+
+        VardorvisPlugin plugin = new VardorvisPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getRealSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(40);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+        when(client.isMenuOpen()).thenReturn(false);
+        when(client.isWidgetSelected()).thenReturn(false);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", defaultConfig);
+        setField(plugin, "inVardorvisArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        NPC vardorvis = mock(NPC.class);
+        when(vardorvis.getId()).thenReturn(NpcID.VARDORVIS);
+        when(vardorvis.getAnimation()).thenReturn(-1);
+        when(vardorvis.isDead()).thenReturn(false);
+        setField(plugin, "vardorvisNpc", vardorvis);
+
+        WorldView wv = mock(WorldView.class);
+        @SuppressWarnings("unchecked")
+        net.runelite.api.IndexedObjectSet<NPC> emptyNpcs = mock(net.runelite.api.IndexedObjectSet.class);
+        when(emptyNpcs.iterator()).thenReturn(Collections.emptyIterator());
+        doReturn(emptyNpcs).when(wv).npcs();
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<net.runelite.api.GraphicsObject> emptyGfx = mock(net.runelite.api.Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+
+        @SuppressWarnings("unchecked")
+        net.runelite.api.Deque<Projectile> emptyProjectiles = mock(net.runelite.api.Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID.TBWT_COOKED_KARAMBWAN, 1),
+                new Item(ItemID.ANGLERFISH, 1)
+        });
+
+        Widget invContainer = mock(Widget.class);
+        Widget slotWidget0 = mock(Widget.class);
+        Widget slotWidget1 = mock(Widget.class);
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invContainer);
+        when(invContainer.isHidden()).thenReturn(false);
+        when(invContainer.getDynamicChildren()).thenReturn(new Widget[]{slotWidget0, slotWidget1});
+        when(slotWidget0.isHidden()).thenReturn(false);
+        when(slotWidget0.getBounds()).thenReturn(new Rectangle(570, 210, 32, 32));
+        when(slotWidget0.getActions()).thenReturn(new String[]{"Eat", "Use", null, null, "Drop"});
+        when(slotWidget1.isHidden()).thenReturn(false);
+        when(slotWidget1.getBounds()).thenReturn(new Rectangle(610, 210, 32, 32));
+        when(slotWidget1.getActions()).thenReturn(new String[]{"Eat", "Use", null, null, "Drop"});
+
+        ItemComposition anglerComp = mock(ItemComposition.class);
+        when(anglerComp.getName()).thenReturn("Anglerfish");
+        when(client.getItemDefinition(ItemID.ANGLERFISH)).thenReturn(anglerComp);
+
+        ItemComposition bwamComp = mock(ItemComposition.class);
+        when(bwamComp.getName()).thenReturn("Cooked karambwan");
+        when(client.getItemDefinition(ItemID.TBWT_COOKED_KARAMBWAN)).thenReturn(bwamComp);
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.getClientInvoker().setInvokeActionForTest((entry, bounds) -> dispatched.add(entry));
+        plugin.getPrayerDebouncer().setToggleActionForTest(p -> {});
+        plugin.offensivePrayerSelector = () -> null;
+        plugin.getFightAutomation().setMenuInvokerForTest((entry, bounds) -> {});
+
+        // HP == 40 does not trigger eat
+        plugin.onGameTick(new GameTick());
+        assertTrue(dispatched.isEmpty());
+
+        // HP == 39 eats Anglerfish in slot 1
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(39);
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, dispatched.size());
+        NewMenuEntry first = dispatched.get(0);
+        assertEquals("Eat", first.getOption());
+        assertEquals("<col=ff9040>Anglerfish</col>", first.getTarget());
+        assertEquals(1, first.getIdentifier());
+        assertEquals(MenuAction.CC_OP, first.getType());
+        assertEquals(1, first.getParam0());
+        assertEquals(InterfaceID.Inventory.ITEMS, first.getParam1());
+        assertEquals(ItemID.ANGLERFISH, first.getItemId());
+
+        // Consume Anglerfish, leaving Cooked karambwan in slot 0
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID.TBWT_COOKED_KARAMBWAN, 1)
+        });
+
+        // Next 2 ticks are blocked by 3-tick cooldown
+        plugin.onGameTick(new GameTick());
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, dispatched.size());
+
+        // 3rd tick eats Cooked karambwan
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, dispatched.size());
+        NewMenuEntry second = dispatched.get(1);
+        assertEquals("Eat", second.getOption());
+        assertEquals("<col=ff9040>Cooked karambwan</col>", second.getTarget());
+        assertEquals(0, second.getParam0());
+        assertEquals(ItemID.TBWT_COOKED_KARAMBWAN, second.getItemId());
+
+        // Strangle QTE active STILL allows auto-eat once off cooldown
+        plugin.onGameTick(new GameTick());
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, dispatched.size());
+        Widget qteMain = mock(Widget.class);
+        when(qteMain.isHidden()).thenReturn(false);
+        when(client.getWidget(InterfaceID.VardorvisQte.MAIN)).thenReturn(qteMain);
+        setField(plugin, "strangleActive", true);
+        plugin.onGameTick(new GameTick());
+        assertEquals(3, dispatched.size());
+
+        // Dead player suppresses eating
+        when(client.getWidget(InterfaceID.VardorvisQte.MAIN)).thenReturn(null);
+        setField(plugin, "strangleActive", false);
+        when(local.isDead()).thenReturn(true);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        plugin.onGameTick(new GameTick());
+        plugin.onGameTick(new GameTick());
+        plugin.onGameTick(new GameTick());
+        assertEquals(3, dispatched.size());
+
+        // When automateFight is active, handleAutoEatFood() yields to VardorvisFightAutomation (no double-eat)
+        when(local.isDead()).thenReturn(false);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(39);
+        when(client.getEnergy()).thenReturn(10000);
+        when(client.getVarpValue(net.runelite.api.gameval.VarPlayerID.OPTION_RUN)).thenReturn(1);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID.ANGLERFISH, 1)
+        });
+        setField(plugin, "config", new VardorvisConfig()
+        {
+            @Override
+            public boolean automateFight()
+            {
+                return true;
+            }
+
+            @Override
+            public HumanizationProfile humanizationProfile()
+            {
+                return HumanizationProfile.OFF;
+            }
+
+            @Override
+            public int eatHpThreshold()
+            {
+                return 55;
+            }
+
+            @Override
+            public int comboEatHpThreshold()
+            {
+                return 35;
+            }
+
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoDrinkPrayerPotion()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoCastThrall()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean lowPrayerSoundAlert()
+            {
+                return false;
+            }
+        });
+        plugin.getFightAutomation().setScriptPausedSupplierForTest(() -> false);
+        plugin.getFightAutomation().setWeaponRangeSupplierForTest(() -> 1);
+
+        int countBeforeFullAuto = dispatched.size();
+        plugin.onGameTick(new GameTick());
+        // Only VardorvisFightAutomation dispatches 1 eat (no duplicate from handleAutoEatFood)
+        assertEquals(countBeforeFullAuto + 1, dispatched.size());
+    }
+
+    @Test
     public void testLifecycleDefersBankAndGeInitAndDestroyToClientThread() throws Exception
     {
         VardorvisPlugin plugin = new VardorvisPlugin();

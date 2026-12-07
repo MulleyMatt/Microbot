@@ -100,12 +100,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 @PluginDescriptor(
         name = PluginDescriptor.Default + "Vardorvis Helper",
-        description = "Interactive Desert Treasure II & Post-Quest Vardorvis helper: Swinging Axe true tiles & projected paths, Darting Spikes & dynamic safe dodge tiles, Head Gaze prayer flicks, Strangle blood spore QTE highlights, opt-in full-fight automation, auto-prayer, auto-drink prayer potions, auto-thralls, and 1-click Bank & GE filters",
+        description = "Interactive Desert Treasure II & Post-Quest Vardorvis helper: Swinging Axe true tiles & projected paths, Darting Spikes & dynamic safe dodge tiles, Head Gaze prayer flicks, Strangle blood spore QTE highlights, opt-in full-fight automation, auto-prayer, auto-drink prayer potions, auto-eat food, auto-thralls, and 1-click Bank & GE filters",
         tags = {"user", "helper", "vardorvis", "dt2", "desert treasure", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false
 )
@@ -151,9 +152,20 @@ public class VardorvisPlugin extends Plugin
     };
 
     public static final int THRALL_RECAST_DEBOUNCE_TICKS = 3;
+    public static final int FOOD_EAT_COOLDOWN_TICKS = VardorvisFightAutomation.FOOD_EAT_COOLDOWN_TICKS;
     public static final int PRAYER_POTION_DRINK_COOLDOWN_TICKS = 3;
     public static final int LOW_PRAYER_ALERT_COOLDOWN_TICKS = 8;
     public static final int MECHANIC_ALERT_COOLDOWN_TICKS = 3;
+
+    private static final Set<Integer> HAZARDOUS_EAT_ITEM_IDS = ImmutableSet.of(
+            ItemID.ROCKCAKE,
+            ItemID.HUNDRED_DWARF_HOT_ROCKCAKE,
+            ItemID.HUNDRED_DWARF_COOL_ROCKCAKE,
+            ItemID.DS2_ORB,
+            ItemID.NIGHTSHADE,
+            ItemID.STACKABLE_NIGHTSHADE,
+            ItemID.TBWT_POORLY_COOKED_KARAMBWAN
+    );
 
     public static final int[] PRAYER_RESTORE_POTION_PRIORITY_IDS = {
             ItemID._1DOSEPRAYERRESTORE,
@@ -421,6 +433,7 @@ public class VardorvisPlugin extends Plugin
     private Duration lastKillDuration;
 
     private int lastThrallCastTick = -THRALL_RECAST_DEBOUNCE_TICKS;
+    private int lastFoodEatTick = -FOOD_EAT_COOLDOWN_TICKS;
     private int lastPrayerPotionDrinkTick = -PRAYER_POTION_DRINK_COOLDOWN_TICKS;
     private int lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
     private int lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
@@ -601,6 +614,7 @@ public class VardorvisPlugin extends Plugin
         fightStartInstant = null;
         lastKillDuration = null;
         lastThrallCastTick = -THRALL_RECAST_DEBOUNCE_TICKS;
+        lastFoodEatTick = -FOOD_EAT_COOLDOWN_TICKS;
         lastPrayerPotionDrinkTick = -PRAYER_POTION_DRINK_COOLDOWN_TICKS;
         lastLowPrayerAlertTick = -LOW_PRAYER_ALERT_COOLDOWN_TICKS;
         lastMechanicAlertTick = -MECHANIC_ALERT_COOLDOWN_TICKS;
@@ -1036,7 +1050,12 @@ public class VardorvisPlugin extends Plugin
         if (inActiveFight)
         {
             handleAutoPrayers();
-            boolean delegatedToHumanizedAuto = isFullAutomationActive()
+            boolean fullAuto = isFullAutomationActive();
+            if (!fullAuto)
+            {
+                handleAutoEatFood();
+            }
+            boolean delegatedToHumanizedAuto = fullAuto
                     && config != null
                     && config.humanizationProfile() != VardorvisConfig.HumanizationProfile.OFF;
             if (!delegatedToHumanizedAuto)
@@ -1045,7 +1064,7 @@ public class VardorvisPlugin extends Plugin
                 handleAutoThrall();
             }
             checkLowPrayerAlert();
-            if (isFullAutomationActive())
+            if (fullAuto)
             {
                 fightAutomation.onActiveFightTick(client, config, this, clientInvoker, totalTicks);
             }
@@ -1649,6 +1668,172 @@ public class VardorvisPlugin extends Plugin
                 }
             }
         }
+    }
+
+    private void handleAutoEatFood()
+    {
+        if (config == null || client == null || client.getGameState() != GameState.LOGGED_IN || isFullAutomationActive())
+        {
+            return;
+        }
+
+        boolean playerAlive = HelperPrayerDebouncer.isPlayerAlive(client);
+        boolean bossDead = vardorvisNpc != null && vardorvisNpc.isDead();
+        boolean uiBusy = client.isMenuOpen() || client.isWidgetSelected();
+        int currentHp = client.getBoostedSkillLevel(Skill.HITPOINTS);
+        int maxHp = client.getRealSkillLevel(Skill.HITPOINTS);
+
+        if (!shouldAttemptAutoEat(
+                config.autoEatFood(),
+                inActiveFight,
+                playerAlive,
+                bossDead,
+                uiBusy,
+                currentHp,
+                maxHp,
+                config.autoEatHpThreshold(),
+                totalTicks,
+                lastFoodEatTick))
+        {
+            return;
+        }
+
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        if (inv == null)
+        {
+            return;
+        }
+
+        int preferredFoodId = config.foodType() != null ? config.foodType().getItemId() : -1;
+        VardorvisFightAutomation.ItemSlot foodSlot = findBestAutoEatFoodSlot(
+                inv.getItems(),
+                preferredFoodId,
+                client::getItemDefinition);
+        if (foodSlot == null)
+        {
+            return;
+        }
+
+        ItemComposition comp = client.getItemDefinition(foodSlot.getItemId());
+        String target = (comp != null && comp.getName() != null && !comp.getName().isEmpty())
+                ? "<col=ff9040>" + comp.getName() + "</col>"
+                : "";
+
+        if (clientInvoker.invokeInventoryAction(
+                client,
+                foodSlot.getSlot(),
+                foodSlot.getItemId(),
+                "Eat",
+                target,
+                2))
+        {
+            lastFoodEatTick = totalTicks;
+        }
+    }
+
+    /**
+     * Pure helper: finds the best safe edible food slot in inventory
+     * (configured primary food -> ranked hard food -> Cooked Karambwan -> any safe unnoted "Eat" item).
+     */
+    public static VardorvisFightAutomation.ItemSlot findBestAutoEatFoodSlot(
+            Item[] inventoryItems,
+            int preferredFoodId,
+            IntFunction<ItemComposition> itemDefinitionLookup)
+    {
+        if (inventoryItems == null || inventoryItems.length == 0)
+        {
+            return null;
+        }
+
+        VardorvisFightAutomation.ItemSlot hardFood = VardorvisFightAutomation.findBestHardFoodSlot(
+                inventoryItems,
+                preferredFoodId);
+        if (hardFood != null)
+        {
+            return hardFood;
+        }
+
+        VardorvisFightAutomation.ItemSlot karambwan = VardorvisFightAutomation.findKarambwanSlot(inventoryItems);
+        if (karambwan != null)
+        {
+            return karambwan;
+        }
+
+        if (itemDefinitionLookup == null)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < inventoryItems.length; i++)
+        {
+            Item item = inventoryItems[i];
+            if (item == null || item.getQuantity() <= 0 || item.getId() <= 0)
+            {
+                continue;
+            }
+            int itemId = item.getId();
+            if (HAZARDOUS_EAT_ITEM_IDS.contains(itemId))
+            {
+                continue;
+            }
+            ItemComposition comp = itemDefinitionLookup.apply(itemId);
+            if (comp == null || comp.getNote() == 799)
+            {
+                continue;
+            }
+            if (hasInventoryAction(comp.getInventoryActions(), "Eat"))
+            {
+                return new VardorvisFightAutomation.ItemSlot(i, itemId);
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasInventoryAction(String[] actions, String targetAction)
+    {
+        if (actions == null || targetAction == null)
+        {
+            return false;
+        }
+        for (String action : actions)
+        {
+            if (action != null && Text.removeTags(action).equalsIgnoreCase(targetAction))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Pure helper: evaluates whether an automatic food eat should be attempted this tick.
+     */
+    public static boolean shouldAttemptAutoEat(
+            boolean enabled,
+            boolean inActiveFight,
+            boolean playerAlive,
+            boolean isBossDead,
+            boolean uiBusy,
+            int currentHp,
+            int maxHp,
+            int threshold,
+            int currentTick,
+            int lastEatTick)
+    {
+        if (!enabled || !inActiveFight || !playerAlive || isBossDead || uiBusy)
+        {
+            return false;
+        }
+        int effectiveThreshold = Math.max(1, threshold);
+        if (currentHp <= 0 || currentHp >= effectiveThreshold)
+        {
+            return false;
+        }
+        if (maxHp > 0 && currentHp >= maxHp)
+        {
+            return false;
+        }
+        return currentTick - lastEatTick >= FOOD_EAT_COOLDOWN_TICKS;
     }
 
     private void handleAutoDrinkPrayerPotion()

@@ -196,12 +196,14 @@ public class VardorvisHudOverlay extends OverlayPanel
         }
 
         int prayerPts = client.getBoostedSkillLevel(Skill.PRAYER);
+        int hpPts = client.getBoostedSkillLevel(Skill.HITPOINTS);
         boolean lowPrayer = prayerPts <= config.lowPrayerThreshold()
                 || (config.autoDrinkPrayerPotion() && prayerPts < config.autoDrinkPrayerThreshold());
+        boolean lowHp = config.autoEatFood() && hpPts > 0 && hpPts < config.autoEatHpThreshold();
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Micro-Assists:")
                 .right(buildMicroAssistStatus(prayerPts))
-                .rightColor(lowPrayer ? Color.ORANGE : new Color(160, 220, 255))
+                .rightColor(lowHp ? Color.RED : (lowPrayer ? Color.ORANGE : new Color(160, 220, 255)))
                 .build());
     }
 
@@ -270,8 +272,9 @@ public class VardorvisHudOverlay extends OverlayPanel
         }
         String pray = config.autoSwitchPrayers() ? "AutoPray" : "ManualPray";
         String pot = config.autoDrinkPrayerPotion() ? "+Pot" : "";
+        String eat = config.autoEatFood() ? "+Eat" : "";
         String thrall = config.autoCastThrall() ? "+Thrall" : "";
-        return pray + pot + thrall + " (P:" + prayerPts + ")";
+        return pray + pot + eat + thrall + " (P:" + prayerPts + ")";
     }
 
     private static Color resolveAutoFightColor(String status)
