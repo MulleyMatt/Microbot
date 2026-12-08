@@ -201,11 +201,23 @@ public interface SailingHelperConfig extends Config
     }
 
     @ConfigItem(
+            keyName = "autoStopNavigatingInDock",
+            name = "Auto Stop-Navigating at Dock",
+            description = "Automatically click Stop-navigating on the helm when sailing into a port's dock buoys after being at sea",
+            section = assistsSection,
+            position = 3
+    )
+    default boolean autoStopNavigatingInDock()
+    {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = "enableMenuSwaps",
             name = "Left-Click Menu Swaps",
             description = "Swap Customise (Junior Jim), Recover (Soraya), Start-trial (Ralph/Gurtob), Trim, and Release-mote to left-click",
             section = assistsSection,
-            position = 3
+            position = 4
     )
     default boolean enableMenuSwaps()
     {

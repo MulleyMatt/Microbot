@@ -31,6 +31,7 @@ public class SailingSnapshot
     boolean skiffHasInoculationStation;
 
     boolean boardedBoat;
+    boolean navigating;
     boolean movingForward;
     int crewCountOnboard;
     int windCharges;

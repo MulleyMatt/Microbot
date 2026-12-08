@@ -8,6 +8,7 @@ import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
+import net.runelite.api.GroundObject;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuAction;
@@ -15,6 +16,8 @@ import net.runelite.api.NPC;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.Player;
 import net.runelite.api.Skill;
+import net.runelite.api.Tile;
+import net.runelite.api.TileObject;
 import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
@@ -25,6 +28,8 @@ import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GrandExchangeSearched;
+import net.runelite.api.events.GroundObjectDespawned;
+import net.runelite.api.events.GroundObjectSpawned;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.NpcDespawned;
@@ -40,6 +45,7 @@ import net.runelite.api.events.WorldViewUnloaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.NpcID;
+import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.ObjectID1;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
@@ -92,7 +98,7 @@ import java.util.function.BiConsumer;
 public class SailingHelperPlugin extends Plugin
 {
     public static final int WIND_MOTE_ACTIVE_SPRITE_ID = 7075;
-    private static final int TRIM_EXPIRY_TICKS = 18;
+    private static final int TRIM_EXPIRY_TICKS = 22;
     private static final int TRIM_DEBOUNCE_TICKS = 2;
     private static final int WIND_MOTE_DEBOUNCE_TICKS = 5;
     private static final int WIND_MOTE_ALWAYS_COOLDOWN_TICKS = 8;
@@ -126,7 +132,40 @@ public class SailingHelperPlugin extends Plugin
             ObjectID1.SAILING_BOAT_SAIL_KANDARIN_2X5_GHOST,
             ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_FREMENNIK,
             ObjectID1.SAILING_BOAT_SAIL_KANDARIN_3X8_GHOST,
-            ObjectID1.SAILING_BOAT_SAILS_COLOSSAL_REGULAR
+            ObjectID1.SAILING_BOAT_SAILS_COLOSSAL_REGULAR,
+            ObjectID1.SAILING_BOAT_SAILS_INTRO,
+            ObjectID1.SAILING_BOAT_SAILS_GRAVEYARD,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_PIRATE,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_LINEN,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_CANVAS,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_COTTON,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_BLACK,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_YELLOW,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_PURPLE,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_GREEN,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_BLUE,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_PINK,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_1X3_RED,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_LINEN,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_CANVAS,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_COTTON,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_BLACK,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_YELLOW,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_PURPLE,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_GREEN,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_BLUE,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_PINK,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_2X5_RED,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_LINEN,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_CANVAS,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_COTTON,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_BLACK,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_YELLOW,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_PURPLE,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_GREEN,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_BLUE,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_PINK,
+            ObjectID.SAILING_BOAT_SAIL_KANDARIN_3X8_RED
     );
 
     private static final Set<Integer> WIND_CATCHER_OBJECT_IDS = ImmutableSet.of(
@@ -260,6 +299,9 @@ public class SailingHelperPlugin extends Plugin
     private GameObject sailGameObject;
 
     @Getter
+    private GameObject helmGameObject;
+
+    @Getter
     private GameObject windCatcherObject;
 
     @Getter
@@ -300,6 +342,14 @@ public class SailingHelperPlugin extends Plugin
 
     @Getter
     private final List<NPC> trackedNpcs = new ArrayList<>();
+
+    private final List<TileObject> dockBuoyObjects = new ArrayList<>();
+    private final List<TileObject> dockAnchorObjects = new ArrayList<>();
+    @Getter
+    private List<SailingDockZoneDetector.DockZone> cachedDockZones = Collections.emptyList();
+    private boolean dockZonesDirty = false;
+    private final SailingDockZoneDetector.DockStopStateMachine dockStopStateMachine =
+            new SailingDockZoneDetector.DockStopStateMachine();
 
     @Getter
     private Instant sessionStartTime;
@@ -350,6 +400,16 @@ public class SailingHelperPlugin extends Plugin
         this.trimRequestedTick = needsSailTrim ? totalTicks : -100;
     }
 
+    void advanceTicksForTest(int ticks)
+    {
+        this.totalTicks += ticks;
+    }
+
+    SailingDockZoneDetector.DockStopStateMachine getDockStopStateMachineForTest()
+    {
+        return dockStopStateMachine;
+    }
+
     @Provides
     SailingHelperConfig provideConfig(ConfigManager configManager)
     {
@@ -374,6 +434,7 @@ public class SailingHelperPlugin extends Plugin
             clientThread.invokeLater(() ->
             {
                 refreshStateOnClientThread(true);
+                scanTopLevelDockMarkers();
                 if (bankInterface != null && bankInterface.isBankOpen())
                 {
                     bankInterface.init();
@@ -439,14 +500,21 @@ public class SailingHelperPlugin extends Plugin
         missingSupplyLines = Collections.emptyList();
         cachedInventoryItemIds = Collections.emptySet();
         trialTracker.reset();
-        clearSceneCaches();
+        dockStopStateMachine.reset();
+        clearAllSceneCaches();
     }
 
-    private void clearSceneCaches()
+    private void clearAllSceneCaches()
     {
         sailGameObject = null;
+        helmGameObject = null;
         windCatcherObject = null;
         kegObject = null;
+        clearOverworldSceneCaches();
+    }
+
+    private void clearOverworldSceneCaches()
+    {
         rumNorthBoat = null;
         rumSouthBoat = null;
         toadSupplyBoat = null;
@@ -459,6 +527,10 @@ public class SailingHelperPlugin extends Plugin
         ledgerTables.clear();
         gangplanksById.clear();
         trackedNpcs.clear();
+        dockBuoyObjects.clear();
+        dockAnchorObjects.clear();
+        cachedDockZones = Collections.emptyList();
+        dockZonesDirty = false;
     }
 
     @Subscribe
@@ -466,8 +538,8 @@ public class SailingHelperPlugin extends Plugin
     {
         if (event.getGameState() == GameState.LOADING)
         {
-            clearSceneCaches();
-            needsSailTrim = false;
+            // Keep boat sub-WorldView facilities and sail trim state across overworld chunk loads.
+            clearOverworldSceneCaches();
         }
         else if (event.getGameState() == GameState.LOGIN_SCREEN)
         {
@@ -484,7 +556,9 @@ public class SailingHelperPlugin extends Plugin
     @Subscribe
     public void onChatMessage(ChatMessage event)
     {
-        if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM)
+        if (event.getType() != ChatMessageType.GAMEMESSAGE
+                && event.getType() != ChatMessageType.SPAM
+                && event.getType() != ChatMessageType.ENGINE)
         {
             return;
         }
@@ -498,7 +572,9 @@ public class SailingHelperPlugin extends Plugin
                 triggerDebouncedSound();
             }
         }
-        else if (msg.contains("you trim the sails") || msg.contains("the wind dies down"))
+        else if (msg.contains("you trim the sails")
+                || msg.contains("the wind dies down")
+                || msg.contains("your sails are already trimmed"))
         {
             needsSailTrim = false;
         }
@@ -558,8 +634,13 @@ public class SailingHelperPlugin extends Plugin
         }
         lastStep = currentAdvice != null ? currentAdvice.getStep() : null;
 
-        tryAutoTrimSails();
-        tryAutoReleaseWindMote(boatPos);
+        if (!tryAutoStopNavigatingAtDock(boatPos))
+        {
+            if (!tryAutoTrimSails())
+            {
+                tryAutoReleaseWindMote(boatPos);
+            }
+        }
     }
 
     private void refreshStateOnClientThread(boolean refreshQuests)
@@ -574,6 +655,8 @@ public class SailingHelperPlugin extends Plugin
             cachedQuestProgress = SailingBoatStateReader.readQuestProgress(client);
             questDirty = false;
         }
+
+        refreshLocalBoatFacilities();
 
         if (windCatcherObject != null)
         {
@@ -646,6 +729,8 @@ public class SailingHelperPlugin extends Plugin
 
     /**
      * Client-thread-safe Sail Trim micro-assist via {@code Microbot::doInvokeQuick}.
+     * Leaves {@code needsSailTrim} active until server confirmation, disembark, or expiry so
+     * missed or human-interrupted clicks retry cleanly after {@link #TRIM_DEBOUNCE_TICKS}.
      */
     boolean tryAutoTrimSails()
     {
@@ -662,17 +747,16 @@ public class SailingHelperPlugin extends Plugin
             return false;
         }
 
-        if (invokeFacilityRowAction("trim"))
+        GameObject sail = resolveLocalBoatSail();
+        if (sail != null && invokeGameObjectAction(sail, "trim"))
         {
             lastTrimDispatchTick = totalTicks;
-            needsSailTrim = false;
             return true;
         }
 
-        if (sailGameObject != null && invokeGameObjectAction(sailGameObject, "trim"))
+        if (invokeFacilityRowAction("trim"))
         {
             lastTrimDispatchTick = totalTicks;
-            needsSailTrim = false;
             return true;
         }
 
@@ -727,9 +811,48 @@ public class SailingHelperPlugin extends Plugin
             return false;
         }
 
-        if (invokeWindMoteFacilityWidget() || (windCatcherObject != null && invokeGameObjectAction(windCatcherObject, "release-mote")))
+        GameObject catcher = resolveLocalBoatWindCatcher();
+        if (invokeWindMoteFacilityWidget() || (catcher != null && invokeGameObjectAction(catcher, "release-mote")))
         {
             lastWindMoteDispatchTick = totalTicks;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Client-thread-safe micro-assist that clicks "Stop-navigating" on the helm once when
+     * entering a port's dock buoys after sailing outside any dock zone.
+     */
+    boolean tryAutoStopNavigatingAtDock(WorldPoint boatPos)
+    {
+        if (client == null || config == null || boatPos == null || currentSnapshot == null)
+        {
+            return false;
+        }
+        boolean insideDock = SailingDockZoneDetector.isInsideAnyDockZone(boatPos, getLiveDockZones());
+        boolean shouldStop = dockStopStateMachine.updateAndShouldStopNavigating(
+                config.autoStopNavigatingInDock(),
+                currentSnapshot.isBoardedBoat(),
+                currentSnapshot.isNavigating(),
+                currentSnapshot.isInTrial(),
+                insideDock,
+                totalTicks
+        );
+        if (!shouldStop || isBlockingUiOpen())
+        {
+            return false;
+        }
+
+        GameObject helm = resolveLocalBoatHelm();
+        if (helm != null && invokeGameObjectAction(helm, "stop-navigating"))
+        {
+            dockStopStateMachine.markDispatched(totalTicks);
+            return true;
+        }
+        if (invokeFacilityRowAction("stop-navigating"))
+        {
+            dockStopStateMachine.markDispatched(totalTicks);
             return true;
         }
         return false;
@@ -844,23 +967,289 @@ public class SailingHelperPlugin extends Plugin
         return false;
     }
 
-    private boolean invokeGameObjectAction(GameObject obj, String targetAction)
+    private WorldView getLocalBoatWorldView()
+    {
+        if (client == null)
+        {
+            return null;
+        }
+        Player player = client.getLocalPlayer();
+        if (player == null)
+        {
+            return null;
+        }
+        WorldView wv = player.getWorldView();
+        return wv != null && !wv.isTopLevel() ? wv : null;
+    }
+
+    private ObjectComposition resolveObjectComposition(GameObject obj)
     {
         if (obj == null || client == null)
         {
-            return false;
+            return null;
         }
         ObjectComposition comp = client.getObjectDefinition(obj.getId());
         if (comp != null && comp.getImpostorIds() != null)
         {
             try
             {
-                comp = comp.getImpostor();
+                ObjectComposition impostor = comp.getImpostor();
+                if (impostor != null)
+                {
+                    comp = impostor;
+                }
             }
             catch (RuntimeException ignored)
             {
             }
         }
+        return comp;
+    }
+
+    private boolean isSailObject(GameObject obj)
+    {
+        if (obj == null)
+        {
+            return false;
+        }
+        if (ALL_SAIL_OBJECT_IDS.contains(obj.getId()))
+        {
+            return true;
+        }
+        ObjectComposition comp = resolveObjectComposition(obj);
+        if (comp == null)
+        {
+            return false;
+        }
+        String name = comp.getName();
+        if (name != null && name.toLowerCase(Locale.ROOT).contains("sail"))
+        {
+            return true;
+        }
+        String[] actions = comp.getActions();
+        if (actions != null)
+        {
+            for (String act : actions)
+            {
+                if (act == null)
+                {
+                    continue;
+                }
+                String clean = Text.removeTags(act).toLowerCase(Locale.ROOT);
+                if (clean.contains("trim") || clean.contains("set sails") || clean.contains("unset sails"))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isWindCatcherObject(GameObject obj)
+    {
+        if (obj == null)
+        {
+            return false;
+        }
+        if (WIND_CATCHER_OBJECT_IDS.contains(obj.getId()))
+        {
+            return true;
+        }
+        ObjectComposition comp = resolveObjectComposition(obj);
+        if (comp == null)
+        {
+            return false;
+        }
+        String name = comp.getName();
+        if (name != null)
+        {
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (lower.contains("wind catcher") || lower.contains("gale catcher"))
+            {
+                return true;
+            }
+        }
+        String[] actions = comp.getActions();
+        if (actions != null)
+        {
+            for (String act : actions)
+            {
+                if (act != null && Text.removeTags(act).toLowerCase(Locale.ROOT).contains("release-mote"))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isHelmObject(GameObject obj)
+    {
+        if (obj == null)
+        {
+            return false;
+        }
+        int id = obj.getId();
+        if ((id >= ObjectID1.SAILING_BOAT_STEERING_KANDARIN_1X3_WOOD
+                && id <= ObjectID1.SAILING_BOAT_STEERING_KANDARIN_3X8_CRYSTALLISED)
+                || id == ObjectID.SAILING_BOAT_STEERING_KANDARIN_3X8_PIRATE
+                || id == ObjectID1.SAILING_GRAVEYARD_HELM)
+        {
+            return true;
+        }
+        ObjectComposition comp = resolveObjectComposition(obj);
+        if (comp == null)
+        {
+            return false;
+        }
+        String name = comp.getName();
+        if (name != null && name.toLowerCase(Locale.ROOT).contains("helm"))
+        {
+            return true;
+        }
+        String[] actions = comp.getActions();
+        if (actions != null)
+        {
+            for (String act : actions)
+            {
+                if (act == null)
+                {
+                    continue;
+                }
+                String clean = Text.removeTags(act).toLowerCase(Locale.ROOT);
+                if (clean.contains("stop-navigating") || clean.contains("navigate"))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void refreshLocalBoatFacilities()
+    {
+        WorldView boatWv = getLocalBoatWorldView();
+        if (boatWv == null)
+        {
+            sailGameObject = null;
+            helmGameObject = null;
+            windCatcherObject = null;
+            kegObject = null;
+            return;
+        }
+
+        if (sailGameObject != null && sailGameObject.getWorldView() != boatWv)
+        {
+            sailGameObject = null;
+        }
+        if (helmGameObject != null && helmGameObject.getWorldView() != boatWv)
+        {
+            helmGameObject = null;
+        }
+        if (windCatcherObject != null && windCatcherObject.getWorldView() != boatWv)
+        {
+            windCatcherObject = null;
+        }
+        if (kegObject != null && kegObject.getWorldView() != boatWv)
+        {
+            kegObject = null;
+        }
+
+        if (sailGameObject != null && helmGameObject != null && windCatcherObject != null && kegObject != null)
+        {
+            return;
+        }
+        if (boatWv.getScene() == null)
+        {
+            return;
+        }
+        Tile[][][] allPlanes = boatWv.getScene().getTiles();
+        int plane = boatWv.getPlane();
+        if (allPlanes == null || plane < 0 || plane >= allPlanes.length || allPlanes[plane] == null)
+        {
+            return;
+        }
+
+        for (Tile[] col : allPlanes[plane])
+        {
+            if (col == null)
+            {
+                continue;
+            }
+            for (Tile tile : col)
+            {
+                if (tile == null || tile.getGameObjects() == null)
+                {
+                    continue;
+                }
+                for (GameObject obj : tile.getGameObjects())
+                {
+                    if (obj == null)
+                    {
+                        continue;
+                    }
+                    if (sailGameObject == null && isSailObject(obj))
+                    {
+                        sailGameObject = obj;
+                    }
+                    if (helmGameObject == null && isHelmObject(obj))
+                    {
+                        helmGameObject = obj;
+                    }
+                    if (windCatcherObject == null && isWindCatcherObject(obj))
+                    {
+                        windCatcherObject = obj;
+                    }
+                    if (kegObject == null && KEG_OBJECT_IDS.contains(obj.getId()))
+                    {
+                        kegObject = obj;
+                    }
+                    if (sailGameObject != null && helmGameObject != null && windCatcherObject != null && kegObject != null)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    GameObject resolveLocalBoatSail()
+    {
+        WorldView boatWv = getLocalBoatWorldView();
+        if (sailGameObject == null || (boatWv != null && sailGameObject.getWorldView() != boatWv))
+        {
+            refreshLocalBoatFacilities();
+        }
+        return sailGameObject;
+    }
+
+    GameObject resolveLocalBoatHelm()
+    {
+        WorldView boatWv = getLocalBoatWorldView();
+        if (helmGameObject == null || (boatWv != null && helmGameObject.getWorldView() != boatWv))
+        {
+            refreshLocalBoatFacilities();
+        }
+        return helmGameObject;
+    }
+
+    GameObject resolveLocalBoatWindCatcher()
+    {
+        WorldView boatWv = getLocalBoatWorldView();
+        if (windCatcherObject == null || (boatWv != null && windCatcherObject.getWorldView() != boatWv))
+        {
+            refreshLocalBoatFacilities();
+        }
+        return windCatcherObject;
+    }
+
+    private boolean invokeGameObjectAction(GameObject obj, String targetAction)
+    {
+        if (obj == null || client == null)
+        {
+            return false;
+        }
+        ObjectComposition comp = resolveObjectComposition(obj);
         if (comp == null || comp.getActions() == null)
         {
             return false;
@@ -880,18 +1269,32 @@ public class SailingHelperPlugin extends Plugin
             String act = actions[i];
             if (act != null && Text.removeTags(act).toLowerCase(Locale.ROOT).contains(targetAction))
             {
-                if (obj.getSceneMinLocation() == null)
+                int param0;
+                int param1;
+                if (obj.getSceneMinLocation() != null)
+                {
+                    param0 = obj.getSceneMinLocation().getX();
+                    param1 = obj.getSceneMinLocation().getY();
+                }
+                else if (obj.getLocalLocation() != null)
+                {
+                    param0 = obj.getLocalLocation().getSceneX();
+                    param1 = obj.getLocalLocation().getSceneY();
+                }
+                else
                 {
                     return false;
                 }
-                int worldViewId = obj.getWorldView() != null ? obj.getWorldView().getId() : -1;
+                int worldViewId = obj.getWorldView() != null ? obj.getWorldView().getId() : WorldView.TOPLEVEL;
                 NewMenuEntry entry = new NewMenuEntry()
                         .option(Text.removeTags(act))
                         .target(comp.getName() != null ? comp.getName() : "")
                         .identifier(obj.getId())
                         .type(opTypes[i])
-                        .param0(obj.getSceneMinLocation().getX())
-                        .param1(obj.getSceneMinLocation().getY())
+                        .param0(param0)
+                        .param1(param1)
+                        .itemId(-1)
+                        .gameObject(obj)
                         .worldViewId(worldViewId);
                 Rectangle bounds = defaultBounds();
                 invokeAction.accept(entry, bounds);
@@ -984,23 +1387,34 @@ public class SailingHelperPlugin extends Plugin
         }
         int id = obj.getId();
 
-        if (ALL_SAIL_OBJECT_IDS.contains(id))
+        WorldView boatWv = getLocalBoatWorldView();
+        boolean isOnLocalBoatWv = boatWv != null && obj.getWorldView() == boatWv;
+
+        if (isOnLocalBoatWv)
         {
-            sailGameObject = obj;
-        }
-        if (WIND_CATCHER_OBJECT_IDS.contains(id))
-        {
-            windCatcherObject = obj;
-            latchedWindCatcher = true;
-        }
-        if (KEG_OBJECT_IDS.contains(id))
-        {
-            kegObject = obj;
-            if (id == ObjectID1.SAILING_KEG_WHIRLPOOL_SURPRISE)
+            if (isSailObject(obj))
             {
-                latchedWhirlpoolKeg = true;
+                sailGameObject = obj;
+            }
+            if (isHelmObject(obj))
+            {
+                helmGameObject = obj;
+            }
+            if (isWindCatcherObject(obj))
+            {
+                windCatcherObject = obj;
+                latchedWindCatcher = true;
+            }
+            if (KEG_OBJECT_IDS.contains(id))
+            {
+                kegObject = obj;
+                if (id == ObjectID1.SAILING_KEG_WHIRLPOOL_SURPRISE)
+                {
+                    latchedWhirlpoolKeg = true;
+                }
             }
         }
+        trackDockMarker(obj);
         if (id == ObjectID1.SAILING_BT_TEMPOR_TANTRUM_NORTH_LOC_PARENT)
         {
             rumNorthBoat = obj;
@@ -1063,6 +1477,10 @@ public class SailingHelperPlugin extends Plugin
         {
             sailGameObject = null;
         }
+        if (helmGameObject == obj)
+        {
+            helmGameObject = null;
+        }
         if (windCatcherObject == obj)
         {
             windCatcherObject = null;
@@ -1071,6 +1489,7 @@ public class SailingHelperPlugin extends Plugin
         {
             kegObject = null;
         }
+        untrackDockMarker(obj);
         if (rumNorthBoat == obj)
         {
             rumNorthBoat = null;
@@ -1119,6 +1538,10 @@ public class SailingHelperPlugin extends Plugin
         {
             sailGameObject = null;
         }
+        if (helmGameObject != null && helmGameObject.getWorldView() == wv)
+        {
+            helmGameObject = null;
+        }
         if (windCatcherObject != null && windCatcherObject.getWorldView() == wv)
         {
             windCatcherObject = null;
@@ -1126,6 +1549,12 @@ public class SailingHelperPlugin extends Plugin
         if (kegObject != null && kegObject.getWorldView() == wv)
         {
             kegObject = null;
+        }
+        boolean removedDockMarker = dockBuoyObjects.removeIf(o -> o.getWorldView() == wv);
+        removedDockMarker |= dockAnchorObjects.removeIf(o -> o.getWorldView() == wv);
+        if (removedDockMarker)
+        {
+            dockZonesDirty = true;
         }
         if (rumNorthBoat != null && rumNorthBoat.getWorldView() == wv)
         {
@@ -1151,6 +1580,137 @@ public class SailingHelperPlugin extends Plugin
         noticeBoardsById.values().removeIf(o -> o.getWorldView() == wv);
         gangplanksById.values().removeIf(o -> o.getWorldView() == wv);
         ledgerTables.removeIf(o -> o.getWorldView() == wv);
+    }
+
+    @Subscribe
+    public void onGroundObjectSpawned(GroundObjectSpawned event)
+    {
+        trackDockMarker(event.getGroundObject());
+    }
+
+    @Subscribe
+    public void onGroundObjectDespawned(GroundObjectDespawned event)
+    {
+        untrackDockMarker(event.getGroundObject());
+    }
+
+    private void trackDockMarker(TileObject obj)
+    {
+        if (obj == null)
+        {
+            return;
+        }
+        if (obj.getWorldView() != null && !obj.getWorldView().isTopLevel())
+        {
+            return;
+        }
+        int id = obj.getId();
+        if (SailingDockZoneDetector.isDockBuoyId(id))
+        {
+            if (!dockBuoyObjects.contains(obj))
+            {
+                dockBuoyObjects.add(obj);
+                dockZonesDirty = true;
+            }
+        }
+        else if (SailingDockZoneDetector.isDockAnchorId(id))
+        {
+            if (!dockAnchorObjects.contains(obj))
+            {
+                dockAnchorObjects.add(obj);
+                dockZonesDirty = true;
+            }
+        }
+    }
+
+    private void untrackDockMarker(TileObject obj)
+    {
+        if (obj == null)
+        {
+            return;
+        }
+        boolean removed = dockBuoyObjects.remove(obj);
+        removed |= dockAnchorObjects.remove(obj);
+        if (removed)
+        {
+            dockZonesDirty = true;
+        }
+    }
+
+    private void scanTopLevelDockMarkers()
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+        WorldView top = client.getTopLevelWorldView();
+        if (top == null || top.getScene() == null)
+        {
+            return;
+        }
+        Tile[][][] allPlanes = top.getScene().getTiles();
+        if (allPlanes == null || allPlanes.length == 0 || allPlanes[0] == null)
+        {
+            return;
+        }
+        for (Tile[] col : allPlanes[0])
+        {
+            if (col == null)
+            {
+                continue;
+            }
+            for (Tile tile : col)
+            {
+                if (tile == null)
+                {
+                    continue;
+                }
+                GroundObject ground = tile.getGroundObject();
+                if (ground != null)
+                {
+                    trackDockMarker(ground);
+                }
+                GameObject[] gameObjects = tile.getGameObjects();
+                if (gameObjects != null)
+                {
+                    for (GameObject go : gameObjects)
+                    {
+                        if (go != null)
+                        {
+                            trackDockMarker(go);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private List<SailingDockZoneDetector.DockZone> getLiveDockZones()
+    {
+        if (dockZonesDirty)
+        {
+            List<WorldPoint> buoyPoints = new ArrayList<>(dockBuoyObjects.size());
+            for (TileObject buoy : dockBuoyObjects)
+            {
+                WorldPoint wp = buoy != null ? buoy.getWorldLocation() : null;
+                if (wp != null)
+                {
+                    buoyPoints.add(wp);
+                }
+            }
+            List<WorldPoint> anchorPoints = new ArrayList<>(dockAnchorObjects.size());
+            for (TileObject anchor : dockAnchorObjects)
+            {
+                WorldPoint wp = anchor != null ? anchor.getWorldLocation() : null;
+                if (wp != null)
+                {
+                    anchorPoints.add(wp);
+                }
+            }
+            cachedDockZones = SailingDockZoneDetector.buildDockZones(buoyPoints, anchorPoints);
+            dockZonesDirty = false;
+        }
+        return cachedDockZones;
     }
 
     @Subscribe

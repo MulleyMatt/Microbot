@@ -195,6 +195,7 @@ public final class SailingBoatStateReader
                 .skiffHullTier(skiffHull)
                 .skiffHasInoculationStation(skiffInoculation)
                 .boardedBoat(boardedBoat)
+                .navigating(safeVarbit(client, VarbitID.SAILING_SIDEPANEL_PLAYER_AT_HELM) == 1)
                 .movingForward(safeVarbit(client, VarbitID.SAILING_SIDEPANEL_BOAT_MOVE_MODE) == MOVE_MODE_FORWARD)
                 .crewCountOnboard(crewCount)
                 .windCharges(windCharges)
