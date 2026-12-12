@@ -383,3 +383,27 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - **Sol Heredit Thrall Immunity**: Sol Heredit (`12821`) is immune to thralls; skip auto-thralls on Wave 12.
   - **RuneLite `Deque`**: `worldView.getGraphicsObjects()` returns `net.runelite.api.Deque<GraphicsObject>` (not `java.util.Deque`).
 
+---
+
+## 18. Tombs of Amascut (`toa`)
+
+- **Map Region IDs (`ToaRoom`)**:
+  - Lobby / Nexus / Vault: `13454` (Lobby), `14160` (Nexus), `14672` (Osmumten's Vault).
+  - Crondis / Zebak: `15698` (Crondis), `15700` (Zebak).
+  - Scabaras / Kephri: `14162` (Scabaras), `14164` (Kephri).
+  - Apmeken / Ba-Ba: `15186` (Apmeken), `15188` (Ba-Ba).
+  - Het / Akkha: `14674` (Het), `14676` (Akkha).
+  - Wardens: `15184` (Wardens P1/P2), `15696` (Wardens P3/P4).
+- **Raid Varbits (`net.runelite.api.gameval.VarbitID`)**:
+  - `TOA_CLIENT_RAID_LEVEL`, `TOA_CLIENT_CURRENT_PATH`, `TOA_CLIENT_CRONDIS_LEVEL`, `TOA_CLIENT_SCABARAS_LEVEL`, `TOA_CLIENT_HET_LEVEL`, `TOA_CLIENT_APMEKEN_LEVEL`, `TOA_MIDRAIDLOOT_STATS_TIMER` (Smelling Salts timer), `TOA_MIDRAIDLOOT_ENERGY_ACTIVE` (Liquid Adrenaline active).
+- **Wardens Divine Projectiles & Prayer Debouncer Gotcha (`SpotanimID`)**:
+  - Warden P2 Divine attacks drop the player's overhead prayer and require an immediate forced reset on `HelperPrayerDebouncer` before re-enabling protection prayers:
+    - Melee: `SpotanimID.TOA_WARDENS_PRAYER_MELEE_TRAVEL`
+    - Ranged: `SpotanimID.TOA_WARDENS_PRAYER_RANGED_TRAVEL`, `SpotanimID.PROJECTILE_WARDEN_RANGED01`
+    - Magic: `SpotanimID.TOA_WARDENS_PRAYER_MAGIC_TRAVEL`, `SpotanimID.TOA_WARDENS_PRAYER_MAGIC_TRAVEL_SMALL` (note: there is no `TOA_WARDENS_MAGIC_TRAVEL_SMALL`).
+- **Instanced Coordinate Gotcha**:
+  - All ToA rooms are dynamically instanced. Convert local tiles (`player.getLocalLocation()`, `GraphicsObject.getLocation()`, `GameObject.getLocalLocation()`) using `WorldPoint.fromLocalInstance(client, localPoint)` instead of `WorldPoint.fromLocal(...)` so canonical template offsets match regardless of instance placement.
+- **Prayer Widget / Sprite Gotcha (`Prayer.REDEMPTION`)**:
+  - `HelperOverlayUtils.prayerToSpriteId` and `HelperOverlayUtils.prayerToComponentId` do not map `Prayer.REDEMPTION`; map it explicitly to `SpriteID.PRAYER_REDEMPTION` and `InterfaceID.Prayerbook.PRAYER17` if Warden P1/P2 Redemption overlays are shown.
+
+
