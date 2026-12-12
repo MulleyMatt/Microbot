@@ -360,7 +360,26 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - **Helm Object & Navigation Varbit**: Helm multilocs live on the boat sub-`WorldView` (`ObjectID1.SAILING_BOAT_STEERING_KANDARIN_1X3_WOOD..3X8_CRYSTALLISED` `59554..59619`, plus `ObjectID.SAILING_BOAT_STEERING_KANDARIN_3X8_PIRATE = 29536` and `ObjectID1.SAILING_GRAVEYARD_HELM = 63922`). While navigating (`VarbitID.SAILING_SIDEPANEL_PLAYER_AT_HELM = 19205 == 1`), `comp.getImpostor()` exposes `"Stop-navigating"` at `GAME_OBJECT_FIRST_OPTION` (e.g., `identifier = 59554`, `param0 = 3`, `param1 = 4`).
   - **Dock Buoys vs Shore Anchors**: Perimeter dock buoys marking docking bounds all share `ObjectID1.BUOY_DOCK_DEFAULT01 = 60461` (`GameObject`; distinct from Barracuda Trial `SAILING_BT_BOUNDARY_BUOY = 59236`), while mooring buoys (`SAILING_DOCKING_BUOY_* = 59769..59827, 62395, 62396, 63924`) spawn as `GameObject` and port gangplanks/mooring points (`SAILING_GANGPLANK_* / SAILING_MOORING_* = 59831..59893, 63925`) spawn as `GroundObject` on the top-level `WorldView`. Cluster markers with Chebyshev link distance `<= 18` to form per-port bounding boxes (even between adjacent Aldarin and Sunset Coast `39` tiles apart) and require `>= 3` ticks outside all dock zones before arming one-shot arrival `"Stop-navigating"` so departing a dock never fights the player.
 
+---
 
+## 17. Fortis Colosseum (`fortiscolosseum`)
 
-
+- **Region & Canonical Template Coordinates**:
+  - `COLOSSEUM_REGION_ID = 7216` (template world origin `X = 1792, Y = 3072, plane = 0`).
+  - NW Pillar footprint (inclusive region offsets): `X [24..26], Y [41..43]` (SW `24..26, 26..28`, NE `39..41, 41..43`, SE `39..41, 26..28`).
+  - Canonical NW tactical offsets (`1792 + rx, 3072 + ry`): Start `(23,36)`, Tile A `(23,43)`, Tile B `(23,42)`, North Rotation `(26,44)`, Shaman Offtick `(21,43)`, Jaguar Trap `(26,50)` & `(25,50)`, Triangle Drag `(19,46)`, Destack `(17,41)` & `(16,38)`, SW Start `(23,33)`, SW Stall `(21,26)`.
+- **NPCs, Animations, Spotanims, Objects (`NpcID` / `AnimationID` / `SpotanimID` / `ObjectID1`)**:
+  - NPCs: `COLOSSEUM_MASTER = 12808` (Minimus), `COLOSSEUM_JAGUAR_WARRIOR = 12810`, `COLOSSEUM_STANDARD_MAGER = 12811` (Serpent Shaman), `COLOSSEUM_MINOTAUR = 12812`, `COLOSSEUM_MINOTAUR_ROUTEFIND = 12813`, `COLOSSEUM_WARBANDER_RANGED_FEMALE = 12814` (Archer), `COLOSSEUM_WARBANDER_MAGE_MALE = 12815` (Seer), `COLOSSEUM_WARBANDER_MELEE_MALE = 12816` (Berserker), `COLOSSEUM_JAVELIN_COLOSSUS = 12817`, `COLOSSEUM_MANTICORE = 12818`, `COLOSSEUM_SHOCKWAVE_COLOSSUS = 12819`, `COLOSSEUM_SOL_P1 = 12821`, `COLOSSEUM_MODIFIER_BEES = 12823`, `COLOSSEUM_BEAM_CRYSTAL = 12824`, `COLOSSEUM_HEALING_TOTEM = 12825`, `COLOSSEUM_SOLAR_FLARE = 12826`, `COLOSSEUM_BOSS_SEATED = 12827`.
+  - Animations: `NPC_SERPENT_MAGER_CASTING = 10859`, `NPC_JAGUAR_RANGER_CLAWS_ATTACK = 10847`, `NPC_MINOTAUR_BOSS_ATTACK_MELEE = 10843`, `NPC_MINOTAUR_BOSS_ATTACK_MELEE_LOUDER = 11747`, `NPC_FREMENNIK_WARBANDER_ARCHER_ATT_COLOSSEUM = 10850`, `NPC_FREMENNIK_WARBANDER_MAGE_ZAROS_VERTICAL_CASTING_WALKMERGE = 10853`, `NPC_FREMENNIK_WARBANDER_MELEE_HUMAN_SWORD_STAB = 10856`, `NPC_COLOSSI_JAVELIN_01_RANGE_ATTACK = 10892`, `NPC_COLOSSI_JAVELIN_01_ARTILLERY_ATTACK = 10893`, `NPC_COLOSSI_SHOCKWAVE_01_CLAPATTACK = 10903`, `NPC_MANTICORE_01_TRIPLE_CHARGE = 10868`, `NPC_MANTICORE_01_TRIPLE_THROW = 10869`.
+  - Spotanims: Manticore orbs `VFX_MANTICORE_01_PROJECTILE_MAGIC_01 = 2681`, `..._RANGED_01 = 2683`, `..._MELEE_01 = 2685`; Javelin artillery `NPC_COLOSSI_JAVELIN_01_SPEARHEAD = 2673`..`SPEARHEAD_FIRE_FAST = 2678`; Volatility `2713..2723`.
+  - Objects (`ObjectID1`): Molten sand `COLOSSEUM_MOLTEN_POOL_1..3 = 50743..50745`, `COLOSSEUM_HOLY_FIRE = 50746`, `COLOSSEUM_REWARD = 50741`, `COLOSSEUM_BANK = 50748`, `COLOSSEUM_ENTRANCE = 50751`, `SHIELD_COMBATANT_1..6 = 50753..50758`.
+- **Varbits & Interfaces (`VarbitID` / `InterfaceID`)**:
+  - Modifiers: `COLOSSEUM_MODIFIER_MANTIMAYHEM_STACKS_CLIENT = 4588`, `COLOSSEUM_SELECTED_MODIFIER = 9788`, `BLASPHEMY = 9790`, `TOXICITY = 9791`, `REENTRY = 9792`, `MYOPIA = 9795`, `FRAILTY = 9796`, `SOLARFLARE = 9797`, `RELENTLESS = 9798`, `VOLATILITY = 9799`, `COLOSSEUM_SOL_GRAPPLE_PENDING = 9800`, `COLOSSEUM_DOOM_STACKS_CLIENT = 9801`, `COLOSSEUM_MODIFIER_DOOM_STACKS_CLIENT = 10681`.
+  - Interfaces: `ColosseumIntermission2.MOD_BUTTON_1..3` (`865`), `ColosseumReward.CHOICE_FIRST..THIRD` (`866`), `Wornitems.SLOT4` (Body), `SLOT1` (Cape), `SLOT9` (Gloves), `SLOT7` (Legs), `SLOT10` (Boots).
+- **Encounter & API Gotchas**:
+  - **Manticore prayer timing**: Prayer checks on launch, NOT projectile arrival. Read charged order from `npc.getSpotAnims()` sorted by `(height, startCycle)`; unless Mantimayhem III is active, Melee is always third, so reverse if height sorting puts Melee first. On `NPC_MANTICORE_01_TRIPLE_THROW`, schedule orb 2 on `tick + 1` and orb 3 on `tick + 2`.
+  - **Minotaur 1-tick delay**: Minotaur damage checks `1` tick after `10843`/`11747`, so keep `checkDelay = 1` (`5`-tick speed, `6`-tick rhythm).
+  - **Javelin Artillery**: `10893` is typeless ground AoE, but it consumes Javelin Colossus's `5`-tick attack slot so reset its attack clock on `10893`.
+  - **Sol Heredit Thrall Immunity**: Sol Heredit (`12821`) is immune to thralls; skip auto-thralls on Wave 12.
+  - **RuneLite `Deque`**: `worldView.getGraphicsObjects()` returns `net.runelite.api.Deque<GraphicsObject>` (not `java.util.Deque`).
 
