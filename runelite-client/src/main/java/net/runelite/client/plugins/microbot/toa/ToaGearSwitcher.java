@@ -55,7 +55,9 @@ public final class ToaGearSwitcher
                 .add(ItemID.TOXIC_BLOWPIPE_LOADED)
                 .add(ItemID.BGS)
                 .add(ItemID.NOXIOUS_HALBERD)
-                .add(ItemID.SCYTHE_OF_VITUR);
+                .add(ItemID.SCYTHE_OF_VITUR)
+                .add(ItemID.ECLIPSE_ATLATL)
+                .add(ItemID.BR_ECLIPSE_ATLATL);
         for (int id : ToaConstants.BOWFA_IDS)
         {
             b.add(id);
@@ -175,6 +177,74 @@ public final class ToaGearSwitcher
         return true;
     }
 
+    /**
+     * Appends remembered base armour item IDs (as exact numeric tokens) after the configured
+     * entries, so a Melee/Ranged switch puts back armour that a Magic switch displaced.
+     * Configured entries keep priority; IDs already listed are not duplicated.
+     */
+    public static List<String> withBaseArmour(List<String> configuredEntries, List<Integer> baseArmourIds)
+    {
+        if (baseArmourIds == null || baseArmourIds.isEmpty())
+        {
+            return configuredEntries == null ? Collections.emptyList() : configuredEntries;
+        }
+        Set<String> merged = new LinkedHashSet<>();
+        if (configuredEntries != null)
+        {
+            merged.addAll(configuredEntries);
+        }
+        for (Integer id : baseArmourIds)
+        {
+            if (id != null && id > 0)
+            {
+                merged.add(String.valueOf(id));
+            }
+        }
+        return new ArrayList<>(merged);
+    }
+
+    /**
+     * Returns the worn armour IDs to remember as the base Melee/Ranged armour, or {@code null}
+     * when the current loadout is not a clean base loadout (Magic weapon, unknown weapon, or any
+     * worn armour piece that belongs to the Magic switch list).
+     *
+     * @param wornWeaponStyle style of the worn weapon
+     * @param armourIds       worn armour item IDs (non-weapon, non-shield, non-ammo slots)
+     * @param armourNames     worn armour item names, aligned with {@code armourIds}
+     * @param magicEntries    parsed Magic switch entries
+     */
+    public static List<Integer> captureBaseArmour(
+            ToaCombatStyle wornWeaponStyle,
+            int[] armourIds,
+            String[] armourNames,
+            List<String> magicEntries)
+    {
+        if (wornWeaponStyle != ToaCombatStyle.MELEE && wornWeaponStyle != ToaCombatStyle.RANGED)
+        {
+            return null;
+        }
+        if (armourIds == null)
+        {
+            return null;
+        }
+        List<Integer> captured = new ArrayList<>(armourIds.length);
+        for (int i = 0; i < armourIds.length; i++)
+        {
+            int id = armourIds[i];
+            if (id <= 0)
+            {
+                continue;
+            }
+            String name = armourNames != null && i < armourNames.length ? armourNames[i] : null;
+            if (matchesAnyConfiguredEntry(magicEntries, id, name))
+            {
+                return null;
+            }
+            captured.add(id);
+        }
+        return captured;
+    }
+
     public static List<String> parseConfiguredEntries(String rawConfig)
     {
         if (rawConfig == null || rawConfig.trim().isEmpty())
@@ -219,9 +289,26 @@ public final class ToaGearSwitcher
             case "sang":
             case "sang staff":
                 return "sanguinesti staff";
-            case "trident":
             case "swamp trident":
                 return "trident of the swamp";
+            case "trident":
+            case "seas trident":
+            case "tots":
+                return "trident of the seas";
+            case "atlatl":
+                return "eclipse atlatl";
+            case "hasta":
+            case "zammy hasta":
+            case "zamorak hasta":
+                return "zamorakian hasta";
+            case "bloodbark top":
+                return "bloodbark body";
+            case "bloodbark bottom":
+            case "bloodbark bottoms":
+                return "bloodbark legs";
+            case "imbued zammy cape":
+            case "zammy cape":
+                return "imbued zamorak cape";
             case "fang":
                 return "osmumten's fang";
             case "dds":

@@ -170,6 +170,17 @@ public class ToaPlugin extends Plugin
     private volatile int equippedWeaponId = -1;
     private volatile String equippedWeaponName = null;
     private volatile boolean wearingOffhand = false;
+    private volatile List<Integer> baseArmourIds = Collections.emptyList();
+    private static final EquipmentInventorySlot[] BASE_ARMOUR_SLOTS = {
+            EquipmentInventorySlot.HEAD,
+            EquipmentInventorySlot.CAPE,
+            EquipmentInventorySlot.AMULET,
+            EquipmentInventorySlot.BODY,
+            EquipmentInventorySlot.LEGS,
+            EquipmentInventorySlot.GLOVES,
+            EquipmentInventorySlot.BOOTS,
+            EquipmentInventorySlot.RING
+    };
     private volatile int cachedEmptyInventorySlots = 0;
     private volatile List<ToaGearSwitcher.InventoryItemSnapshot> cachedInventorySnapshot = Collections.emptyList();
 
@@ -624,6 +635,10 @@ public class ToaPlugin extends Plugin
 
         String rawList = resolveGearList(targetStyle, snapshot.isUseKephriMeleeOverride());
         List<String> entries = ToaGearSwitcher.parseConfiguredEntries(rawList);
+        if (targetStyle != ToaCombatStyle.MAGIC && config.restoreBaseArmour())
+        {
+            entries = ToaGearSwitcher.withBaseArmour(entries, baseArmourIds);
+        }
         ToaGearSwitcher.SwitchPlan plan = ToaGearSwitcher.planGearSwitch(
                 entries,
                 cachedInventorySnapshot,
@@ -762,6 +777,34 @@ public class ToaPlugin extends Plugin
         return client.isMenuOpen() || client.isWidgetSelected() || isBankOrGeOpen();
     }
 
+    private void updateBaseArmourSnapshot(ItemContainer equip)
+    {
+        int[] armourIds = new int[BASE_ARMOUR_SLOTS.length];
+        String[] armourNames = new String[BASE_ARMOUR_SLOTS.length];
+        for (int i = 0; i < BASE_ARMOUR_SLOTS.length; i++)
+        {
+            Item item = equip.getItem(BASE_ARMOUR_SLOTS[i].getSlotIdx());
+            if (item != null && item.getId() > 0)
+            {
+                armourIds[i] = item.getId();
+                ItemComposition comp = client.getItemDefinition(item.getId());
+                armourNames[i] = comp != null ? comp.getName() : null;
+            }
+        }
+        ToaCombatStyle wornStyle = equippedWeaponId > 0
+                ? ToaCombatStyle.classifyEquippedWeapon(equippedWeaponId, equippedWeaponName)
+                : null;
+        List<Integer> captured = ToaGearSwitcher.captureBaseArmour(
+                wornStyle,
+                armourIds,
+                armourNames,
+                ToaGearSwitcher.parseConfiguredEntries(config.magicSwitchGear()));
+        if (captured != null)
+        {
+            baseArmourIds = captured;
+        }
+    }
+
     private void refreshInventoryAndEquipmentCache()
     {
         if (client == null)
@@ -785,6 +828,7 @@ public class ToaPlugin extends Plugin
             }
             Item offhand = equip.getItem(EquipmentInventorySlot.SHIELD.getSlotIdx());
             wearingOffhand = offhand != null && offhand.getId() > 0;
+            updateBaseArmourSnapshot(equip);
         }
         else
         {

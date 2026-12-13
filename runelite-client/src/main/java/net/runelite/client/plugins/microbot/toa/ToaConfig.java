@@ -330,7 +330,7 @@ public interface ToaConfig extends Config
     )
     default String meleeSwitchGear()
     {
-        return "Osmumten's fang, Avernic defender, Bandos chestplate, Bandos tassets, Fire cape, Amulet of torture, Ferocious gloves";
+        return "Zamorakian hasta, Avernic defender";
     }
 
     @ConfigItem(
@@ -342,7 +342,7 @@ public interface ToaConfig extends Config
     )
     default String rangedSwitchGear()
     {
-        return "Bow of faerdhinen, Crystal helm, Crystal body, Crystal legs, Ava's assembler, Necklace of anguish";
+        return "Eclipse atlatl";
     }
 
     @ConfigItem(
@@ -354,7 +354,7 @@ public interface ToaConfig extends Config
     )
     default String magicSwitchGear()
     {
-        return "Trident of the swamp, Sanguinesti staff, Ahrim's robetop, Ahrim's robeskirt, Occult necklace, Imbued saradomin cape, Tormented bracelet, Elidinis' ward";
+        return "Trident of the seas, Avernic defender, Occult necklace, Bloodbark body, Bloodbark legs, Imbued zamorak cape";
     }
 
     @ConfigItem(
@@ -366,7 +366,7 @@ public interface ToaConfig extends Config
     )
     default String coreSpecSwitchGear()
     {
-        return "Dragon dagger, Avernic defender, Fire cape, Amulet of torture";
+        return "Dragon dagger, Avernic defender";
     }
 
     @ConfigItem(
@@ -378,7 +378,19 @@ public interface ToaConfig extends Config
     )
     default String kephriMeleeOverride()
     {
-        return "Keris partisan of breaching, Keris partisan, Osmumten's fang, Avernic defender, Bandos chestplate, Bandos tassets, Fire cape, Amulet of torture, Ferocious gloves";
+        return "Keris partisan of breaching, Keris partisan, Zamorakian hasta, Avernic defender";
+    }
+
+    @ConfigItem(
+            keyName = "restoreBaseArmour",
+            name = "Restore Base Armour",
+            description = "Remember the armour worn with your Melee/Ranged weapon and put it back after a Magic switch",
+            position = 8,
+            section = gearSwitchingSection
+    )
+    default boolean restoreBaseArmour()
+    {
+        return true;
     }
 
     // --- Puzzle Room Solvers ---

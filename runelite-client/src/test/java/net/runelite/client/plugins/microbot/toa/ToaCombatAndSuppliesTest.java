@@ -26,6 +26,77 @@ import static org.mockito.Mockito.when;
 public class ToaCombatAndSuppliesTest
 {
     @Test
+    public void testBudgetTridentAtlatlHastaSwitchesAndBaseArmourRestore()
+    {
+        String[] wield = {null, "Wield"};
+        String[] wear = {null, "Wear"};
+        List<String> magicEntries = ToaGearSwitcher.parseConfiguredEntries(
+                "Trident of the seas, Avernic defender, Occult necklace, Bloodbark body, Bloodbark legs, Imbued zamorak cape");
+
+        // Aliases resolve to the budget weapons
+        assertEquals(List.of("trident of the seas", "eclipse atlatl", "zamorakian hasta", "bloodbark body"),
+                ToaGearSwitcher.parseConfiguredEntries("trident, atlatl, hasta, bloodbark top"));
+        assertTrue(ToaGearSwitcher.isTwoHandedWeapon(ItemID.ECLIPSE_ATLATL, "Eclipse atlatl"));
+        assertFalse(ToaGearSwitcher.isTwoHandedWeapon(ItemID.ZAMORAK_HASTA, "Zamorakian hasta"));
+        assertEquals(ToaCombatStyle.RANGED, ToaCombatStyle.classifyEquippedWeapon(ItemID.ECLIPSE_ATLATL, "Eclipse atlatl"));
+        assertEquals(ToaCombatStyle.MELEE, ToaCombatStyle.classifyEquippedWeapon(ItemID.ZAMORAK_HASTA, "Zamorakian hasta"));
+        assertEquals(ToaCombatStyle.MAGIC, ToaCombatStyle.classifyEquippedWeapon(ItemID.TOTS_CHARGED, "Trident of the seas"));
+
+        // Base armour captured while wielding the hasta; refused while wearing Magic pieces
+        int[] baseIds = {ItemID.TZHAAR_CAPE_FIRE, ItemID.BARBASSAULT_PENANCE_FIGHTER_TORSO, ItemID.DRAGON_BOOTS};
+        String[] baseNames = {"Fire cape", "Fighter torso", "Dragon boots"};
+        assertEquals(List.of(ItemID.TZHAAR_CAPE_FIRE, ItemID.BARBASSAULT_PENANCE_FIGHTER_TORSO, ItemID.DRAGON_BOOTS),
+                ToaGearSwitcher.captureBaseArmour(ToaCombatStyle.MELEE, baseIds, baseNames, magicEntries));
+        assertEquals(null, ToaGearSwitcher.captureBaseArmour(ToaCombatStyle.MAGIC, baseIds, baseNames, magicEntries));
+        assertEquals(null, ToaGearSwitcher.captureBaseArmour(ToaCombatStyle.MELEE,
+                new int[]{ItemID.MA2_ZAMORAK_CAPE, ItemID.BLOODBARK_BODY},
+                new String[]{"Imbued zamorak cape", "Bloodbark body"}, magicEntries));
+
+        // Magic switch from atlatl: trident first, then armour, then defender last
+        List<ToaGearSwitcher.InventoryItemSnapshot> magicInv = List.of(
+                new ToaGearSwitcher.InventoryItemSnapshot(0, ItemID.INFERNAL_DEFENDER, "Avernic defender", false, wield, null),
+                new ToaGearSwitcher.InventoryItemSnapshot(1, ItemID.BLOODBARK_BODY, "Bloodbark body", false, wear, null),
+                new ToaGearSwitcher.InventoryItemSnapshot(2, ItemID.TOTS_CHARGED, "Trident of the seas", false, wield, null),
+                new ToaGearSwitcher.InventoryItemSnapshot(3, ItemID.ZAMORAK_HASTA, "Zamorakian hasta", false, wield, null)
+        );
+        ToaGearSwitcher.SwitchPlan magicPlan = ToaGearSwitcher.planGearSwitch(
+                magicEntries, magicInv, ItemID.ECLIPSE_ATLATL, "Eclipse atlatl", false, 3);
+        assertEquals(3, magicPlan.getActions().size());
+        assertEquals(ItemID.TOTS_CHARGED, magicPlan.getActions().get(0).getItemId());
+        assertEquals(ItemID.BLOODBARK_BODY, magicPlan.getActions().get(1).getItemId());
+        assertEquals(ItemID.INFERNAL_DEFENDER, magicPlan.getActions().get(2).getItemId());
+
+        // Melee switch after Magic: hasta, then restored base armour by ID, then defender
+        List<ToaGearSwitcher.InventoryItemSnapshot> meleeInv = List.of(
+                new ToaGearSwitcher.InventoryItemSnapshot(0, ItemID.ZAMORAK_HASTA, "Zamorakian hasta", false, wield, null),
+                new ToaGearSwitcher.InventoryItemSnapshot(1, ItemID.TZHAAR_CAPE_FIRE, "Fire cape", false, wear, null),
+                new ToaGearSwitcher.InventoryItemSnapshot(2, ItemID.BARBASSAULT_PENANCE_FIGHTER_TORSO, "Fighter torso", false, wear, null),
+                new ToaGearSwitcher.InventoryItemSnapshot(3, ItemID.INFERNAL_DEFENDER, "Avernic defender", false, wield, null)
+        );
+        List<String> meleeEntries = ToaGearSwitcher.withBaseArmour(
+                ToaGearSwitcher.parseConfiguredEntries("Zamorakian hasta, Avernic defender"),
+                List.of(ItemID.TZHAAR_CAPE_FIRE, ItemID.BARBASSAULT_PENANCE_FIGHTER_TORSO));
+        ToaGearSwitcher.SwitchPlan meleePlan = ToaGearSwitcher.planGearSwitch(
+                meleeEntries, meleeInv, ItemID.TOTS_CHARGED, "Trident of the seas", true, 2);
+        assertEquals(4, meleePlan.getActions().size());
+        assertEquals(ItemID.ZAMORAK_HASTA, meleePlan.getActions().get(0).getItemId());
+        assertEquals(ItemID.TZHAAR_CAPE_FIRE, meleePlan.getActions().get(1).getItemId());
+        assertEquals(ItemID.BARBASSAULT_PENANCE_FIGHTER_TORSO, meleePlan.getActions().get(2).getItemId());
+        assertEquals(ItemID.INFERNAL_DEFENDER, meleePlan.getActions().get(3).getItemId());
+
+        // Atlatl is 2H: the defender is never re-equipped on the Ranged switch
+        List<ToaGearSwitcher.InventoryItemSnapshot> rangedInv = List.of(
+                new ToaGearSwitcher.InventoryItemSnapshot(0, ItemID.ECLIPSE_ATLATL, "Eclipse atlatl", false, wield, null),
+                new ToaGearSwitcher.InventoryItemSnapshot(1, ItemID.INFERNAL_DEFENDER, "Avernic defender", false, wield, null)
+        );
+        ToaGearSwitcher.SwitchPlan rangedPlan = ToaGearSwitcher.planGearSwitch(
+                ToaGearSwitcher.parseConfiguredEntries("Eclipse atlatl, Avernic defender"),
+                rangedInv, ItemID.ZAMORAK_HASTA, "Zamorakian hasta", true, 2);
+        assertEquals(1, rangedPlan.getActions().size());
+        assertEquals(ItemID.ECLIPSE_ATLATL, rangedPlan.getActions().get(0).getItemId());
+    }
+
+    @Test
     public void testGearSwitcherMainhandBeforeOffhandAnd2HBlock()
     {
         List<ToaGearSwitcher.InventoryItemSnapshot> inv = List.of(
