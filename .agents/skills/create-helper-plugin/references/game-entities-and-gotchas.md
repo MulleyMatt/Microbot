@@ -435,5 +435,24 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
 - **Rock Throw & Delve 8 Prayer Gotcha**:
   - Rock Throw shatters disable active overhead prayers on impact. On Delve 8+, two rock throws launch in sequence and projectiles from the first rock do not hit until the second rock explodes, while debris from the second rock never overlaps the first rock's shadows. Defer prayer activation while a launch projectile (`3384`/`3385`) is still pending shatter before the front split orb hits, and reset `HelperPrayerDebouncer` if overheads unexpectedly drop right after a rock shatter.
 
+---
+
+## 20. Chambers of Xeric & Great Olm (`cox`)
+
+- **Room Detection via `InstanceTemplates`**:
+  - Chambers of Xeric uses instanced rooms mapped cleanly through `InstanceTemplates` (`RAIDS_LOBBY`, `RAIDS_START`, `RAIDS_END`, `RAIDS_SCAVENGERS`, `RAIDS_SCAVENGERS2`, `RAIDS_FARMING`, `RAIDS_FARMING2`, `RAIDS_TEKTON`, `RAIDS_CRABS`, `RAIDS_ICE_DEMON`, `RAIDS_SHAMANS`, `RAIDS_VANGUARDS`, `RAIDS_THIEVING`, `RAIDS_VESPULA`, `RAIDS_TIGHTROPE`, `RAIDS_GUARDIANS`, `RAIDS_VASA`, `RAIDS_MYSTICS`, `RAIDS_MUTTADILES`), while Great Olm is identified by canonical region ID `12889` (`OLM_TEMPLATE_BASE_X = 3200`, `OLM_TEMPLATE_BASE_Y = 5696`, `plane = 0`).
+  - Inside instanced raids, resolve live player/NPC/object `WorldPoint`s to canonical template space via `WorldPoint.fromLocalInstance(client, localPoint)` before comparing against room or Olm geometry markers, and project solved template tiles back to live instance `LocalPoint`s (`LocalPoint.fromWorld(...)` / instance conversion) for scene rendering.
+- **Great Olm Arena & East/West 180-Degree Symmetry (`12889`)**:
+  - Walkable arena template bounds are `X = 3228..3237`, `Y = 5731..5749`, `plane = 0`.
+  - Detect East vs West wall spawn from `ObjectID.OLM_HEAD` / `OLM_HEAD_SPAWNING` or `NpcID.OLM_HEAD` / `OLM_HEAD_SPAWNING` template `X` relative to chamber center; mirror all East markers to West via `mirrorTemplate(tile) -> (6465 - x, 11480 - y, plane)`.
+  - Head and hand animations live on `DynamicObject` (`ObjectID.OLM_HEAD`, `OLM_HAND_LEFT`, `OLM_HAND_RIGHT`), read via `((DynamicObject) obj.getRenderable()).getAnimation().getId()`. Track front/left/right/enraged animation IDs via `AnimationID.OLM_HEAD_*` and hand heal casts via `AnimationID.OLM_HAND_LEFT_CAST_HEAL` / `OLM_HAND_LEFT_GRIPPING_ATTACK_HEAL`.
+  - Auto-attack & special projectiles/spotanims: `SpotanimID.OLM_FIREBREATH_TRAVEL` (Magic auto), `OLM_GENERIC_RANGE_PROJ` (Range auto), `OLM_WEAK_MAGE_PROJ` / `OLM_WEAK_RANGE_PROJ` / `OLM_WEAK_MELEE_PROJ` (Prayer Spheres — always override standard prayer), `OLM_ACID_SPIT`, `OLM_CRYSTALROCK_FALLING`, `OLM_SHOCKWAVE` (Lightning), `OLM_HEALME_SPOTANIM` / `OLM_HEALME_SPIT`, `OLM_FIREWALL_TRAVEL` / `OLM_FIREWALL_TRAVEL_2`, `OLM_CRYSTAL_BOMB_TRAVEL`, `OLM_PLAYERSWAP_0..3`.
+- **Varbits, Overload Guard & Puzzle Entities**:
+  - Core raid varbits: `VarbitID.RAIDS_CLIENT_INDUNGEON` (in raid), `RAIDS_CHALLENGE_MODE`, `RAIDS_CLIENT_PARTYSIZE`, `RAIDS_CLIENT_PROGRESS`, `RAIDS_OVERLOAD_TIMER`, `RAIDS_PRAYERENHANCE_TIMER`, `STAMINA_ACTIVE`, `ARCEUUS_RESURRECTION_ACTIVE` / `ARCEUUS_RESURRECTION_COOLDOWN`, `SPELLBOOK`, and `VarPlayerID.POISON`.
+  - Overload deals `50` damage (`5 x 10`); always enforce `currentHp >= 56` (`OVERLOAD_MIN_SAFE_HP = 56`) before sipping Overload (+)/standard Overload.
+  - Puzzle entities: Crabs (`RAIDS_LASERCRABS_CRAB_*`, `RAIDS_LASERCRABS_SMALLCRYSTAL_*`), Ice Demon (`RAIDS_ICEDEMON_NONCOMBAT`, `RAIDS_ICEDEMON_COMBAT`, `RAIDS_ICEDEMON_BRAZIER_UNLIT/LIT`, `ItemID.RAIDS_WOOD`), Thieving (`RAIDS_THIEVINGCHEST_CLOSED/OPEN`, `RAIDS_THIEVINGCHEST_BEAST_ACTIVE/SLEEPING`, `ItemID.RAIDS_THIEVINGCHEST_GRUBS`), Tightrope (`RAIDS_TIGHTROPE_RANGER`, `RAIDS_TIGHTROPE_MAGE`, `ItemID.RAIDS_TIGHTROPE_KEYSTONE`).
+  - Vasa crystal left-click swap: keep crystal attack/priority over boss walk-here when crystals are up (`RAIDS_VASANISTIRIO_CRYSTAL`, `RAIDS_VASANISTIRIO_CRYSTAL_ON`).
+
+
 
 
