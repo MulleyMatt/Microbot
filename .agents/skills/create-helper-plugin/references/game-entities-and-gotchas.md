@@ -406,4 +406,34 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
 - **Prayer Widget / Sprite Gotcha (`Prayer.REDEMPTION`)**:
   - `HelperOverlayUtils.prayerToSpriteId` and `HelperOverlayUtils.prayerToComponentId` do not map `Prayer.REDEMPTION`; map it explicitly to `SpriteID.PRAYER_REDEMPTION` and `InterfaceID.Prayerbook.PRAYER17` if Warden P1/P2 Redemption overlays are shown.
 
+---
+
+## 19. Doom of Mokhaiotl (`doom`)
+
+- **Template Arena & Region**:
+  - `DOOM_ARENA_REGION_ID = 14180` (instanced delve arena — always map via `WorldPoint.fromLocalInstance` / `WorldPoint.toLocalInstance`).
+  - Boss spawn center: `WorldPoint.fromRegion(14180, 31, 37, 0)`. Boss footprint is `5x5`; Halberd safe drag radius ring sits at Chebyshev distance `4` from the `5x5` footprint.
+- **NPCs (`net.runelite.api.gameval.NpcID`)**:
+  - Boss forms (all `5x5`; transitions between `14707`, `14708`, and `14709` are phase changes, NOT deaths): `DOM_BOSS = 14707`, `DOM_BOSS_SHIELDED = 14708`, `DOM_BOSS_BURROWED = 14709`.
+  - Delve level combat-level progression: `558 -> 1`, `608 -> 2`, `658 -> 3`, `708 -> 4`, `758 -> 5`, `808 -> 6`, `858 -> 7`, `908 -> 8+` (Deep Delves).
+  - Demonic Larvae: `DOM_DEMONIC_ENERGY = 14710` (neutral, Delve 1–3), `DOM_DEMONIC_ENERGY_RANGE = 14711`, `DOM_DEMONIC_ENERGY_MAGE = 14712`, `DOM_DEMONIC_ENERGY_MELEE = 14713`, `DOM_DEMONIC_ENERGY_GIANT_RANGE = 14788` (4x4 AoE, Delve 8+), `DOM_DEMONIC_ENERGY_GIANT_MAGE = 14789` (4x4 AoE, Delve 8+).
+  - Shockwave entities: `DOM_SHOCKWAVE_PATH_NODE = 14714` (Volatile earth, 20 ticks before shockwave), `DOM_SHOCKWAVE_SHIELD = 14715` (Earthen shield, `3x3` safe bubble).
+- **Objects (`net.runelite.api.gameval.ObjectID1`, NOT `ObjectID`)**:
+  - Acid blood: `DOM_ACIDPOOL = 57283`, `DOM_ACIDPOOL_DIAGONAL = 57284`.
+  - Solid rocks / Car slam cover: `DOM_ROCK = 57286`, `DOM_ROCK_BLOCKRANGE = 57287`.
+  - Burrow hole & lobby: `DOM_DESCEND_HOLE = 57285`, `DOM_DESCEND_HOLE_UNIQUE = 50940`, `DOM_CHEST_LOOT = 50938`, `DOM_SCOREBOARD = 57288`, `DOM_ENTRANCE = 57289`, `DOM_ENTRANCE_EXIT = 57290`.
+- **Spotanims, Projectiles & Animations (`SpotanimID` / `AnimationID`)**:
+  - Standard orbs: `VFX_STANDARD_PROJECTILE_MELEE = 3378`, `VFX_STANDARD_PROJECTILE_MAGIC = 3379`, `VFX_STANDARD_PROJECTILE_RANGE = 3380` (impacts `3381..3383`).
+  - Rock Throw launch & split orbs: `VFX_ROCK_PROJECTILE_LAUNCH_RANGE = 3384`, `VFX_ROCK_PROJECTILE_LAUNCH_MAGIC = 3385`, `VFX_ROCK_PROJECTILE_SPLIT_RANGE = 3386`, `VFX_ROCK_PROJECTILE_SPLIT_MAGIC = 3387`.
+  - Falling rock debris & shadows: `VFX_ROCK_PROJECTILE_PROJECTILE01..08 = 3388..3395`, `VFX_ROCK_PROJECTILE_PROJECTILE_ALT01..08 = 3396..3403`, `VFX_ROCK_PROJECTILE_IMPACT = 3404`.
+  - Area slam / Car eye / Acid blood: `VFX_DOOM_AREA_SLAM = 3370`, `VFX_AREA_SLAM_01..04 = 3405..3408`, `VFX_DOOM_BOSS_BURROWED_MOVEMENT_TELEGRAPH = 3415`, `VFX_DOOM_BOSS_BURROWED_TELEGRAPH_SPAWN = 3416`, `VFX_DOOM_BOSS_BLOOD_PROJECTILE = 3445`.
+  - Beam / Punish / Burrow animations: `DOM_BEAM_CHARGE = 12408`, `DOM_BEAM_CHARGE_LOOP = 12409`, `DOM_BEAM_CANCEL = 12410`, `DOM_BEAM_FIRE = 12411`, `DOM_AREA_CHARGE = 12412`, `DOM_AREA_CHARGE_LOOP = 12413`, `DOM_DESPAWN = 12422`, `VFX_BEAM_CHARGE_UP_01 = 3412`, `VFX_DOOM_MOUND_BEAM_CANCEL = 3447`.
+- **Interfaces, Varbits & Items (`InterfaceID` / `VarbitID` / `VarPlayerID` / `ItemID`)**:
+  - End-level UI: `InterfaceID.DOM_END_LEVEL_UI = 919` (`InterfaceID.DomEndLevelUi.UNIVERSE`, `InterfaceID.DomEndLevelUi.DELVE_HEADER`).
+  - Death Charge (`80` Magic, Arceuus): `InterfaceID.MagicSpellbook.DEATH_CHARGE`, `VarbitID.ARCEUUS_DEATH_CHARGE_COOLDOWN = 12138`, `VarbitID.ARCEUUS_DEATH_CHARGE_ACTIVE = 12411`.
+  - Waystone & Doom uniques: `ItemID.DOM_TELEPORT_ITEM = 31099` (`Mokhaiotl waystone`), `SCORCHING_BOW = 29591`, `EYE_OF_AYAK = 31113`, `ROSEWOOD_BLOWPIPE = 31583`, `AVERNIC_TREADS = 31088`, `MOKHAIOTL_CLOTH = 31109`.
+- **Rock Throw & Delve 8 Prayer Gotcha**:
+  - Rock Throw shatters disable active overhead prayers on impact. On Delve 8+, two rock throws launch in sequence and projectiles from the first rock do not hit until the second rock explodes, while debris from the second rock never overlaps the first rock's shadows. Defer prayer activation while a launch projectile (`3384`/`3385`) is still pending shatter before the front split orb hits, and reset `HelperPrayerDebouncer` if overheads unexpectedly drop right after a rock shatter.
+
+
 
