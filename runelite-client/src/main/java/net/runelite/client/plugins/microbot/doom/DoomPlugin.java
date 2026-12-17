@@ -184,6 +184,18 @@ public class DoomPlugin extends Plugin
 
     public static final Set<Integer> CRYSTAL_HALBERD_ITEM_IDS = ImmutableSet.of(
             ItemID.CRYSTAL_HALBERD,
+            ItemID.CRYSTAL_HALBERD_2500,
+            ItemID.CRYSTAL_HALBERD_NEW,
+            ItemID.CRYSTAL_HALBERD_1000,
+            ItemID.CRYSTAL_HALBERD_900,
+            ItemID.CRYSTAL_HALBERD_800,
+            ItemID.CRYSTAL_HALBERD_700,
+            ItemID.CRYSTAL_HALBERD_600,
+            ItemID.CRYSTAL_HALBERD_500,
+            ItemID.CRYSTAL_HALBERD_400,
+            ItemID.CRYSTAL_HALBERD_300,
+            ItemID.CRYSTAL_HALBERD_200,
+            ItemID.CRYSTAL_HALBERD_100,
             ItemID.NZONE_CRYSTAL_HALBERD_NEW,
             ItemID.NZONE_CRYSTAL_HALBERD_1000,
             ItemID.NZONE_CRYSTAL_HALBERD_900,
@@ -191,7 +203,10 @@ public class DoomPlugin extends Plugin
             ItemID.NZONE_CRYSTAL_HALBERD_700,
             ItemID.NZONE_CRYSTAL_HALBERD_600,
             ItemID.NZONE_CRYSTAL_HALBERD_500,
-            ItemID.NZONE_CRYSTAL_HALBERD_400
+            ItemID.NZONE_CRYSTAL_HALBERD_400,
+            ItemID.NZONE_CRYSTAL_HALBERD_300,
+            ItemID.NZONE_CRYSTAL_HALBERD_200,
+            ItemID.NZONE_CRYSTAL_HALBERD_100
     );
 
     private static final int BLOCKED_TILE_MASK =
@@ -393,6 +408,9 @@ public class DoomPlugin extends Plugin
     private final List<DoomGearSwitcher.WornItemSnapshot> cachedWornSnapshots = new ArrayList<>();
     private final Set<Integer> cachedInventoryItemIds = new HashSet<>();
 
+    @Getter
+    private volatile Map<Integer, DoomGearSwitcher.WeaponStyleHighlight> manualWeaponStyleHighlights = Collections.emptyMap();
+
     @Getter(AccessLevel.PACKAGE)
     private DoomGearSwitcher.GearRole lockedLarvaRole;
 
@@ -451,6 +469,10 @@ public class DoomPlugin extends Plugin
             if (geInterface.isAtGrandExchange())
             {
                 geInterface.init();
+            }
+            if (client != null && client.getGameState() == GameState.LOGGED_IN)
+            {
+                refreshCachedInventoryAndEquipment();
             }
         });
     }
@@ -530,6 +552,7 @@ public class DoomPlugin extends Plugin
         cachedInventorySnapshots.clear();
         cachedWornSnapshots.clear();
         cachedInventoryItemIds.clear();
+        manualWeaponStyleHighlights = Collections.emptyMap();
         equippedWeaponId = -1;
         equippedWeaponName = null;
         wearingWeapon = false;
@@ -556,6 +579,23 @@ public class DoomPlugin extends Plugin
             {
                 humanizer.getCore().resetAttentionForOff();
                 humanizedInput.restoreMouseSpeed();
+            }
+        }
+        else if ("mainRangedGear".equals(key)
+                || "meleePunishGear".equals(key)
+                || "shieldDemonbaneGear".equals(key)
+                || "meleeLarvaGear".equals(key)
+                || "magicLarvaGear".equals(key)
+                || "rangedLarvaGear".equals(key)
+                || "carPhaseGear".equals(key))
+        {
+            if (clientThread != null)
+            {
+                clientThread.invokeLater(this::refreshManualWeaponStyleHighlights);
+            }
+            else
+            {
+                refreshManualWeaponStyleHighlights();
             }
         }
     }
@@ -2385,6 +2425,22 @@ public class DoomPlugin extends Plugin
                 }
             }
         }
+
+        refreshManualWeaponStyleHighlights();
+    }
+
+    private void refreshManualWeaponStyleHighlights()
+    {
+        manualWeaponStyleHighlights = DoomGearSwitcher.buildManualWeaponStyleMap(
+                cachedInventorySnapshots,
+                getConfiguredGearEntries(DoomGearSwitcher.GearRole.MELEE_PUNISH),
+                getConfiguredGearEntries(DoomGearSwitcher.GearRole.MELEE_LARVA),
+                getConfiguredGearEntries(DoomGearSwitcher.GearRole.MAGIC_LARVA),
+                getConfiguredGearEntries(DoomGearSwitcher.GearRole.MAIN_RANGED),
+                getConfiguredGearEntries(DoomGearSwitcher.GearRole.SHIELD_DEMONBANE),
+                getConfiguredGearEntries(DoomGearSwitcher.GearRole.RANGED_LARVA),
+                getConfiguredGearEntries(DoomGearSwitcher.GearRole.CAR_PHASE)
+        );
     }
 
     public List<String> getConfiguredGearEntries(DoomGearSwitcher.GearRole role)
@@ -2453,7 +2509,7 @@ public class DoomPlugin extends Plugin
 
     private void handleAutoGearSwitch()
     {
-        if (config == null || !config.autoGearSwitch() || client == null
+        if (config == null || client == null
                 || client.getGameState() != GameState.LOGGED_IN || !inActiveFight)
         {
             return;
@@ -2551,6 +2607,11 @@ public class DoomPlugin extends Plugin
                 emptyInventorySlots
         );
         needFreeSlotForTwoHandedSwitch = plan.isBlockedTwoHandedForFullInventory();
+
+        if (!config.autoGearSwitch())
+        {
+            return;
+        }
 
         int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
         HelperHumanizationProfile profile = resolveHumanizationProfile();

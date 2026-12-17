@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
@@ -210,5 +211,199 @@ public class DoomGearSwitcherTest
         nowMs.addAndGet(1_200L);
         assertTrue(switcher.tryDispatch(DoomGearSwitcher.GearRole.MAIN_RANGED, plan, 103, null));
         assertEquals(3, dispatched.size());
+    }
+
+    @Test
+    public void testManualWeaponStyleClassificationAndInventoryMap()
+    {
+        List<String> meleePunish = DoomGearSwitcher.parseConfiguredEntries("Crystal halberd");
+        List<String> meleeLarva = DoomGearSwitcher.parseConfiguredEntries("Darklight");
+        List<String> magicLarva = DoomGearSwitcher.parseConfiguredEntries("Slayer's staff");
+        List<String> mainRanged = DoomGearSwitcher.parseConfiguredEntries("Scorching bow");
+        List<String> shield = DoomGearSwitcher.parseConfiguredEntries("Scorching bow");
+        List<String> rangedLarva = DoomGearSwitcher.parseConfiguredEntries("Scorching bow");
+        List<String> carPhase = DoomGearSwitcher.parseConfiguredEntries("Rosewood blowpipe");
+
+        // Default Doom loadout
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.RANGED,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.SCORCHING_BOW, "Scorching bow", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.RANGED,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.ROSEWOOD_BLOWPIPE, "Rosewood blowpipe", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MAGIC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.SLAYER_STAFF_ENCHANTED, "Slayer's staff (e)", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.DARKLIGHT, "Darklight", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.CRYSTAL_HALBERD, "Crystal halberd", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+
+        // Unconfigured upgrade weapons fall back accurately by style
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.RANGED,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.TWISTED_BOW, "Twisted bow", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.RANGED,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.TOXIC_BLOWPIPE_LOADED, "Toxic blowpipe", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.RANGED,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.ZARYTE_XBOW, "Zaryte crossbow", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MAGIC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.EYE_OF_AYAK, "Eye of Ayak", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MAGIC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.PURGING_STAFF, "Purging staff", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.ARCLIGHT, "Arclight", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.EMBERLIGHT, "Emberlight", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.NOXIOUS_HALBERD, "Noxious halberd", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.CRYSTAL_HALBERD_2500, "Crystal halberd", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        99001, "Burning claws", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.DRAGON_CLAWS, "Dragon claws", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.VOIDWAKER, "Voidwaker", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase)
+        );
+
+        // Priority rules: meleePunish beats carPhase; melee spec in carPhase stays MELEE_SPEC
+        List<String> carWithChallyAndClaws = DoomGearSwitcher.parseConfiguredEntries("Crystal halberd, Burning claws");
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        ItemID.CRYSTAL_HALBERD, "Crystal halberd", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carWithChallyAndClaws)
+        );
+        assertEquals(
+                DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC,
+                DoomGearSwitcher.classifyInventoryWeaponStyle(
+                        99001, "Burning claws", false,
+                        meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carWithChallyAndClaws)
+        );
+
+        // Non-weapons, offhands, unusable, and noted items are excluded
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.BOOK_OF_THE_DEAD, "Book of the Dead", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.DIVINE_RUNE_POUCH, "Divine rune pouch", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.ANGLERFISH, "Anglerfish", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID._4DOSEPOTIONOFSARADOMIN, "Saradomin brew(4)", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.DRAGON_ARROW, "Dragon arrow", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.ROSEWOOD_BLOWPIPE_EMPTY, "Rosewood blowpipe (empty)", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.EYE_OF_AYAK_UNCHARGED, "Eye of Ayak (uncharged)", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.CRYSTAL_HALBERD_INACTIVE, "Crystal halberd (inactive)", false,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+        assertNull(DoomGearSwitcher.classifyInventoryWeaponStyle(
+                ItemID.SCORCHING_BOW, "Scorching bow", true,
+                meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase));
+
+        // Full inventory map filters non-equippable / noted / offhand / food and keeps all 4 styles
+        List<DoomGearSwitcher.InventoryItemSnapshot> inv = Arrays.asList(
+                new DoomGearSwitcher.InventoryItemSnapshot(0, ItemID.SCORCHING_BOW, "Scorching bow", false,
+                        new String[]{"Wield", "Drop"}, null),
+                new DoomGearSwitcher.InventoryItemSnapshot(1, ItemID.SLAYER_STAFF_ENCHANTED, "Slayer's staff (e)", false,
+                        new String[]{"Wield", "Drop"}, null),
+                new DoomGearSwitcher.InventoryItemSnapshot(2, ItemID.DARKLIGHT, "Darklight", false,
+                        new String[]{"Wield", "Drop"}, null),
+                new DoomGearSwitcher.InventoryItemSnapshot(3, ItemID.CRYSTAL_HALBERD, "Crystal halberd", false,
+                        new String[]{"Wield", "Drop"}, null),
+                new DoomGearSwitcher.InventoryItemSnapshot(4, ItemID.BOOK_OF_THE_DEAD, "Book of the Dead", false,
+                        new String[]{"Wield", "Drop"}, null),
+                new DoomGearSwitcher.InventoryItemSnapshot(5, ItemID.ANGLERFISH, "Anglerfish", false,
+                        new String[]{"Eat", "Drop"}, null),
+                new DoomGearSwitcher.InventoryItemSnapshot(6, ItemID.TWISTED_BOW, "Twisted bow", true,
+                        new String[]{"Wield", "Drop"}, null),
+                new DoomGearSwitcher.InventoryItemSnapshot(7, ItemID.NOXIOUS_HALBERD, "Noxious halberd", false,
+                        new String[]{"Drop"}, null)
+        );
+        Map<Integer, DoomGearSwitcher.WeaponStyleHighlight> styleMap = DoomGearSwitcher.buildManualWeaponStyleMap(
+                inv, meleePunish, meleeLarva, magicLarva, mainRanged, shield, rangedLarva, carPhase);
+
+        assertEquals(4, styleMap.size());
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.RANGED, styleMap.get(ItemID.SCORCHING_BOW));
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.MAGIC, styleMap.get(ItemID.SLAYER_STAFF_ENCHANTED));
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.MELEE, styleMap.get(ItemID.DARKLIGHT));
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC, styleMap.get(ItemID.CRYSTAL_HALBERD));
+        assertFalse(styleMap.containsKey(ItemID.BOOK_OF_THE_DEAD));
+        assertFalse(styleMap.containsKey(ItemID.ANGLERFISH));
+        assertFalse(styleMap.containsKey(ItemID.TWISTED_BOW));
+        assertFalse(styleMap.containsKey(ItemID.NOXIOUS_HALBERD));
     }
 }

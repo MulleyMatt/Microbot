@@ -9,9 +9,11 @@ import net.runelite.client.util.Text;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -43,6 +45,14 @@ public final class DoomGearSwitcher
         {
             return displayName;
         }
+    }
+
+    public enum WeaponStyleHighlight
+    {
+        RANGED,
+        MAGIC,
+        MELEE,
+        MELEE_SPEC
     }
 
     public static final int SAME_ROLE_RETRY_TICKS = 2;
@@ -80,6 +90,60 @@ public final class DoomGearSwitcher
             ItemID.TOXIC_BLOWPIPE_LOADED,
             ItemID.TOXIC_BLOWPIPE_ORNAMENT,
             ItemID.TOXIC_BLOWPIPE_LOADED_ORNAMENT
+    );
+
+    private static final Set<Integer> MELEE_SPEC_WEAPON_IDS = ImmutableSet.of(
+            ItemID.CRYSTAL_HALBERD,
+            ItemID.CRYSTAL_HALBERD_2500,
+            ItemID.CRYSTAL_HALBERD_NEW,
+            ItemID.CRYSTAL_HALBERD_1000,
+            ItemID.CRYSTAL_HALBERD_900,
+            ItemID.CRYSTAL_HALBERD_800,
+            ItemID.CRYSTAL_HALBERD_700,
+            ItemID.CRYSTAL_HALBERD_600,
+            ItemID.CRYSTAL_HALBERD_500,
+            ItemID.CRYSTAL_HALBERD_400,
+            ItemID.CRYSTAL_HALBERD_300,
+            ItemID.CRYSTAL_HALBERD_200,
+            ItemID.CRYSTAL_HALBERD_100,
+            ItemID.NZONE_CRYSTAL_HALBERD_NEW,
+            ItemID.NZONE_CRYSTAL_HALBERD_1000,
+            ItemID.NZONE_CRYSTAL_HALBERD_900,
+            ItemID.NZONE_CRYSTAL_HALBERD_800,
+            ItemID.NZONE_CRYSTAL_HALBERD_700,
+            ItemID.NZONE_CRYSTAL_HALBERD_600,
+            ItemID.NZONE_CRYSTAL_HALBERD_500,
+            ItemID.NZONE_CRYSTAL_HALBERD_400,
+            ItemID.NZONE_CRYSTAL_HALBERD_300,
+            ItemID.NZONE_CRYSTAL_HALBERD_200,
+            ItemID.NZONE_CRYSTAL_HALBERD_100
+    );
+
+    private static final Set<Integer> MELEE_WEAPON_IDS = ImmutableSet.of(
+            ItemID.DARKLIGHT,
+            ItemID.ARCLIGHT,
+            ItemID.EMBERLIGHT,
+            ItemID.NOXIOUS_HALBERD,
+            ItemID.SCYTHE_OF_VITUR,
+            ItemID.DUAL_MACUAHUITL
+    );
+
+    private static final Set<Integer> MAGIC_WEAPON_IDS = ImmutableSet.of(
+            ItemID.SLAYER_STAFF,
+            ItemID.SLAYER_STAFF_ENCHANTED,
+            ItemID.EYE_OF_AYAK,
+            ItemID.PURGING_STAFF
+    );
+
+    private static final Set<Integer> RANGED_WEAPON_IDS = ImmutableSet.of(
+            ItemID.SCORCHING_BOW,
+            ItemID.TWISTED_BOW,
+            ItemID.ROSEWOOD_BLOWPIPE,
+            ItemID.TOXIC_BLOWPIPE,
+            ItemID.TOXIC_BLOWPIPE_LOADED,
+            ItemID.TOXIC_BLOWPIPE_ORNAMENT,
+            ItemID.TOXIC_BLOWPIPE_LOADED_ORNAMENT,
+            ItemID.ZARYTE_XBOW
     );
 
     @Value
@@ -449,7 +513,10 @@ public final class DoomGearSwitcher
 
     public static boolean isUnusableGear(int itemId, String itemName)
     {
-        if (itemId == ItemID.ROSEWOOD_BLOWPIPE_EMPTY)
+        if (itemId == ItemID.ROSEWOOD_BLOWPIPE_EMPTY
+                || itemId == ItemID.CRYSTAL_HALBERD_INACTIVE
+                || itemId == ItemID.ARCLIGHT_INACTIVE
+                || itemId == ItemID.EYE_OF_AYAK_UNCHARGED)
         {
             return true;
         }
@@ -460,6 +527,7 @@ public final class DoomGearSwitcher
         }
         return lower.contains("(broken)")
                 || lower.contains("(uncharged)")
+                || lower.contains("(inactive)")
                 || lower.contains("(empty)")
                 || lower.endsWith(" (0)")
                 || lower.endsWith("(0)");
@@ -759,6 +827,281 @@ public final class DoomGearSwitcher
             return "";
         }
         return text.trim().replaceAll("\\s+", " ");
+    }
+
+    public static WeaponStyleHighlight inferFallbackWeaponStyle(int itemId, String itemName)
+    {
+        if (itemId <= 0 || isUnusableGear(itemId, itemName) || isOffhandItem(itemId, itemName))
+        {
+            return null;
+        }
+        if (MELEE_SPEC_WEAPON_IDS.contains(itemId))
+        {
+            return WeaponStyleHighlight.MELEE_SPEC;
+        }
+        if (MELEE_WEAPON_IDS.contains(itemId))
+        {
+            return WeaponStyleHighlight.MELEE;
+        }
+        if (MAGIC_WEAPON_IDS.contains(itemId))
+        {
+            return WeaponStyleHighlight.MAGIC;
+        }
+        if (RANGED_WEAPON_IDS.contains(itemId))
+        {
+            return WeaponStyleHighlight.RANGED;
+        }
+
+        String lower = normalizeItemText(itemName);
+        if (lower.isEmpty() || isNonWeaponItemName(lower))
+        {
+            return null;
+        }
+
+        if (containsAnyKeyword(lower,
+                "crystal halberd",
+                "dragon halberd",
+                "burning claws",
+                "dragon claws",
+                "voidwaker",
+                "elder maul",
+                "dragon warhammer",
+                "godsword",
+                "granite maul",
+                "dragon dagger"))
+        {
+            return WeaponStyleHighlight.MELEE_SPEC;
+        }
+
+        if (containsAnyKeyword(lower,
+                "eye of ayak",
+                "staff",
+                "wand",
+                "sceptre",
+                "trident",
+                "sanguinesti",
+                "tumeken's shadow",
+                "blue moon spear"))
+        {
+            return WeaponStyleHighlight.MAGIC;
+        }
+
+        if (containsAnyKeyword(lower,
+                "blowpipe",
+                "crossbow",
+                "shortbow",
+                "longbow",
+                "comp bow",
+                "scorching bow",
+                "twisted bow",
+                "bow of faerdhinen",
+                "crystal bow",
+                "dark bow",
+                "venator bow",
+                "craw's bow",
+                "webweaver bow",
+                "seercull",
+                "ballista",
+                "atlatl",
+                "chinchompa",
+                "tonalztics",
+                "throwing axe"))
+        {
+            return WeaponStyleHighlight.RANGED;
+        }
+
+        if (containsAnyKeyword(lower,
+                "darklight",
+                "arclight",
+                "emberlight",
+                "silverlight",
+                "halberd",
+                "scythe",
+                "macuahuitl",
+                "fang",
+                "blade",
+                "rapier",
+                "whip",
+                "tentacle",
+                "bludgeon",
+                "scimitar",
+                "sword",
+                "mace",
+                "spear",
+                "hasta",
+                "lance",
+                "flail",
+                "warhammer",
+                "battleaxe",
+                "soulreaper axe",
+                "zombie axe",
+                "keris",
+                "cudgel",
+                "dagger",
+                "claws",
+                "maul"))
+        {
+            return WeaponStyleHighlight.MELEE;
+        }
+
+        return null;
+    }
+
+    public static WeaponStyleHighlight classifyInventoryWeaponStyle(
+            int itemId,
+            String itemName,
+            boolean noted,
+            List<String> meleePunishEntries,
+            List<String> meleeLarvaEntries,
+            List<String> magicLarvaEntries,
+            List<String> mainRangedEntries,
+            List<String> shieldEntries,
+            List<String> rangedLarvaEntries,
+            List<String> carPhaseEntries)
+    {
+        if (itemId <= 0 || noted || isUnusableGear(itemId, itemName))
+        {
+            return null;
+        }
+
+        if (matchesAnyConfiguredEntry(meleePunishEntries, itemId, itemName))
+        {
+            return WeaponStyleHighlight.MELEE_SPEC;
+        }
+        if (matchesAnyConfiguredEntry(meleeLarvaEntries, itemId, itemName))
+        {
+            return WeaponStyleHighlight.MELEE;
+        }
+        if (matchesAnyConfiguredEntry(magicLarvaEntries, itemId, itemName))
+        {
+            return WeaponStyleHighlight.MAGIC;
+        }
+        if (matchesAnyConfiguredEntry(mainRangedEntries, itemId, itemName)
+                || matchesAnyConfiguredEntry(shieldEntries, itemId, itemName)
+                || matchesAnyConfiguredEntry(rangedLarvaEntries, itemId, itemName))
+        {
+            return WeaponStyleHighlight.RANGED;
+        }
+        if (matchesAnyConfiguredEntry(carPhaseEntries, itemId, itemName))
+        {
+            WeaponStyleHighlight inferred = inferFallbackWeaponStyle(itemId, itemName);
+            return inferred != null ? inferred : WeaponStyleHighlight.RANGED;
+        }
+
+        return inferFallbackWeaponStyle(itemId, itemName);
+    }
+
+    public static Map<Integer, WeaponStyleHighlight> buildManualWeaponStyleMap(
+            List<InventoryItemSnapshot> inventory,
+            List<String> meleePunishEntries,
+            List<String> meleeLarvaEntries,
+            List<String> magicLarvaEntries,
+            List<String> mainRangedEntries,
+            List<String> shieldEntries,
+            List<String> rangedLarvaEntries,
+            List<String> carPhaseEntries)
+    {
+        if (inventory == null || inventory.isEmpty())
+        {
+            return Collections.emptyMap();
+        }
+
+        Map<Integer, WeaponStyleHighlight> result = new LinkedHashMap<>();
+        for (InventoryItemSnapshot item : inventory)
+        {
+            if (item == null || item.getItemId() <= 0 || item.isNoted())
+            {
+                continue;
+            }
+            if (resolveEquipOptionAndIdentifier(item.getWidgetActions(), item.getCompositionActions()) == null)
+            {
+                continue;
+            }
+            WeaponStyleHighlight style = classifyInventoryWeaponStyle(
+                    item.getItemId(),
+                    item.getItemName(),
+                    item.isNoted(),
+                    meleePunishEntries,
+                    meleeLarvaEntries,
+                    magicLarvaEntries,
+                    mainRangedEntries,
+                    shieldEntries,
+                    rangedLarvaEntries,
+                    carPhaseEntries
+            );
+            if (style != null)
+            {
+                result.put(item.getItemId(), style);
+            }
+        }
+        return result.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(result);
+    }
+
+    private static boolean isNonWeaponItemName(String lower)
+    {
+        return containsAnyKeyword(lower,
+                "arrow",
+                "bolt",
+                "dart",
+                "javelin",
+                "bowstring",
+                " rune",
+                "runes",
+                "rune pouch",
+                "potion",
+                "brew",
+                "restore",
+                "salve",
+                "anti-venom",
+                "antidote",
+                "tablet",
+                "waystone",
+                "helm",
+                "hood",
+                "hat",
+                "coif",
+                "mask",
+                "body",
+                "platebody",
+                "chainbody",
+                "chestplate",
+                "top",
+                "robe",
+                "legs",
+                "skirt",
+                "chaps",
+                "tassets",
+                "boots",
+                "gloves",
+                "vambraces",
+                "bracers",
+                "gauntlets",
+                "bracelet",
+                "amulet",
+                "necklace",
+                "pendant",
+                "ring",
+                "cape",
+                "cloak",
+                "quiver",
+                "assembler",
+                "accumulator",
+                "blessing",
+                "seed",
+                "shard",
+                "ornament kit");
+    }
+
+    private static boolean containsAnyKeyword(String text, String... keywords)
+    {
+        for (String keyword : keywords)
+        {
+            if (text.contains(keyword))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isAllDigits(String text)

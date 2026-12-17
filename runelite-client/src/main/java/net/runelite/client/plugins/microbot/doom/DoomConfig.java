@@ -10,6 +10,8 @@ import net.runelite.client.config.ConfigSection;
 import net.runelite.client.config.Range;
 import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
 
+import java.awt.Color;
+
 @ConfigGroup(DoomConfig.GROUP)
 public interface DoomConfig extends Config
 {
@@ -583,6 +585,66 @@ public interface DoomConfig extends Config
     default boolean highlightWidgetIndicators()
     {
         return true;
+    }
+
+    @ConfigItem(
+            name = "Highlight Manual Weapons by Style",
+            keyName = "highlightManualWeaponStyles",
+            description = "When Auto Gear Switching is off, highlights inventory weapons by attack style (Range = green, Magic = blue, Melee = dark red, Melee Spec = light red)",
+            position = 11,
+            section = overlaysSection
+    )
+    default boolean highlightManualWeaponStyles()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            name = "Ranged Weapon Color",
+            keyName = "rangedWeaponHighlightColor",
+            description = "Highlight color for Ranged weapons in inventory when Auto Gear Switching is off",
+            position = 12,
+            section = overlaysSection
+    )
+    default Color rangedWeaponHighlightColor()
+    {
+        return new Color(45, 225, 95);
+    }
+
+    @ConfigItem(
+            name = "Magic Weapon Color",
+            keyName = "magicWeaponHighlightColor",
+            description = "Highlight color for Magic weapons in inventory when Auto Gear Switching is off",
+            position = 13,
+            section = overlaysSection
+    )
+    default Color magicWeaponHighlightColor()
+    {
+        return new Color(65, 170, 255);
+    }
+
+    @ConfigItem(
+            name = "Melee Weapon Color",
+            keyName = "meleeWeaponHighlightColor",
+            description = "Highlight color for normal Melee weapons in inventory when Auto Gear Switching is off",
+            position = 14,
+            section = overlaysSection
+    )
+    default Color meleeWeaponHighlightColor()
+    {
+        return new Color(165, 15, 20);
+    }
+
+    @ConfigItem(
+            name = "Melee Spec Weapon Color",
+            keyName = "meleeSpecWeaponHighlightColor",
+            description = "Highlight color for Crystal halberd / Melee Spec weapons in inventory when Auto Gear Switching is off",
+            position = 15,
+            section = overlaysSection
+    )
+    default Color meleeSpecWeaponHighlightColor()
+    {
+        return new Color(255, 120, 120);
     }
 
     // =========================================================================

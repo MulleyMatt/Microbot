@@ -47,6 +47,8 @@ import net.runelite.client.ui.overlay.OverlayManager;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -54,6 +56,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -63,11 +66,14 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class DoomPluginTest
@@ -716,6 +722,254 @@ public class DoomPluginTest
         assertTrue(sleeps.stream().anyMatch(ms -> ms > 0));
 
         plugin.shutDown();
+    }
+
+    @Test
+    public void testManualWeaponStyleMapPopulatesWhenAutoGearSwitchOffWithoutEquipping() throws Exception
+    {
+        DoomPlugin plugin = new DoomPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(77);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(77);
+
+        DoomConfig config = new DoomConfig()
+        {
+            @Override
+            public boolean autoGearSwitch()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoEatFood()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoRestorePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoDrinkAntiVenom()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoCastDeathCharge()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoCrystalHalberdSpec()
+            {
+                return false;
+            }
+
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.OFF;
+            }
+        };
+
+        ItemComposition bowComp = mock(ItemComposition.class);
+        when(bowComp.getName()).thenReturn("Scorching bow");
+        when(bowComp.getInventoryActions()).thenReturn(new String[]{null, "Wield"});
+        when(client.getItemDefinition(ItemID.SCORCHING_BOW)).thenReturn(bowComp);
+
+        ItemComposition staffComp = mock(ItemComposition.class);
+        when(staffComp.getName()).thenReturn("Slayer's staff (e)");
+        when(staffComp.getInventoryActions()).thenReturn(new String[]{null, "Wield"});
+        when(client.getItemDefinition(ItemID.SLAYER_STAFF_ENCHANTED)).thenReturn(staffComp);
+
+        ItemComposition darklightComp = mock(ItemComposition.class);
+        when(darklightComp.getName()).thenReturn("Darklight");
+        when(darklightComp.getInventoryActions()).thenReturn(new String[]{null, "Wield"});
+        when(client.getItemDefinition(ItemID.DARKLIGHT)).thenReturn(darklightComp);
+
+        ItemComposition challyComp = mock(ItemComposition.class);
+        when(challyComp.getName()).thenReturn("Crystal halberd");
+        when(challyComp.getInventoryActions()).thenReturn(new String[]{null, "Wield"});
+        when(client.getItemDefinition(ItemID.CRYSTAL_HALBERD)).thenReturn(challyComp);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        Item[] invItems = new Item[]{
+                new Item(ItemID.SCORCHING_BOW, 1),
+                new Item(ItemID.SLAYER_STAFF_ENCHANTED, 1),
+                new Item(ItemID.DARKLIGHT, 1),
+                new Item(ItemID.CRYSTAL_HALBERD, 1)
+        };
+        when(inv.getItems()).thenReturn(invItems);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(NpcID.DOM_BOSS);
+        when(boss.getCombatLevel()).thenReturn(758);
+        when(boss.isDead()).thenReturn(false);
+
+        WorldView wv = mock(WorldView.class);
+        @SuppressWarnings("unchecked")
+        Deque<GraphicsObject> emptyGfx = mock(Deque.class);
+        when(emptyGfx.iterator()).thenReturn(Collections.emptyIterator());
+        when(wv.getGraphicsObjects()).thenReturn(emptyGfx);
+        @SuppressWarnings("unchecked")
+        Deque<Projectile> emptyProjectiles = mock(Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+        @SuppressWarnings("unchecked")
+        IndexedObjectSet<NPC> npcSet = mock(IndexedObjectSet.class);
+        when(npcSet.iterator()).thenAnswer(i -> Collections.singletonList(boss).iterator());
+        doReturn(npcSet).when(wv).npcs();
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", config);
+        setField(plugin, "bankInterface", mock(DoomBankInterface.class));
+        setField(plugin, "geInterface", mock(DoomGrandExchangeInterface.class));
+        setField(plugin, "inDoomArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.getClientInvoker().setInvokeActionForTest((entry, rect) -> dispatched.add(entry));
+
+        plugin.onItemContainerChanged(new ItemContainerChanged(InventoryID.INV, inv));
+        Map<Integer, DoomGearSwitcher.WeaponStyleHighlight> styleMap = plugin.getManualWeaponStyleHighlights();
+        assertEquals(4, styleMap.size());
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.RANGED, styleMap.get(ItemID.SCORCHING_BOW));
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.MAGIC, styleMap.get(ItemID.SLAYER_STAFF_ENCHANTED));
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.MELEE, styleMap.get(ItemID.DARKLIGHT));
+        assertEquals(DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC, styleMap.get(ItemID.CRYSTAL_HALBERD));
+
+        when(client.getTickCount()).thenReturn(150);
+        plugin.onGameTick(new GameTick());
+        assertTrue("Expected zero gear switch dispatches when autoGearSwitch is off", dispatched.isEmpty());
+    }
+
+    @Test
+    public void testWidgetOverlayStyleColorResolutionAndRender() throws Exception
+    {
+        DoomConfig manualOffConfig = new DoomConfig()
+        {
+            @Override
+            public boolean autoGearSwitch()
+            {
+                return false;
+            }
+        };
+
+        Color ranged = DoomWidgetOverlay.resolveStyleColor(DoomGearSwitcher.WeaponStyleHighlight.RANGED, manualOffConfig);
+        Color magic = DoomWidgetOverlay.resolveStyleColor(DoomGearSwitcher.WeaponStyleHighlight.MAGIC, manualOffConfig);
+        Color melee = DoomWidgetOverlay.resolveStyleColor(DoomGearSwitcher.WeaponStyleHighlight.MELEE, manualOffConfig);
+        Color meleeSpec = DoomWidgetOverlay.resolveStyleColor(DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC, manualOffConfig);
+
+        // Range = green, Magic = blue, Melee = dark red, Melee Spec = lighter red
+        assertTrue(ranged.getGreen() > ranged.getRed() && ranged.getGreen() > ranged.getBlue());
+        assertTrue(magic.getBlue() > magic.getRed() && magic.getBlue() > magic.getGreen());
+        assertTrue(melee.getRed() > melee.getGreen() && melee.getRed() > melee.getBlue());
+        assertTrue(meleeSpec.getRed() > meleeSpec.getGreen() && meleeSpec.getRed() > meleeSpec.getBlue());
+
+        double meleeLuminance = 0.2126 * melee.getRed() + 0.7152 * melee.getGreen() + 0.0722 * melee.getBlue();
+        double specLuminance = 0.2126 * meleeSpec.getRed() + 0.7152 * meleeSpec.getGreen() + 0.0722 * meleeSpec.getBlue();
+        assertTrue("Expected melee spec red to be strictly brighter than normal melee red", specLuminance > meleeLuminance);
+
+        Client client = mock(Client.class);
+        when(client.getVarcIntValue(171)).thenReturn(3); // Inventory tab
+
+        Widget invWidget = mock(Widget.class);
+        when(invWidget.isHidden()).thenReturn(false);
+
+        Widget bowSlot = mockInventorySlotWidget(ItemID.SCORCHING_BOW, new Rectangle(580, 220, 32, 32));
+        Widget staffSlot = mockInventorySlotWidget(ItemID.SLAYER_STAFF_ENCHANTED, new Rectangle(620, 220, 32, 32));
+        Widget darklightSlot = mockInventorySlotWidget(ItemID.DARKLIGHT, new Rectangle(660, 220, 32, 32));
+        Widget challySlot = mockInventorySlotWidget(ItemID.CRYSTAL_HALBERD, new Rectangle(700, 220, 32, 32));
+
+        when(invWidget.getDynamicChildren()).thenReturn(new Widget[]{bowSlot, staffSlot, darklightSlot, challySlot});
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invWidget);
+
+        DoomPlugin plugin = mock(DoomPlugin.class);
+        Map<Integer, DoomGearSwitcher.WeaponStyleHighlight> styleMap = Map.of(
+                ItemID.SCORCHING_BOW, DoomGearSwitcher.WeaponStyleHighlight.RANGED,
+                ItemID.SLAYER_STAFF_ENCHANTED, DoomGearSwitcher.WeaponStyleHighlight.MAGIC,
+                ItemID.DARKLIGHT, DoomGearSwitcher.WeaponStyleHighlight.MELEE,
+                ItemID.CRYSTAL_HALBERD, DoomGearSwitcher.WeaponStyleHighlight.MELEE_SPEC
+        );
+        when(plugin.getManualWeaponStyleHighlights()).thenReturn(styleMap);
+
+        // 1. In Doom arena (between delves: inActiveFight = false) with autoGearSwitch = false -> renders all 4 style boxes
+        when(plugin.isInDoomArena()).thenReturn(true);
+        when(plugin.isInActiveFight()).thenReturn(false);
+        DoomWidgetOverlay manualOverlay = new DoomWidgetOverlay(client, plugin, manualOffConfig);
+        Graphics2D gManual = mock(Graphics2D.class);
+        manualOverlay.render(gManual);
+
+        ArgumentCaptor<Color> manualColors = ArgumentCaptor.forClass(Color.class);
+        verify(gManual, atLeastOnce()).setColor(manualColors.capture());
+        verify(gManual, times(4)).fill(any(Rectangle.class));
+        verify(gManual, times(4)).draw(any(Rectangle.class));
+        List<Color> drawn = manualColors.getAllValues();
+        assertTrue(drawn.contains(new Color(ranged.getRed(), ranged.getGreen(), ranged.getBlue(), 255)));
+        assertTrue(drawn.contains(new Color(magic.getRed(), magic.getGreen(), magic.getBlue(), 255)));
+        assertTrue(drawn.contains(new Color(melee.getRed(), melee.getGreen(), melee.getBlue(), 255)));
+        assertTrue(drawn.contains(new Color(meleeSpec.getRed(), meleeSpec.getGreen(), meleeSpec.getBlue(), 255)));
+
+        // 2. With autoGearSwitch = true and inActiveFight = true -> uses desired switch highlights, not manual styles
+        DoomConfig autoOnConfig = new DoomConfig()
+        {
+            @Override
+            public boolean autoGearSwitch()
+            {
+                return true;
+            }
+        };
+        when(plugin.isInActiveFight()).thenReturn(true);
+        when(plugin.getDesiredInventorySwitchItemIds()).thenReturn(Collections.singleton(ItemID.CRYSTAL_HALBERD));
+        DoomWidgetOverlay autoOverlay = new DoomWidgetOverlay(client, plugin, autoOnConfig);
+        Graphics2D gAuto = mock(Graphics2D.class);
+        autoOverlay.render(gAuto);
+
+        ArgumentCaptor<Color> autoColors = ArgumentCaptor.forClass(Color.class);
+        verify(gAuto, atLeastOnce()).setColor(autoColors.capture());
+        verify(gAuto, times(1)).fill(any(Rectangle.class));
+        verify(gAuto, times(1)).draw(any(Rectangle.class));
+        assertFalse(autoColors.getAllValues().contains(new Color(meleeSpec.getRed(), meleeSpec.getGreen(), meleeSpec.getBlue(), 255)));
+
+        // 3. Outside Doom arena -> renders nothing
+        when(plugin.isInDoomArena()).thenReturn(false);
+        when(plugin.isInActiveFight()).thenReturn(false);
+        Graphics2D gOutside = mock(Graphics2D.class);
+        manualOverlay.render(gOutside);
+        verifyNoInteractions(gOutside);
+    }
+
+    private static Widget mockInventorySlotWidget(int itemId, Rectangle bounds)
+    {
+        Widget w = mock(Widget.class);
+        when(w.isHidden()).thenReturn(false);
+        when(w.getItemId()).thenReturn(itemId);
+        when(w.getBounds()).thenReturn(bounds);
+        return w;
     }
 
     private static void setField(Object target, String name, Object value) throws Exception
