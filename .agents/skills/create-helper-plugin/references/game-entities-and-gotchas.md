@@ -453,6 +453,28 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Puzzle entities: Crabs (`RAIDS_LASERCRABS_CRAB_*`, `RAIDS_LASERCRABS_SMALLCRYSTAL_*`), Ice Demon (`RAIDS_ICEDEMON_NONCOMBAT`, `RAIDS_ICEDEMON_COMBAT`, `RAIDS_ICEDEMON_BRAZIER_UNLIT/LIT`, `ItemID.RAIDS_WOOD`), Thieving (`RAIDS_THIEVINGCHEST_CLOSED/OPEN`, `RAIDS_THIEVINGCHEST_BEAST_ACTIVE/SLEEPING`, `ItemID.RAIDS_THIEVINGCHEST_GRUBS`), Tightrope (`RAIDS_TIGHTROPE_RANGER`, `RAIDS_TIGHTROPE_MAGE`, `ItemID.RAIDS_TIGHTROPE_KEYSTONE`).
   - Vasa crystal left-click swap: keep crystal attack/priority over boss walk-here when crystals are up (`RAIDS_VASANISTIRIO_CRYSTAL`, `RAIDS_VASANISTIRIO_CRYSTAL_ON`).
 
+---
+
+## 21. Grand Exchange Offer Setup & Numeric Prompt (`gefliphelper`)
+
+- **Offer Setup & Overview Widgets (`net.runelite.api.gameval.InterfaceID`)**:
+  - GE offers group: `InterfaceID.GE_OFFERS = 465`. Frame visibility check: `client.getWidget(InterfaceID.GE_OFFERS, 1)`.
+  - Overview slots: `InterfaceID.GeOffers.INDEX_0` through `INDEX_7`.
+  - Offer setup screen: `InterfaceID.GeOffers.SETUP`, confirm button `InterfaceID.GeOffers.SETUP_CONFIRM`.
+  - Setup child buttons: child `7` = custom quantity (`...`), child `12` = custom price (`...`).
+  - Item search results container: `InterfaceID.Chatbox.MES_LAYER_SCROLLCONTENTS` (dynamic children grouped in triples: `[i * 3]` container, `[i * 3 + 1]` name text widget, `[i * 3 + 2]` item icon widget with `getItemId()`).
+- **GE VarPlayers, Varbits & Scripts**:
+  - Selected item ID: `VarPlayerID.TRADINGPOST_SEARCH = 1151`.
+  - Offer price: `VarPlayerID.GE_NEWOFFER_PRICE = 5753` (prefer `client.getVarpLongValue(...)` with fallback to `getVarpValue(...)`).
+  - Offer quantity: `VarbitID.GE_NEWOFFER_QUANTITY = 4396`.
+  - Offer type: `VarbitID.GE_NEWOFFER_TYPE = 4397` (`0` = Buy, `1` = Sell).
+  - Setup build script: `ScriptID.GE_OFFERS_SETUP_BUILD = 779`; search script: `ScriptID.GE_ITEM_SEARCH = 752`; searchbox loaded script: `750`.
+- **Numeric Chatbox Prompt Quick-Fill (`VarClientID` / `InterfaceID.Chatbox`)**:
+  - Active numeric input mode: `client.getVarcIntValue(VarClientID.MESLAYERMODE) == 7`.
+  - Prompt label: `InterfaceID.Chatbox.MES_TEXT` (contains `"price"` for price entry, `"how many"` / `"quantity"` for quantity entry).
+  - Editable numeric field: `InterfaceID.Chatbox.MES_TEXT2` (update `VarClientID.MESLAYERINPUT` to digits string and `setText(digits + "*")` without pressing Enter).
+  - When binding an AWT letter hotkey (such as `E`) to fill numeric input, read only a `volatile` state snapshot on the AWT thread and suppress both `keyPressed` and the immediately following `keyTyped` event so the hotkey letter never leaks into the chatbox.
+
 
 
 

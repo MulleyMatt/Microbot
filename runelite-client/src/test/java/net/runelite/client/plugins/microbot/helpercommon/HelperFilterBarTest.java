@@ -160,4 +160,45 @@ public class HelperFilterBarTest
         bar.destroy();
         assertFalse(bar.isActive());
     }
+
+    @Test
+    public void testGeFilterPreserveOrderOption()
+    {
+        Client client = mock(Client.class);
+        ClientThread clientThread = mock(ClientThread.class);
+        ItemManager itemManager = mock(ItemManager.class);
+
+        ItemComposition tradeableComp = mock(ItemComposition.class);
+        when(tradeableComp.isGeTradeable()).thenReturn(true);
+        when(itemManager.getItemComposition(anyInt())).thenReturn(tradeableComp);
+
+        // Input deliberately not sorted ascending
+        java.util.List<Integer> rankedIds = Arrays.asList(ItemID.SHARK, ItemID.COINS, ItemID.ANGLERFISH);
+
+        HelperGrandExchangeFilterBar bar = new HelperGrandExchangeFilterBar(
+                client,
+                clientThread,
+                itemManager,
+                "order-tag",
+                "Filter Order",
+                SpriteID.Staticons.ATTACK,
+                () -> true,
+                () -> rankedIds
+        );
+
+        // Default sorts ascending (TreeSet)
+        assertFalse(bar.isPreserveOrder());
+        bar.refreshMissingTradeableIds();
+        short[] sorted = bar.getCachedMissingTradeableIds();
+        assertTrue(sorted[0] < sorted[1] && sorted[1] < sorted[2]);
+
+        // With preserveOrder=true, input rank order is preserved (LinkedHashSet)
+        bar.setPreserveOrder(true);
+        assertTrue(bar.isPreserveOrder());
+        bar.refreshMissingTradeableIds();
+        assertArrayEquals(
+                new short[]{(short) ItemID.SHARK, (short) ItemID.COINS, (short) ItemID.ANGLERFISH},
+                bar.getCachedMissingTradeableIds()
+        );
+    }
 }

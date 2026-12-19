@@ -21,6 +21,7 @@ import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.JagexColors;
 
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
@@ -50,6 +51,10 @@ public class HelperGrandExchangeFilterBar
     private Widget buttonBackgroundWidget;
     private Widget iconWidget;
     private Widget titleWidget;
+
+    @Getter
+    @Setter
+    private boolean preserveOrder = false;
 
     private short[] cachedMissingTradeableIds = new short[0];
 
@@ -301,7 +306,7 @@ public class HelperGrandExchangeFilterBar
                         return true;
                     }
                 })
-                .collect(Collectors.toCollection(TreeSet::new));
+                .collect(Collectors.toCollection(preserveOrder ? LinkedHashSet::new : TreeSet::new));
         this.cachedMissingTradeableIds = Shorts.toArray(tradeable);
     }
 
