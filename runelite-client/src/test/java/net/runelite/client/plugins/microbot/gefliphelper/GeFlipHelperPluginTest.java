@@ -143,4 +143,50 @@ public class GeFlipHelperPluginTest
             }
         };
     }
+
+    @Test
+    public void testQuickFillRecreatesWidgetAfterCs2ClearsDynamicChildren()
+    {
+        Client client = mock(Client.class);
+        ClientThread clientThread = mock(ClientThread.class);
+        GeFlipHelperConfig config = mock(GeFlipHelperConfig.class);
+        when(config.enableChatboxQuickFill()).thenReturn(true);
+        when(config.quickFillHotkey()).thenReturn(new Keybind(KeyEvent.VK_E, 0));
+
+        Widget mesLayer = mock(Widget.class);
+        Widget firstPrompt = mock(Widget.class);
+        Widget secondPrompt = mock(Widget.class);
+        when(client.getWidget(InterfaceID.Chatbox.MES_LAYER)).thenReturn(mesLayer);
+        when(mesLayer.isHidden()).thenReturn(false);
+        when(mesLayer.createChild(-1, net.runelite.api.widgets.WidgetType.TEXT)).thenReturn(firstPrompt, secondPrompt);
+
+        // Call 1 skips getDynamicChildren() because promptWidget == null.
+        // Call 2 sees firstPrompt still attached; Call 3 sees CS2 cleared dynamic children.
+        when(mesLayer.getDynamicChildren()).thenReturn(
+                new Widget[]{firstPrompt},
+                new Widget[0]
+        );
+
+        ActiveGeOfferContext readyCtx = ActiveGeOfferContext.builder()
+                .atGrandExchange(true)
+                .geOpen(true)
+                .offerSetupOpen(true)
+                .promptKind(PromptKind.PRICE)
+                .promptTargetValue(1497)
+                .promptTargetLabel("Click or [E] to fill buy price: 1,497 gp")
+                .quickFillReady(true)
+                .build();
+
+        GeFlipChatboxQuickFill quickFill = new GeFlipChatboxQuickFill(client, clientThread, config);
+
+        // Call 1: creates firstPrompt
+        quickFill.updateWidget(readyCtx);
+        // Call 2: firstPrompt still attached -> reused
+        quickFill.updateWidget(readyCtx);
+        // Call 3: CS2 cleared dynamic children -> recreates secondPrompt
+        quickFill.updateWidget(readyCtx);
+
+        verify(mesLayer, org.mockito.Mockito.times(2)).createChild(-1, net.runelite.api.widgets.WidgetType.TEXT);
+        verify(secondPrompt).setHidden(false);
+    }
 }

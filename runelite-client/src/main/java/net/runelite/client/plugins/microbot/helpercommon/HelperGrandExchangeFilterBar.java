@@ -67,6 +67,7 @@ public class HelperGrandExchangeFilterBar
     private final Supplier<Boolean> enabledSupplier;
     private Supplier<Collection<Integer>> missingTradeableIdsSupplier;
     private Supplier<String> activeTitleSupplier;
+    private Supplier<Boolean> autoActivateOnOpenSupplier;
 
     public HelperGrandExchangeFilterBar(
             Client client,
@@ -98,6 +99,11 @@ public class HelperGrandExchangeFilterBar
     public void setActiveTitleSupplier(Supplier<String> supplier)
     {
         this.activeTitleSupplier = supplier;
+    }
+
+    public void setAutoActivateOnOpenSupplier(Supplier<Boolean> supplier)
+    {
+        this.autoActivateOnOpenSupplier = supplier;
     }
 
     public boolean isHidden()
@@ -138,13 +144,15 @@ public class HelperGrandExchangeFilterBar
             return;
         }
 
-        parent = client.getWidget(InterfaceID.Chatbox.MES_LAYER);
-        if (parent == null || parent.isHidden())
+        Widget mesLayer = client.getWidget(InterfaceID.Chatbox.MES_LAYER);
+        if (mesLayer == null || mesLayer.isHidden())
         {
             return;
         }
 
         cleanupWidgets();
+        active = false;
+        parent = mesLayer;
 
         int buttonSize = HelperButtonSlotAllocator.GE_BUTTON_SIZE;
         int buttonX = HelperButtonSlotAllocator.findGeButtonX(parent, buttonBackgroundWidget, iconWidget);
@@ -178,6 +186,15 @@ public class HelperGrandExchangeFilterBar
         if (activeTitleSupplier != null)
         {
             titleWidget = createTitle(parent);
+        }
+
+        if (autoActivateOnOpenSupplier != null && Boolean.TRUE.equals(autoActivateOnOpenSupplier.get()))
+        {
+            Collection<Integer> ids = missingTradeableIdsSupplier.get();
+            if (ids != null && !ids.isEmpty())
+            {
+                activate();
+            }
         }
     }
 
@@ -222,6 +239,47 @@ public class HelperGrandExchangeFilterBar
         }
 
         refreshMissingTradeableIds();
+
+        client.setVarcStrValue(VarClientID.MESLAYERINPUT, searchTag);
+        client.setVarcIntValue(VarClientID.MESLAYERMODE, 14);
+        clientThread.invokeLater(() -> updateSearchInterface(true));
+    }
+
+    /**
+     * Activates the GE search filter with an explicit item ID list and optional title override
+     * without changing the default supplier.
+     */
+    public void activateWithItemIds(Collection<Integer> itemIds, String overrideTitle)
+    {
+        if (client == null || client.getVarcIntValue(VarClientID.MESLAYERMODE) != 14)
+        {
+            return;
+        }
+        active = true;
+        setMissingTradeableItemIds(itemIds);
+
+        if (buttonBackgroundWidget != null)
+        {
+            buttonBackgroundWidget.setSpriteId(SpriteID.Miscgraphics3.UNKNOWN_BUTTON_SQUARE_SMALL_SELECTED);
+            buttonBackgroundWidget.revalidate();
+        }
+        if (titleWidget != null)
+        {
+            if (overrideTitle != null && !overrideTitle.isEmpty())
+            {
+                titleWidget.setText(overrideTitle);
+            }
+            else if (activeTitleSupplier != null)
+            {
+                String titleText = activeTitleSupplier.get();
+                if (titleText != null)
+                {
+                    titleWidget.setText(titleText);
+                }
+            }
+            titleWidget.setHidden(false);
+            titleWidget.revalidate();
+        }
 
         client.setVarcStrValue(VarClientID.MESLAYERINPUT, searchTag);
         client.setVarcIntValue(VarClientID.MESLAYERMODE, 14);
@@ -317,6 +375,10 @@ public class HelperGrandExchangeFilterBar
 
     private void updateSearchInterface(boolean hideSearchBox)
     {
+        if (client == null || client.getVarcIntValue(VarClientID.MESLAYERMODE) != 14)
+        {
+            return;
+        }
         Widget geSearchBox = client.getWidget(InterfaceID.Chatbox.MES_TEXT2);
         if (geSearchBox == null)
         {
@@ -337,13 +399,13 @@ public class HelperGrandExchangeFilterBar
         String text = activeTitleSupplier != null ? activeTitleSupplier.get() : null;
         widget.setText(text != null ? text : actionTooltip);
         widget.setFontId(FontID.BOLD_12);
-        widget.setTextColor(JagexColors.DARK_ORANGE_INTERFACE_TEXT.getRGB());
-        widget.setTextShadowed(true);
-        widget.setOriginalX(80);
-        widget.setOriginalY(4);
-        widget.setOriginalWidth(300);
-        widget.setOriginalHeight(20);
-        widget.setXTextAlignment(WidgetTextAlignment.LEFT);
+        widget.setTextColor(0x7A0000);
+        widget.setTextShadowed(false);
+        widget.setOriginalX(40);
+        widget.setOriginalY(2);
+        widget.setOriginalWidth(400);
+        widget.setOriginalHeight(18);
+        widget.setXTextAlignment(WidgetTextAlignment.CENTER);
         widget.setYTextAlignment(WidgetTextAlignment.CENTER);
         widget.setHidden(!active);
         widget.revalidate();

@@ -226,6 +226,16 @@ public class GeFlipTracker
         return false;
     }
 
+    public synchronized void clearAllTracked()
+    {
+        if (trackedFlips.isEmpty())
+        {
+            return;
+        }
+        trackedFlips.clear();
+        persistLocked();
+    }
+
     public synchronized void syncOffersSnapshot(
             GrandExchangeOffer[] offers,
             FlipsSnapshot snapshot,

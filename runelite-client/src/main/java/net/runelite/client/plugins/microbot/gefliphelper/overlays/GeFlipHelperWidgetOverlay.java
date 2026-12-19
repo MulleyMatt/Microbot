@@ -8,6 +8,7 @@ import net.runelite.client.plugins.microbot.gefliphelper.GeFlipCalculator;
 import net.runelite.client.plugins.microbot.gefliphelper.GeFlipHelperConfig;
 import net.runelite.client.plugins.microbot.gefliphelper.GeFlipHelperPlugin;
 import net.runelite.client.plugins.microbot.gefliphelper.GeFlipModels.ActiveGeOfferContext;
+import net.runelite.client.plugins.microbot.gefliphelper.GeFlipModels.FlipCandidate;
 import net.runelite.client.plugins.microbot.gefliphelper.GeFlipModels.OfferGuidance;
 import net.runelite.client.plugins.microbot.gefliphelper.GeFlipModels.TrackedFlipPosition;
 import net.runelite.client.plugins.microbot.gefliphelper.GeFlipModels.TrackedFlipStatus;
@@ -21,6 +22,7 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -89,16 +91,21 @@ public class GeFlipHelperWidgetOverlay extends Overlay
 
     private void renderOfferSetupHighlights(Graphics2D graphics, ActiveGeOfferContext ctx)
     {
-        OfferGuidance g = ctx.getActiveGuidance();
-        if (g == null)
-        {
-            return;
-        }
         Widget setup = client.getWidget(InterfaceID.GeOffers.SETUP);
         if (setup == null || setup.isHidden())
         {
             return;
         }
+
+        OfferGuidance g = ctx.getActiveGuidance();
+        renderSetupBanner(graphics, setup, ctx, g);
+
+        if (g == null)
+        {
+            return;
+        }
+
+        Widget confirmWidget = resolveConfirmWidget(setup);
 
         if (!ctx.isSellOffer())
         {
@@ -117,7 +124,7 @@ public class GeFlipHelperWidgetOverlay extends Overlay
             }
             if (qtyMatches && priceMatches)
             {
-                highlightChildWithLabel(graphics, client.getWidget(InterfaceID.GeOffers.SETUP_CONFIRM), COLOR_CONFIRM,
+                highlightChildWithLabel(graphics, confirmWidget, COLOR_CONFIRM,
                         "Confirm", true);
             }
         }
@@ -131,10 +138,113 @@ public class GeFlipHelperWidgetOverlay extends Overlay
             }
             else
             {
-                highlightChildWithLabel(graphics, client.getWidget(InterfaceID.GeOffers.SETUP_CONFIRM), COLOR_CONFIRM,
+                highlightChildWithLabel(graphics, confirmWidget, COLOR_CONFIRM,
                         "Confirm", true);
             }
         }
+    }
+
+    private void renderSetupBanner(
+            Graphics2D graphics,
+            Widget setup,
+            ActiveGeOfferContext ctx,
+            OfferGuidance g)
+    {
+        Rectangle bounds = setup.getBounds();
+        if (bounds == null || bounds.isEmpty())
+        {
+            return;
+        }
+
+        String text = null;
+        Color textColor = COLOR_PRICE;
+
+        if (g != null && !ctx.isSellOffer())
+        {
+            text = "BUY: " + GeFlipCalculator.formatGp(g.getTargetBuyPrice()) + " gp"
+                    + " | QTY: " + GeFlipCalculator.formatGp(g.getRecommendedQuantity())
+                    + " | SELL: " + GeFlipCalculator.formatGp(g.getTargetSellPrice()) + " gp"
+                    + " | " + GeFlipCalculator.formatSignedGp(g.getTotalProfit());
+            textColor = COLOR_CONFIRM;
+        }
+        else if (g != null)
+        {
+            String livePart = g.getLiveSellPrice() != null && g.getLiveSellPrice() != g.getTargetSellPrice()
+                    ? " | LIVE: " + GeFlipCalculator.formatGp(g.getLiveSellPrice())
+                    : "";
+            text = "SELL: " + GeFlipCalculator.formatGp(g.getTargetSellPrice()) + " gp"
+                    + " | BOUGHT: " + GeFlipCalculator.formatGp(g.getTargetBuyPrice())
+                    + livePart;
+            textColor = g.isMarginGone() ? new Color(235, 87, 130) : (g.isPriceMoved() ? COLOR_WARN : COLOR_CONFIRM);
+        }
+        else if (!ctx.isSellOffer() && ctx.getSelectedItemId() <= 0)
+        {
+            List<FlipCandidate> picks = plugin.getVisiblePicks();
+            if (picks != null && !picks.isEmpty())
+            {
+                FlipCandidate top1 = picks.get(0);
+                text = "Next Flip #1: " + top1.getName()
+                        + " | Qty: " + GeFlipCalculator.formatGp(top1.getRecommendedQuantity())
+                        + " | Buy: " + GeFlipCalculator.formatGp(top1.getBuyPrice())
+                        + " | Sell: " + GeFlipCalculator.formatGp(top1.getSellPrice());
+                textColor = COLOR_PRICE;
+            }
+        }
+
+        if (text == null || text.isEmpty())
+        {
+            return;
+        }
+
+        int paddingX = 8;
+        int bannerHeight = 20;
+        int textWidth = graphics.getFontMetrics().stringWidth(text);
+        int bannerWidth = Math.max(bounds.width, textWidth + paddingX * 2);
+        int bannerX = bounds.x + (bounds.width - bannerWidth) / 2;
+        int bannerY = Math.max(2, bounds.y - bannerHeight - 4);
+
+        graphics.setColor(new Color(20, 20, 20, 220));
+        graphics.fillRect(bannerX, bannerY, bannerWidth, bannerHeight);
+        graphics.setColor(new Color(255, 204, 51, 210));
+        graphics.drawRect(bannerX, bannerY, bannerWidth, bannerHeight);
+
+        int textX = bannerX + (bannerWidth - textWidth) / 2;
+        int textY = bannerY + 14;
+        HelperOverlayUtils.renderTextLocation(graphics, new Point(textX, textY), text, textColor, true);
+    }
+
+    private Widget resolveConfirmWidget(Widget setup)
+    {
+        Widget direct = client.getWidget(InterfaceID.GeOffers.SETUP_CONFIRM);
+        if (direct != null && !direct.isHidden())
+        {
+            Rectangle directBounds = direct.getBounds();
+            if (directBounds != null && !directBounds.isEmpty())
+            {
+                return direct;
+            }
+        }
+        if (setup == null)
+        {
+            return null;
+        }
+        Widget[] children = setup.getDynamicChildren();
+        if (children == null)
+        {
+            return null;
+        }
+        for (Widget child : children)
+        {
+            if (child == null || child.isHidden() || child.getText() == null)
+            {
+                continue;
+            }
+            if (child.getText().contains("Confirm"))
+            {
+                return child;
+            }
+        }
+        return null;
     }
 
     private void renderOverviewSlotHighlights(Graphics2D graphics)

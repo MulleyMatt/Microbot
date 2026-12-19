@@ -61,7 +61,7 @@ public class GeFlipHelperHudOverlay extends OverlayPanel
         }
 
         panelComponent.getChildren().clear();
-        panelComponent.setPreferredSize(new Dimension(245, 0));
+        panelComponent.setPreferredSize(new Dimension(285, 0));
 
         panelComponent.getChildren().add(TitleComponent.builder()
                 .text("GE Flip Helper")
@@ -109,13 +109,13 @@ public class GeFlipHelperHudOverlay extends OverlayPanel
 
             for (FlipCandidate c : picks)
             {
-                String shortName = truncate(c.getName(), 16);
+                String shortName = truncate(c.getName(), 15);
                 String qtyText = c.getRecommendedQuantity() > 1
                         ? " (" + GeFlipCalculator.formatAbbreviated(c.getRecommendedQuantity()) + ")"
                         : "";
-                String right = "B:" + GeFlipCalculator.formatAbbreviated(c.getBuyPrice())
-                        + " S:" + GeFlipCalculator.formatAbbreviated(c.getSellPrice())
-                        + " " + GeFlipCalculator.formatSignedGp(c.getTotalProfit());
+                String right = GeFlipCalculator.formatAbbreviated(c.getBuyPrice())
+                        + "->" + GeFlipCalculator.formatAbbreviated(c.getSellPrice())
+                        + " (" + GeFlipCalculator.formatSignedGp(c.getTotalProfit()) + ")";
                 panelComponent.getChildren().add(LineComponent.builder()
                         .left("#" + c.getRank() + " " + shortName + qtyText)
                         .leftColor(Color.WHITE)

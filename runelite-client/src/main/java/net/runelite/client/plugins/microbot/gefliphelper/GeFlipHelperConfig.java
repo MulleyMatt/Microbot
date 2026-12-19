@@ -25,6 +25,7 @@ public interface GeFlipHelperConfig extends Config
     String KEY_TOP_COUNT = "topCount";
     String KEY_POLL_INTERVAL_SECONDS = "pollIntervalSeconds";
     String KEY_ENABLE_GE_SEARCH_FILTER = "enableGeSearchFilter";
+    String KEY_AUTO_OPEN_GE_SEARCH_FILTER = "autoOpenGeSearchFilter";
     String KEY_HIDE_ACTIVE_GE_OFFERS = "hideActiveGeOffers";
     String KEY_ENABLE_CHATBOX_QUICK_FILL = "enableChatboxQuickFill";
     String KEY_QUICK_FILL_HOTKEY = "quickFillHotkey";
@@ -155,10 +156,22 @@ public interface GeFlipHelperConfig extends Config
     }
 
     @ConfigItem(
+            keyName = KEY_AUTO_OPEN_GE_SEARCH_FILTER,
+            name = "Auto-Show Top Flips in GE Buy",
+            description = "Automatically display your Top N flips as soon as you open the GE 'What would you like to buy?' search box.",
+            position = 1,
+            section = geFilterSection
+    )
+    default boolean autoOpenGeSearchFilter()
+    {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = KEY_HIDE_ACTIVE_GE_OFFERS,
             name = "Hide Active GE Offers",
             description = "Skip items that already have an active GE offer and pull the next ranked flips to keep a full list.",
-            position = 1,
+            position = 2,
             section = geFilterSection
     )
     default boolean hideActiveGeOffers()
@@ -170,7 +183,7 @@ public interface GeFlipHelperConfig extends Config
             keyName = KEY_ENABLE_CHATBOX_QUICK_FILL,
             name = "Chatbox Quick-Fill Prompt",
             description = "Shows a clickable quick-fill prompt and enables the hotkey inside GE price/quantity entry prompts.",
-            position = 2,
+            position = 3,
             section = geFilterSection
     )
     default boolean enableChatboxQuickFill()
@@ -182,7 +195,7 @@ public interface GeFlipHelperConfig extends Config
             keyName = KEY_QUICK_FILL_HOTKEY,
             name = "Quick-Fill Hotkey",
             description = "Key that fills the suggested price or quantity when the GE numeric chatbox prompt is open.",
-            position = 3,
+            position = 4,
             section = geFilterSection
     )
     default Keybind quickFillHotkey()
@@ -194,7 +207,7 @@ public interface GeFlipHelperConfig extends Config
             keyName = KEY_REMEMBER_TRACKED_FLIPS,
             name = "Remember Target Sell Prices",
             description = "Tracks items you buy or have active GE offers for so their target sell prices stay visible after the top list rotates.",
-            position = 4,
+            position = 5,
             section = geFilterSection
     )
     default boolean rememberTrackedFlips()

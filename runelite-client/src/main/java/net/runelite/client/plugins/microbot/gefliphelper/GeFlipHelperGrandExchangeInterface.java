@@ -11,6 +11,7 @@ import net.runelite.client.callback.ClientThread;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.plugins.microbot.gefliphelper.GeFlipModels.FlipCandidate;
 import net.runelite.client.plugins.microbot.helpercommon.HelperGrandExchangeFilterBar;
+import net.runelite.client.util.Text;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -54,6 +55,18 @@ public class GeFlipHelperGrandExchangeInterface
         );
         this.delegate.setPreserveOrder(true);
         this.delegate.setActiveTitleSupplier(() -> titleSupplier.get());
+        this.delegate.setAutoActivateOnOpenSupplier(config != null ? config::autoOpenGeSearchFilter : () -> true);
+    }
+
+    public void filterSingleItem(FlipCandidate candidate)
+    {
+        if (candidate == null || candidate.getId() <= 0)
+        {
+            return;
+        }
+        String title = "#" + candidate.getRank() + " " + candidate.getName()
+                + " (Buy " + GeFlipCalculator.formatGp(candidate.getBuyPrice()) + ")";
+        delegate.activateWithItemIds(Collections.singletonList(candidate.getId()), title);
     }
 
     public void setFlipIdsSupplier(Supplier<Collection<Integer>> supplier)
@@ -136,7 +149,23 @@ public class GeFlipHelperGrandExchangeInterface
                 continue;
             }
             int itemId = iconWidget.getItemId();
-            FlipCandidate candidate = visibleById.get(itemId);
+            FlipCandidate candidate = itemId > 0 ? visibleById.get(itemId) : null;
+            if (candidate == null)
+            {
+                String rawName = nameWidget.getText();
+                if (rawName != null)
+                {
+                    String cleanName = Text.removeTags(rawName).trim();
+                    for (FlipCandidate c : visibleById.values())
+                    {
+                        if (c != null && c.getName().equalsIgnoreCase(cleanName))
+                        {
+                            candidate = c;
+                            break;
+                        }
+                    }
+                }
+            }
             if (candidate == null)
             {
                 continue;

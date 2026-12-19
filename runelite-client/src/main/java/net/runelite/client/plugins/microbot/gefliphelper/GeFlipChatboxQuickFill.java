@@ -95,7 +95,7 @@ public class GeFlipChatboxQuickFill
             lastFilledValue = 0;
         }
 
-        if (promptWidget == null || promptWidget.getParent() != mesLayer)
+        if (!isAttachedChild(mesLayer, promptWidget))
         {
             promptWidget = createPromptWidget(mesLayer);
         }
@@ -244,6 +244,27 @@ public class GeFlipChatboxQuickFill
         cachedContext = ActiveGeOfferContext.empty();
         hideWidget();
         promptWidget = null;
+    }
+
+    private static boolean isAttachedChild(Widget parent, Widget child)
+    {
+        if (parent == null || child == null)
+        {
+            return false;
+        }
+        Widget[] children = parent.getDynamicChildren();
+        if (children == null)
+        {
+            return false;
+        }
+        for (Widget existing : children)
+        {
+            if (existing == child)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void hideWidget()

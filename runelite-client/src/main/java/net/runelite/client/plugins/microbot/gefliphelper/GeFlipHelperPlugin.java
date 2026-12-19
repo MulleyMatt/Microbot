@@ -440,6 +440,33 @@ public class GeFlipHelperPlugin extends Plugin implements KeyListener
         }
     }
 
+    public void clearAllTrackedFlips()
+    {
+        if (tracker != null)
+        {
+            tracker.clearAllTracked();
+            refreshPanel();
+            if (clientThread != null)
+            {
+                clientThread.invokeLater(this::refreshOfferContextAndQuickFill);
+            }
+        }
+    }
+
+    public void filterGeSearchToCandidate(FlipCandidate candidate)
+    {
+        if (candidate == null || geInterface == null || clientThread == null)
+        {
+            return;
+        }
+        clientThread.invokeLater(() -> {
+            if (client != null && client.getVarcIntValue(VarClientID.MESLAYERMODE) == 14)
+            {
+                geInterface.filterSingleItem(candidate);
+            }
+        });
+    }
+
     private void refreshPanel()
     {
         GeFlipHelperPanel p = this.panel;
@@ -622,6 +649,10 @@ public class GeFlipHelperPlugin extends Plugin implements KeyListener
         if (event.getIndex() == VarClientID.MESLAYERMODE)
         {
             refreshOfferContextAndQuickFill();
+            if (clientThread != null)
+            {
+                clientThread.invokeLater(this::refreshOfferContextAndQuickFill);
+            }
         }
     }
 

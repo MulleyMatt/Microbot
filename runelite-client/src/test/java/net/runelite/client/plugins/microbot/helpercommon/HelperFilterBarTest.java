@@ -201,4 +201,51 @@ public class HelperFilterBarTest
                 bar.getCachedMissingTradeableIds()
         );
     }
+
+    @Test
+    public void testGeFilterInitDoesNotThrowNpeAndSupportsAutoActivate()
+    {
+        Client client = mock(Client.class);
+        ClientThread clientThread = mock(ClientThread.class);
+        ItemManager itemManager = mock(ItemManager.class);
+        Player localPlayer = mock(Player.class);
+        when(client.getLocalPlayer()).thenReturn(localPlayer);
+        when(localPlayer.getWorldLocation()).thenReturn(new WorldPoint(3164, 3489, 0));
+
+        Widget mesLayer = mock(Widget.class);
+        Widget bgChild = mock(Widget.class);
+        Widget iconChild = mock(Widget.class);
+        Widget titleChild = mock(Widget.class);
+        when(client.getWidget(InterfaceID.Chatbox.MES_LAYER)).thenReturn(mesLayer);
+        when(mesLayer.isHidden()).thenReturn(false);
+        when(mesLayer.createChild(-1, WidgetType.GRAPHIC)).thenReturn(bgChild, iconChild, bgChild, iconChild);
+        when(mesLayer.createChild(-1, WidgetType.TEXT)).thenReturn(titleChild, titleChild);
+
+        ItemComposition tradeableComp = mock(ItemComposition.class);
+        when(tradeableComp.isGeTradeable()).thenReturn(true);
+        when(itemManager.getItemComposition(ItemID.SHARK)).thenReturn(tradeableComp);
+
+        HelperGrandExchangeFilterBar bar = new HelperGrandExchangeFilterBar(
+                client,
+                clientThread,
+                itemManager,
+                "ge-flip-helper",
+                "Filter Flips",
+                SpriteID.Staticons.ATTACK,
+                () -> true,
+                () -> Collections.singletonList(ItemID.SHARK)
+        );
+        bar.setActiveTitleSupplier(() -> "Top Flips");
+        bar.setAutoActivateOnOpenSupplier(() -> true);
+
+        // First init creates widgets and auto-activates without NPE
+        bar.init();
+        assertTrue(bar.isActive());
+        verify(client).setVarcStrValue(VarClientID.MESLAYERINPUT, "ge-flip-helper");
+        verify(client).setVarcIntValue(VarClientID.MESLAYERMODE, 14);
+
+        // Second init (re-opening GE search) cleans up old widgets before setting parent and succeeds without NPE
+        bar.init();
+        assertTrue(bar.isActive());
+    }
 }

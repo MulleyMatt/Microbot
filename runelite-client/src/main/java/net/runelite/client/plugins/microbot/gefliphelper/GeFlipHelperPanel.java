@@ -104,11 +104,20 @@ public class GeFlipHelperPanel extends PluginPanel
 
         add(Box.createVerticalStrut(10));
 
+        JPanel trackedHeaderRow = new JPanel(new BorderLayout(4, 0));
+        trackedHeaderRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        trackedHeaderRow.setAlignmentX(LEFT_ALIGNMENT);
         JLabel trackedHeader = new JLabel("Tracked Flip Positions");
         trackedHeader.setFont(FontManager.getRunescapeBoldFont());
         trackedHeader.setForeground(COLOR_ACCENT);
-        trackedHeader.setAlignmentX(LEFT_ALIGNMENT);
-        add(trackedHeader);
+        trackedHeaderRow.add(trackedHeader, BorderLayout.WEST);
+
+        JButton clearAllBtn = new JButton("Clear All");
+        clearAllBtn.setFocusable(false);
+        clearAllBtn.setMargin(new java.awt.Insets(1, 5, 1, 5));
+        clearAllBtn.addActionListener(e -> plugin.clearAllTrackedFlips());
+        trackedHeaderRow.add(clearAllBtn, BorderLayout.EAST);
+        add(trackedHeaderRow);
         add(Box.createVerticalStrut(4));
 
         trackedContainer.setLayout(new BoxLayout(trackedContainer, BoxLayout.Y_AXIS));
@@ -371,6 +380,13 @@ public class GeFlipHelperPanel extends PluginPanel
         // Bottom actions
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         actions.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        JButton buyBtn = new JButton("Buy");
+        buyBtn.setFocusable(false);
+        buyBtn.setMargin(new java.awt.Insets(1, 6, 1, 6));
+        buyBtn.setToolTipText("Filter open GE Buy search box to this item");
+        buyBtn.addActionListener(e -> plugin.filterGeSearchToCandidate(c));
+        actions.add(buyBtn);
+
         JButton trackBtn = new JButton("Track");
         trackBtn.setFocusable(false);
         trackBtn.setMargin(new java.awt.Insets(1, 6, 1, 6));
