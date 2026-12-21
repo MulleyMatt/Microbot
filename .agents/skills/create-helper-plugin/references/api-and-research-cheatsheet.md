@@ -8,10 +8,15 @@ Fast reference to prevent repeated shell-tool errors, vague web queries, and com
 
 - **`rg` (ripgrep) is NOT installed** on this machine. Never call `rg` — it always exits with code 1.
 - **PowerShell 5.1 Command Chaining**: Never use `&&` or `||` — PowerShell 5.1 throws a parser error. Separate commands with `;` and check `$LASTEXITCODE`.
-- **Use `git grep` with Flags Before Pattern & Paths**: Always place all flags (`-n`, `-E`, `-A 5`, `-B 2`) **before** the pattern and path arguments, and use `-E` for alternation (`foo|bar`, not `foo\|bar`). Never guess nonexistent resource paths such as `runelite-client/src/main/resources/npc/npcs_stats.json`:
+- **Use `git grep` with ALL Flags Before Pattern & Paths**: Placing `-A`, `-B`, `-C`, or `-E` after the pattern fails with `fatal: option '-A' must come before non-option arguments`. Always copy this exact order, and target the entire `gameval/` directory (never only `ObjectID1.java`, because RuneLite splits object IDs across both `ObjectID.java` and `ObjectID1.java`):
   ```powershell
-  git grep -n -E "VARDORVIS|STRANGLE" runelite-api/src/main/java/net/runelite/api/gameval/
+  git grep -n -E -A 20 "PATTERN_A|PATTERN_B" runelite-api/src/main/java/net/runelite/api/gameval/
   ```
+- **Quote Hyphenated PowerShell Hashtable Keys**: Unquoted `@{ User-Agent = ... }` throws a PowerShell `ParserError`. Always quote hyphenated keys:
+  ```powershell
+  $headers = @{"User-Agent"="MicrobotHelperResearch/1.0"}
+  ```
+- **Do Not Pipe Truncated Step Output Files Directly into `ConvertFrom-Json`**: Saved tool output files under `.system_generated/steps/*/output.txt` begin with `Command exited with code 0.` header lines. Write JSON directly to a scratch file or strip header lines before calling `ConvertFrom-Json`.
 - **Avoid Linux multi-path `ls`**: In PowerShell, `ls path1 path2` fails with a positional parameter error. Use `Get-ChildItem path1, path2` (comma-separated).
 - **Avoid `Select-String -Recurse`**: PowerShell's `Select-String` has no `-Recurse` parameter. Pipe `Get-ChildItem -Recurse -Filter *.java | Select-String -Pattern "..."` or use `git grep`.
 
@@ -61,6 +66,21 @@ Always cross-verify every NPC, Object, Item, Animation, Spotanim, Varbit, and In
 | Offensive prayers | Hardcoding `PIETY` / `RIGOUR` / `AUGURY` | `Rs2Prayer.getBestMeleePrayer()`, `Rs2Prayer.getBestRangePrayer()`, `Rs2Prayer.getBestMagePrayer()` |
 | Bank / GE filter lifecycle | Calling `bankInterface.init()/destroy()` or `geInterface.init()/destroy()` directly inside `startUp()`/`shutDown()` (runs on Swing EDT and throws `IllegalStateException: must be called on client thread`) | Defer inside `clientThread.invokeLater(() -> { ... })` and guard `init()` with `bankInterface.isBankOpen()` / `geInterface.isAtGrandExchange()` |
 | Overlay item lookups | Calling `client.getItemDefinition(itemId)` inside `Overlay.render(...)` | Cache weapon names and inventory item IDs on the client thread (`onItemContainerChanged` / `onGameTick`) and read cached sets/strings in overlays |
+| `ObjectID` two-file split | Searching only `ObjectID1.java` (misses objects in `ObjectID.java`, such as Linen sails `29506`) | Always `git grep` across the entire `runelite-api/src/main/java/net/runelite/api/gameval/` directory (or both `ObjectID.java` and `ObjectID1.java`) |
+| `ClientThread.invokeLater` overload trap | Passing a single-expression lambda returning `boolean` (`clientThread.invokeLater(() -> applyQuickFill(v))`), which binds to `BooleanSupplier` and retries every client tick forever when `false` | Wrap `boolean`-returning calls in a block lambda so Java binds to `Runnable`: `clientThread.invokeLater(() -> { applyQuickFill(v); })` |
+| Detached dynamic child widgets | Checking only `widget.getParent() != null` after OSRS clears a chatbox or interface container | Verify the widget is still an element of `parent.getDynamicChildren()` before reusing or mutating it |
+| Bundled Gson parsing | `JsonParser.parseString(json)` (fails to compile on RuneLite's older Gson dependency) | Use `new JsonParser().parse(json)` or `Gson.fromJson(...)` |
+| GE offer prices | Assigning `GrandExchangeOffer.getPrice()` directly to `int` (lossy conversion from `long`) | Store prices as `long` and read `VarPlayerID.GE_NEWOFFER_PRICE` with `client.getVarpLongValue(...)` |
+| Graphics objects deque | Importing `java.util.Deque` for `worldView.getGraphicsObjects()` | Use `net.runelite.api.Deque<GraphicsObject>` |
+| `NewMenuEntry` opcode in tests | Calling `entry.getOpcode()` (does not exist) | Call `entry.getType()` and compare against `MenuAction` (e.g., `assertEquals(MenuAction.CC_OP, entry.getType())`) |
+| Non-obvious `ItemID` / `VarbitID` names | Guessing `ItemID.FIRE_CAPE`, `ItemID.RUNE_POUCH`, `ItemID.BANDOS_TASSETS`, or `VarbitID.KARAMJA_DIARY_HARD_COMPLETE` | Verify via `git grep` in `gameval/`: `ItemID.TZHAAR_CAPE_FIRE`, `ItemID.BH_RUNE_POUCH`, `ItemID.BANDOS_SKIRT` (`11834`), `VarbitID.ATJUN_HARD_DONE` (`3611`) |
+
+### Verified Repo Paths & Test Classes (Do Not Guess)
+
+- **`Rs2SoundAlert`**: `runelite-client/src/main/java/net/runelite/client/plugins/microbot/util/sound/Rs2SoundAlert.java` (NOT `util/misc/`).
+- **`MagicAction` (spell level/XP catalog)**: `runelite-client/src/main/java/net/runelite/client/plugins/skillcalculator/skills/MagicAction.java` (NOT `microbot/util/magic/`).
+- **My Plugins UI regression test**: `net.runelite.client.plugins.microbot.ui.MicrobotPluginListPanelModeTest` (NOT `net.runelite.client.plugins.microbot.MicrobotPluginListPanelModeTest`).
+- **Shared `helpercommon` tests**: `net.runelite.client.plugins.microbot.helpercommon.*`.
 
 ---
 

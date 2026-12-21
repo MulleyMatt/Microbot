@@ -61,3 +61,15 @@ Set<Integer> tradeable = itemIds.stream()
     .collect(Collectors.toCollection(TreeSet::new));
 short[] ids = Shorts.toArray(tradeable);
 ```
+
+---
+
+## 4. Advanced `HelperGrandExchangeFilterBar` Capabilities
+
+[`HelperGrandExchangeFilterBar`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/helpercommon/HelperGrandExchangeFilterBar.java) supports four opt-in extensions proven by [`GeFlipHelperPlugin`](file:///c:/DEV/Microbot/runelite-client/src/main/java/net/runelite/client/plugins/microbot/gefliphelper/GeFlipHelperPlugin.java):
+
+- **Preserve Rank Order (`setPreserveOrder(true)`)**: Keeps insertion order (`LinkedHashSet`) instead of sorting by item ID (`TreeSet`) so ranked lists such as top GE flips appear in priority order. Default remains `false` for existing supply plugins.
+- **Auto-Activate on Open (`setAutoActivateOnOpenSupplier(Supplier<Boolean>)`)**: Automatically invokes `activate()` inside `init()` whenever the GE search box opens and the supplier returns at least one tradeable item ID.
+- **Custom Active Title (`setActiveTitleSupplier(Supplier<String>)`)**: Displays a dynamic status/header string above the filtered GE results (`0x7A0000` centered text).
+- **Explicit Item-List Override (`activateWithItemIds(Collection<Integer> itemIds, String overrideTitle)`)**: Activates the filter on demand with a specific item list and temporary title (for example, clicking a per-item "Buy" button in a sidebar panel) without replacing the default supplier. Automatically guarded on `client.getVarcIntValue(VarClientID.MESLAYERMODE) == 14`.
+- **Safe `init()` Ordering & `MESLAYERMODE == 14` Guard**: `init()` captures `InterfaceID.Chatbox.MES_LAYER` locally, runs `cleanupWidgets()`, resets `active = false`, and assigns `parent = mesLayer` afterward so cleanup never nulls `parent` before creating widgets. `updateSearchInterface(...)` checks `VarClientID.MESLAYERMODE == 14` before running `getOnKeyListener()` so deferred `clientThread.invokeLater` calls never fire after the search prompt closes.

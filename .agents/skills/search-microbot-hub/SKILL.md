@@ -6,7 +6,7 @@ description: >-
 
 # Search Microbot Hub Skill (Community Prior Art)
 
-Use this skill to inspect existing community plugins in `chsami/Microbot-Hub` before designing or updating a Microbot helper plugin.
+Use this skill to inspect existing community plugins in `chsami/Microbot-Hub` before designing or updating a Microbot helper plugin for OSRS encounters, bosses, raids, minigames, skilling activities, or WorldEntity/Sailing mechanics. Skip this lookup for pure visual HUD utilities, local web-app/API integrations, or navigation helpers built directly on Microbot's in-repo `shortestpath` engine.
 
 It runs via remote GitHub tree lookup (cached locally in `$env:TEMP` for 60 minutes) and `raw.githubusercontent.com` file fetches—keeping the workspace clean with zero cloned repo files.
 
@@ -80,4 +80,4 @@ Pass `-RefreshCache` if you need to bypass the 60-minute local tree cache.
 1. Summarize the extracted mechanics, IDs, tick timings, and `@Subscribe` hooks into your research notes.
 2. Cross-check encounter mechanics with the OSRS Wiki Parse API and verify every constant in `runelite-api/src/main/java/net/runelite/api/gameval/*.java` via `git grep`.
 3. Confirm no automated bot loops, walking calls, or static sleeps carried over into the helper plugin design (unless explicitly requested by the user).
-4. After completing and testing the new helper plugin, append verified IDs and gotchas to [`game-entities-and-gotchas.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/game-entities-and-gotchas.md).
+4. After completing and testing the new helper plugin, append verified IDs and gotchas to the matching domain file under `references/entities/` listed in [`game-entities-and-gotchas.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/game-entities-and-gotchas.md).

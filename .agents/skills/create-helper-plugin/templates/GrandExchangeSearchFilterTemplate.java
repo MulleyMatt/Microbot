@@ -12,6 +12,7 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.function.Supplier;
 
 /**
  * Recommended 1-click Grand Exchange Search Filter wrapper delegating to HelperGrandExchangeFilterBar.
@@ -74,6 +75,26 @@ public class GrandExchangeSearchFilterTemplate {
 
     public void onScriptPostFired(ScriptPostFired event) {
         delegate.onScriptPostFired(event);
+    }
+
+    public void setPreserveOrder(boolean preserveOrder) {
+        delegate.setPreserveOrder(preserveOrder);
+    }
+
+    public void setActiveTitleSupplier(Supplier<String> supplier) {
+        delegate.setActiveTitleSupplier(supplier);
+    }
+
+    public void setAutoActivateOnOpenSupplier(Supplier<Boolean> supplier) {
+        delegate.setAutoActivateOnOpenSupplier(supplier);
+    }
+
+    public void activateWithItemIds(Collection<Integer> itemIds, String overrideTitle) {
+        delegate.activateWithItemIds(itemIds, overrideTitle);
+    }
+
+    public void refreshMissingTradeableIds() {
+        delegate.refreshMissingTradeableIds();
     }
 
     public void onGrandExchangeSearched(GrandExchangeSearched event) {
