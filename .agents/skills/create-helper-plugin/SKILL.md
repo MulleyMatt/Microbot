@@ -102,6 +102,19 @@ When implementing advanced features, consult the dedicated guides in `references
 
 ## 5. Plugin Creation Workflow
 
+### Custom Subagents (`.agents/agents/`)
+
+Delegate isolated heavy steps to the workspace custom subagents via `invoke_subagent`:
+
+| Subagent | Workflow Step | Purpose |
+|---|---|---|
+| [`osrs-encounter-researcher`](file:///c:/DEV/Microbot/.agents/agents/osrs-encounter-researcher.md) | Step 2 | Hub/Wiki encounter research & local `gameval` ID verification (read-only; launch one per boss in parallel for multi-boss raids) |
+| [`microbot-plugin-auditor`](file:///c:/DEV/Microbot/.agents/agents/microbot-plugin-auditor.md) | Step 5 | Independent read-only P0/P1 safety, client-thread, and API audit (run in parallel with `microbot-test-writer`) |
+| [`microbot-test-writer`](file:///c:/DEV/Microbot/.agents/agents/microbot-test-writer.md) | Step 5 | Headless unit test authoring and single-process Gradle test loop |
+| [`helper-docs-maintainer`](file:///c:/DEV/Microbot/.agents/agents/helper-docs-maintainer.md) | Step 7 | Reference/entity catalog updates and 25 KB file splits (run in parallel with Step 6 `deploy.ps1`) |
+
+Keep Step 0 (upstream sync), Step 1 (`ask_question` intake), and Step 6 (`deploy.ps1` shell execution) in the main conversation. For tiny 1-2 file tweaks, skipping subagents saves quota. Never run two Gradle builds concurrently in the same workspace.
+
 0. **Sync Upstream `main` First**: Before planning or writing code for any new plugin or update, run the [`sync-upstream-main`](file:///c:/DEV/Microbot/.agents/skills/sync-upstream-main/SKILL.md) workflow locally (`git fetch upstream main`, update local `main`, merge into `boss-helper-plugin`). Do NOT run `git push` automatically unless the user explicitly asks to push.
 1. **Archetype-Aware Mandatory Intake Checklist (`ask_question`)**: Before finalizing a plan, determine which archetype applies and check whether the user already answered all items for that path. Ask only what is missing via `ask_question`:
    - **Path A — Boss / Raid / PvM Helper**:
@@ -129,6 +142,7 @@ When implementing advanced features, consult the dedicated guides in `references
      - **Existing Plugin Replacement & Keybinds**: Ask whether this plugin replaces an existing RuneLite or Microbot plugin (such as Web Walker or Tile Indicators) so it can reuse the same keybinds and right-click menu conventions cleanly, or use distinct non-conflicting bindings when both stay active together.
      - **Clear / Reset Conditions**: Confirm automatic clear triggers (arrival, new click, teleport, plane/instance change, logout, idle timeout) plus any manual clear hotkey or Shift-right-click menu option.
 2. **Search Community Prior Art & Verify IDs**:
+   - **Delegate to `osrs-encounter-researcher`**: For OSRS encounters, bosses, raids, minigames, skilling activities, and WorldEntity/Sailing mechanics, invoke [`osrs-encounter-researcher`](file:///c:/DEV/Microbot/.agents/agents/osrs-encounter-researcher.md) via `invoke_subagent` (one per boss/room in parallel for multi-boss raids) to keep bulky Hub/Wiki output out of the main context. Still skip `search-microbot-hub` for pure visual HUDs, local API integrations, or `shortestpath` navigation utilities.
    - **When to run `search-microbot-hub`**: Run [`search-microbot-hub`](file:///c:/DEV/Microbot/.agents/skills/search-microbot-hub/SKILL.md) (`search-hub.ps1`) first for OSRS **encounters, bosses, raids, minigames, skilling activities, and WorldEntity/Sailing mechanics** (and when adding a new boss/skilling mechanic or assist pattern to an existing helper plugin). **Skip `search-microbot-hub`** for pure visual HUD utilities (e.g., true-tile/destination lock), local web-app/API integrations (e.g., custom GE flip server), or navigation utilities built directly on Microbot's in-repo `shortestpath` engine — inspect local codebase APIs and `gameval/*.java` directly instead.
    - **Guardrail**: Treat fetched community code as **reference-only** — **NEVER** copy full automation loops, `Rs2Walker`, automated NPC/object/GE/bank interactions, or static sleeps unless the user explicitly asks to add them.
    - Then follow [`references/api-and-research-cheatsheet.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/api-and-research-cheatsheet.md) — use the OSRS Wiki Parse API (`action=parse&prop=wikitext`) for encounter mechanics and verify every constant in `runelite-api/src/main/java/net/runelite/api/gameval/*.java` via `git grep`.
@@ -137,12 +151,14 @@ When implementing advanced features, consult the dedicated guides in `references
    - Always use `Rs2SoundAlert.triggerAlert()`. Never use `Toolkit.getDefaultToolkit().beep()`.
    - Always include `"user"` in `@PluginDescriptor(tags = {"user", ...})` so the plugin appears in **"My Plugins"**.
    - For passive background utility plugins that should stay locked on (like `CacheWarningFilterPlugin` and `AgentServerPlugin`), set `enabledByDefault = true, alwaysOn = true`.
-5. **Unit Tests**: Add tests under `runelite-client/src/test/java/...` validating:
+5. **Unit Tests & Independent P0/P1 Audit**: Add tests under `runelite-client/src/test/java/...` validating:
+   - **Delegate in parallel**: Once production files are scaffolded, invoke [`microbot-test-writer`](file:///c:/DEV/Microbot/.agents/agents/microbot-test-writer.md) and [`microbot-plugin-auditor`](file:///c:/DEV/Microbot/.agents/agents/microbot-plugin-auditor.md) in parallel via `invoke_subagent` (keep only one Gradle process active at a time). Resolve any P0/P1 findings reported by `microbot-plugin-auditor` before running Step 6 deployment.
    - A **lifecycle smoke test** verifying `startUp()` and `shutDown()` defer all `bankInterface.init()/destroy()`, `geInterface.init()/destroy()`, and `client.clearHintArrow()` calls into `clientThread.invokeLater(...)` rather than running synchronously on the Swing EDT.
    - **Widget `init()` / `destroy()` Tests**: Whenever a plugin injects custom widgets (chatbox quick-fill, Bank/GE filter bar extensions, or `helpercommon` UI updates), exercise `init()` and `destroy()` directly against mocked parent/child widgets (including repeated `init()` calls and detached dynamic children) — not only EDT deferral — so NPEs and stale-widget bugs are caught before deployment.
    - Supply math, state progression, arena geometry solvers, and pure micro-assist / menu-swap helpers.
    - When humanization is included, verify `HelperHumanizationProfile.OFF` parity, safety gates, non-repeating click scatter, and `HelperHumanizedInput` / `HelperMicroAssistDispatcher` cancellation and `setSynchronousTestModeForTest(true)` dispatch seams.
 6. **Compile, Test & Pre-Approved Local Deploy**:
+   - Keep `deploy.ps1` as a direct shell command (no subagent needed); you can launch Step 7 ([`helper-docs-maintainer`](file:///c:/DEV/Microbot/.agents/agents/helper-docs-maintainer.md)) concurrently while `deploy.ps1` builds and deploys.
    - Run compilation, feature tests, and the My Plugins UI regression test (add `--tests "net.runelite.client.plugins.microbot.helpercommon.*"` whenever any file in `helpercommon` is added or edited):
      ```powershell
      .\gradlew.bat :client:compileJava :client:compileTestJava :client:runUnitTests --tests "net.runelite.client.plugins.microbot.<feature>.*" --tests "net.runelite.client.plugins.microbot.ui.MicrobotPluginListPanelModeTest"
@@ -151,4 +167,4 @@ When implementing advanced features, consult the dedicated guides in `references
      - If `RuneLite` is **not** running, run `powershell -ExecutionPolicy Bypass -File .agents/skills/deploy-microbot-jar/scripts/deploy.ps1` automatically and report the deployed sizes and modified timestamps for both `RuneLite.jar` and `hwid-agent.jar`, plus verified `config.json` launcher wiring (UTF-8 without BOM), in your final reply.
      - If `RuneLite` **is** running, do NOT force-kill it — skip `deploy.ps1` and ask the user to close RuneLite and run `/deploy-microbot-jar`.
    - **Git Push Still Requires Approval**: Do NOT run `git commit` or `git push` automatically; show `git status` / `git diff --stat` and the commit/push commands if the user wants to push.
-7. **Update Skill References**: Before wrapping up, append newly verified NPC/Object/Item/Animation/Spotanim/Varbit/Interface IDs and encounter quirks to the matching domain file under `references/entities/` (listed in [`references/game-entities-and-gotchas.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/game-entities-and-gotchas.md)). If a domain file grows past ~25 KB, split out a new domain file and add it to the index. Also record any new API pitfalls or button registry entries in `references/`.
+7. **Update Skill References**: Delegate reference updates to [`helper-docs-maintainer`](file:///c:/DEV/Microbot/.agents/agents/helper-docs-maintainer.md) via `invoke_subagent`, passing the verified `gameval` IDs, encounter quirks, and any new API pitfalls or button slot entries. Before wrapping up, append newly verified NPC/Object/Item/Animation/Spotanim/Varbit/Interface IDs and encounter quirks to the matching domain file under `references/entities/` (listed in [`references/game-entities-and-gotchas.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/game-entities-and-gotchas.md)). If a domain file grows past ~25 KB, split out a new domain file and add it to the index. Also record any new API pitfalls or button registry entries in `references/`.
