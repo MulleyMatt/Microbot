@@ -475,6 +475,27 @@ This reference catalogs verified game object IDs, widget IDs, and gotchas discov
   - Editable numeric field: `InterfaceID.Chatbox.MES_TEXT2` (update `VarClientID.MESLAYERINPUT` to digits string and `setText(digits + "*")` without pressing Enter).
   - When binding an AWT letter hotkey (such as `E`) to fill numeric input, read only a `volatile` state snapshot on the AWT thread and suppress both `keyPressed` and the immediately following `keyTyped` event so the hotkey letter never leaks into the chatbox.
 
+---
+
+## 22. Route Pathfinder, World Map & Minimap (`routepathfinder`)
+
+- **Verified World Map & Minimap `InterfaceID` Constants (`net.runelite.api.gameval.InterfaceID`)**:
+  - World Map root interface: `InterfaceID.WORLDMAP` (`595`).
+  - Map viewport container (replaces legacy `ComponentID.WORLD_MAP_MAPVIEW`): `InterfaceID.Worldmap.MAP_CONTAINER` (`0x0253_0007`).
+  - Overview inset (replaces `ComponentID.WORLD_MAP_OVERVIEW_MAP`): `InterfaceID.Worldmap.OVERVIEW_CONTAINER` (`0x0253_000a`).
+  - Surface selector box (replaces `ComponentID.WORLD_MAP_SURFACE_SELECTOR`): `InterfaceID.Worldmap.MAPLIST_BOX_GRAPHIC0` (`0x0253_0022`).
+  - Map list display (used to resolve viewed `WorldMapArea` via child `4`): `InterfaceID.Worldmap.MAPLIST_DISPLAY` (`0x0253_001a`).
+  - Minimap draw widgets: Fixed `InterfaceID.Toplevel.MINIMAP` (`0x0224_0016`), Resizable classic `InterfaceID.ToplevelOsrsStretch.MINIMAP` (`0x00a1_001e`), Resizable modern `InterfaceID.ToplevelPreEoc.MINIMAP` (`0x00a4_001e`), toggled by `VarbitID.RESIZABLE_STONE_ARRANGEMENT` (`4607`).
+- **Diary & Account Varbit/VarPlayer Gotchas**:
+  - Karamja Hard diary completion varbit is `VarbitID.ATJUN_HARD_DONE` (`3611`), NOT `KARAMJA_DIARY_HARD_COMPLETE`. Karamja Elite is `VarbitID.KARAMJA_DIARY_ELITE_COMPLETE` (`4566`).
+  - Quest Points varplayer is `VarPlayerID.QP` (`101`).
+  - `net.runelite.api.Skill` includes `SAILING` (24 enum constants total); check `Skill.values()` dynamically for Max cape checks. `Skill.OVERALL` is a `@Deprecated public static final Skill OVERALL = null;` field, not an enum constant.
+- **Side-Effect & Threading Pitfalls in `shortestpath`**:
+  - `PathfinderConfig.hasChronicleCharges()` calls `Rs2Inventory.interact(ItemID.CHRONICLE, "Check charges")` / `Rs2Equipment.interact(...)` when Chronicle charges are unknown. Read `ItemChargeConfig.KEY_CHRONICLE` directly instead of calling `PathfinderConfig.refresh()` in draw-only helpers.
+  - `PohPanel.createTransportsToPoh(...)` uses `.findFirst()` on `transportsMap`, which only connects the first origin tile entry for POH Fairy Ring / Spirit Tree networks. Iterate all unique destinations across `baseTransports` instead.
+  - Always construct a fresh `PathfinderConfig` subclass per `Pathfinder.run()` because `Pathfinder` calls `config.refreshTeleports(start, ...)` which mutates `transports` / `transportsPacked` in-place.
+
+
 
 
 
