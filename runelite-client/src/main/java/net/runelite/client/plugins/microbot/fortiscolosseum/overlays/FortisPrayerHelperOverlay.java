@@ -6,6 +6,7 @@ import net.runelite.client.game.SpriteManager;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumConfig;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumPlugin;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisPrayerEngine;
+import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSolHereditHandler;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisWaveHandler;
 import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.ui.overlay.OverlayPanel;
@@ -65,6 +66,11 @@ public class FortisPrayerHelperOverlay extends OverlayPanel
         }
 
         FortisWaveHandler.WaveStateSnapshot snap = plugin.getWaveSnapshot();
+        if (snap.getWaveNumber() >= 12 || snap.isSolPresent())
+        {
+            return renderSolPrayerBox(graphics, plugin.getSolSnapshot());
+        }
+
         Prayer required = snap.getRequiredOverhead();
         FortisPrayerEngine.ScheduledThreat upcoming = snap.getUpcomingThreat();
 
@@ -113,5 +119,82 @@ public class FortisPrayerHelperOverlay extends OverlayPanel
         }
         panelComponent.setPreferredSize(new Dimension(width, 0));
         return super.render(graphics);
+    }
+
+    private Dimension renderSolPrayerBox(
+            Graphics2D graphics,
+            FortisSolHereditHandler.SolStateSnapshot solSnap)
+    {
+        if (!solSnap.isSolPresent() || solSnap.isSolDead())
+        {
+            return null;
+        }
+        panelComponent.getChildren().clear();
+
+        if (solSnap.isWantProtectMeleeNow())
+        {
+            boolean active = client.isPrayerActive(Prayer.PROTECT_FROM_MELEE);
+            InfoBoxComponent box = new InfoBoxComponent();
+            box.setImage(spriteManager.getSprite(HelperOverlayUtils.prayerToSpriteId(Prayer.PROTECT_FROM_MELEE), 0));
+            box.setBackgroundColor(active ? ACTIVE_GREEN : INACTIVE_RED);
+            box.setPreferredSize(new Dimension(46, 46));
+            box.setText("PARRY!");
+            box.setColor(active ? Color.GREEN : Color.RED);
+            box.setOutline(true);
+            panelComponent.getChildren().add(box);
+            panelComponent.setPreferredSize(new Dimension(46, 0));
+            return super.render(graphics);
+        }
+
+        if (solSnap.isWantOverheadsOff())
+        {
+            Prayer activeOverhead = findActiveOverhead();
+            if (activeOverhead != null)
+            {
+                InfoBoxComponent offBox = new InfoBoxComponent();
+                offBox.setImage(spriteManager.getSprite(HelperOverlayUtils.prayerToSpriteId(activeOverhead), 0));
+                offBox.setBackgroundColor(INACTIVE_RED);
+                offBox.setPreferredSize(new Dimension(44, 44));
+                offBox.setText("OFF!");
+                offBox.setColor(Color.RED);
+                offBox.setOutline(true);
+                panelComponent.getChildren().add(offBox);
+                panelComponent.setPreferredSize(new Dimension(44, 0));
+                return super.render(graphics);
+            }
+        }
+
+        if (solSnap.getTripleParry().isActive() && solSnap.getTripleParry().getTicksUntilNextHit() > 0)
+        {
+            InfoBoxComponent nextBox = new InfoBoxComponent();
+            nextBox.setImage(spriteManager.getSprite(HelperOverlayUtils.prayerToSpriteId(Prayer.PROTECT_FROM_MELEE), 0));
+            nextBox.setBackgroundColor(PREVIEW_AMBER);
+            nextBox.setPreferredSize(new Dimension(40, 40));
+            nextBox.setText("+" + solSnap.getTripleParry().getTicksUntilNextHit() + "t");
+            nextBox.setColor(Color.YELLOW);
+            nextBox.setOutline(true);
+            panelComponent.getChildren().add(nextBox);
+            panelComponent.setPreferredSize(new Dimension(42, 0));
+            return super.render(graphics);
+        }
+
+        return null;
+    }
+
+    private Prayer findActiveOverhead()
+    {
+        if (client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
+        {
+            return Prayer.PROTECT_FROM_MELEE;
+        }
+        if (client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC))
+        {
+            return Prayer.PROTECT_FROM_MAGIC;
+        }
+        if (client.isPrayerActive(Prayer.PROTECT_FROM_MISSILES))
+        {
+            return Prayer.PROTECT_FROM_MISSILES;
+        }
+        return null;
     }
 }

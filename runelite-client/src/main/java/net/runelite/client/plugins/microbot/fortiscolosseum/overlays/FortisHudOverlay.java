@@ -9,6 +9,8 @@ import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumPlugi
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisGrandExchangeInterface;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisModifierState;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisPrayerEngine;
+import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSolHereditHandler;
+import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSolHereditSolver;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSupplyCalculator;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisWaveHandler;
 import net.runelite.client.ui.overlay.OverlayPanel;
@@ -90,6 +92,12 @@ public class FortisHudOverlay extends OverlayPanel
         FortisWaveHandler.WaveStateSnapshot snap = plugin.getWaveSnapshot();
         int wave = snap.getWaveNumber();
 
+        if (wave >= 12 || snap.isSolPresent())
+        {
+            renderSolHud(snap, plugin.getSolSnapshot());
+            return;
+        }
+
         panelComponent.getChildren().add(TitleComponent.builder()
                 .text("Fortis Colosseum - Wave " + wave + "/12")
                 .color(wave >= 12 ? new Color(255, 195, 60) : new Color(0, 220, 175))
@@ -151,6 +159,14 @@ public class FortisHudOverlay extends OverlayPanel
                     .rightColor(active ? Color.GREEN : Color.RED)
                     .build());
         }
+        else if (!snap.isCombatActive() && wave < 12 && guidance != null && guidance.getRecommendedPreWavePrayer() != null)
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Next Wave Pray:")
+                    .right(prayerShortName(guidance.getRecommendedPreWavePrayer()))
+                    .rightColor(Color.LIGHT_GRAY)
+                    .build());
+        }
 
         FortisPrayerEngine.ScheduledThreat upcoming = snap.getUpcomingThreat();
         if (upcoming != null)
@@ -207,6 +223,114 @@ public class FortisHudOverlay extends OverlayPanel
                         .build());
             }
         }
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Humanizer:")
+                .right(plugin.getHumanizerStatusText())
+                .rightColor(Color.LIGHT_GRAY)
+                .build());
+    }
+
+    private void renderSolHud(
+            FortisWaveHandler.WaveStateSnapshot snap,
+            FortisSolHereditHandler.SolStateSnapshot solSnap)
+    {
+        boolean enrage = solSnap.getPhase() == FortisSolHereditSolver.SolPhase.ENRAGE;
+        panelComponent.getChildren().add(TitleComponent.builder()
+                .text("Fortis Colosseum - Wave 12: Sol")
+                .color(enrage ? Color.RED : new Color(255, 195, 60))
+                .build());
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Phase:")
+                .right(solSnap.isSolPresent()
+                        ? solSnap.getPhase().getLabel() + " (" + solSnap.getHpPercent() + "% HP)"
+                        : "Prep")
+                .rightColor(enrage ? Color.RED : Color.CYAN)
+                .build());
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Attack:")
+                .right(solSnap.getHudHeadline())
+                .rightColor(solSnap.isGrappleActive() || solSnap.isPlayerInLaserDanger() ? Color.RED : Color.YELLOW)
+                .build());
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Action:")
+                .right(solSnap.getHudAction())
+                .rightColor(Color.GREEN)
+                .build());
+
+        if (solSnap.isSolPresent() && !solSnap.isSolDead())
+        {
+            boolean anyOverhead = client.isPrayerActive(Prayer.PROTECT_FROM_MELEE)
+                    || client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC)
+                    || client.isPrayerActive(Prayer.PROTECT_FROM_MISSILES);
+            if (solSnap.isWantProtectMeleeNow())
+            {
+                boolean meleeOn = client.isPrayerActive(Prayer.PROTECT_FROM_MELEE);
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Overhead:")
+                        .right("PARRY MELEE " + (meleeOn ? "[ON]" : "[OFF]"))
+                        .rightColor(meleeOn ? Color.GREEN : Color.RED)
+                        .build());
+            }
+            else if (solSnap.isWantOverheadsOff())
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Overhead:")
+                        .right(anyOverhead ? "DROP OFF NOW!" : "OFF (Keep Off)")
+                        .rightColor(anyOverhead ? Color.RED : Color.GREEN)
+                        .build());
+            }
+        }
+
+        if (solSnap.isGrappleActive() && solSnap.getGrappleTarget() != null)
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Grapple:")
+                    .right(solSnap.getGrappleTarget().getDisplayName().toUpperCase()
+                            + (solSnap.isGrapplePerfectParryTick()
+                                    ? " - PERFECT PARRY!"
+                                    : " - " + solSnap.getGrappleTicksRemaining() + "t"))
+                    .rightColor(solSnap.isGrapplePerfectParryTick() ? Color.GREEN : Color.RED)
+                    .build());
+        }
+
+        if (solSnap.getWeaponReminder() != null)
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Weapon:")
+                    .right(solSnap.getWeaponReminder())
+                    .rightColor(Color.ORANGE)
+                    .build());
+        }
+
+        FortisModifierState mods = snap.getModifiers();
+        if (mods != null)
+        {
+            if (mods.getDoom() > 0)
+            {
+                int max = mods.getMaxDoomStacks();
+                Color doomColor = mods.getDoomStacks() >= max - 2 ? Color.RED : Color.YELLOW;
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Doom Stacks:")
+                        .right(mods.getDoomStacks() + " / " + max)
+                        .rightColor(doomColor)
+                        .build());
+            }
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Modifiers:")
+                    .right(mods.summaryText())
+                    .rightColor(Color.LIGHT_GRAY)
+                    .build());
+        }
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Humanizer:")
+                .right(plugin.getHumanizerStatusText())
+                .rightColor(Color.LIGHT_GRAY)
+                .build());
     }
 
     private void renderSupplyChecklist()

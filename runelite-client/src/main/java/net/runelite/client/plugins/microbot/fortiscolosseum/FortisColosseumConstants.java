@@ -1,12 +1,15 @@
 package net.runelite.client.plugins.microbot.fortiscolosseum;
 
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.Prayer;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.AnimationID;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID1;
 import net.runelite.api.gameval.SpotanimID;
+import net.runelite.api.gameval.VarbitID;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -162,6 +165,113 @@ public final class FortisColosseumConstants
             ObjectID1.COLOSSEUM_MOLTEN_POOL_3,
             ObjectID1.COLOSSEUM_HOLY_FIRE
     );
+
+    // Sol Heredit Wave 12 constants (verified against runelite-api gameval)
+    public static final int SOL_SIZE = 5;
+    public static final int SOL_ARENA_MIN_X = 24;
+    public static final int SOL_ARENA_MAX_X = 41;
+    public static final int SOL_ARENA_MIN_Y = 26;
+    public static final int SOL_ARENA_MAX_Y = 43;
+
+    public static final int ANIM_SOL_ARENA_JUMP = AnimationID.NPC_COLOSSI_FINALBOSS_01_ARENA_JUMP;
+    public static final int ANIM_SOL_ARENA_LAND = AnimationID.NPC_COLOSSI_FINALBOSS_01_ARENA_LAND;
+    public static final int ANIM_SOL_MELEE_ATTACK = AnimationID.NPC_COLOSSI_FINALBOSS_01_MELEE_ATTACK;
+    public static final int ANIM_SOL_SPEAR_TELEGRAPH = AnimationID.NPC_COLOSSI_FINALBOSS_01_MELEE_ATTACK_TELEGRAPH;
+    public static final int ANIM_SOL_GRAPPLE_TELEGRAPH = AnimationID.NPC_COLOSSI_FINALBOSS_01_GRAPPLE_ATTACK_TELEGRAPH;
+    public static final int ANIM_SOL_SHIELD_TELEGRAPH = AnimationID.NPC_COLOSSI_FINALBOSS_01_SHIELDSLAM_TELEGRAPH;
+    public static final int ANIM_SOL_TRIPLE_PARRY = AnimationID.NPC_COLOSSI_FINALBOSS_TRIPLEATTACK;
+    public static final int ANIM_SOL_TRIPLE_PARRY_SHORTER = AnimationID.NPC_COLOSSI_FINALBOSS_TRIPLEATTACK_SHORTER;
+    public static final int ANIM_SOL_DEATH = AnimationID.NPC_COLOSSI_FINALBOSS_01_DEATH;
+
+    public static final int SPOT_SOL_SAND_TELEGRAPH = SpotanimID.VFX_COLOSSEUM_SUNFIRE_LIGHTNING_01_BEAM_01;
+    public static final int SPOT_SOL_DEATH_EXPLOSION = SpotanimID.VFX_COLOSSEUM_FINALBOSS_EXPLOSION_01;
+
+    public static final Set<Integer> SOL_LASER_CHARGE_SPOTANIM_IDS = Set.of(
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_CHARGE_01_BEAM_01,
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_CHARGE_01_BEAM_02,
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_CHARGE_01_BEAM_03,
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_CHARGE_01_BEAM_04
+    );
+
+    public static final Set<Integer> SOL_LASER_FIRE_SPOTANIM_IDS = Set.of(
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_ATTACK_01_BEAM_01,
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_ATTACK_01_BEAM_02,
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_ATTACK_01_BEAM_03,
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_ATTACK_01_BEAM_04,
+            SpotanimID.VFX_COLOSSEUM_CRYSTAL_ATTACK_01_IMPACT_01
+    );
+
+    public static final Set<Integer> SOL_AOE_DUST_SPOTANIM_IDS = Set.of(
+            SpotanimID.SPOTANIM_COLOSSI_FINALBOSS_01_MELEE,
+            SpotanimID.SPOTANIM_COLOSSI_FINALBOSS_02_MELEE,
+            SpotanimID.SPOTANIM_COLOSSI_FINALBOSS_03_MELEE,
+            SpotanimID.SPOTANIM_COLOSSI_FINALBOSS_04_MELEE,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_01,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_02,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_03,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_04,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_05,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_06,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_07,
+            SpotanimID.VFX_COLOSSI_STAB_DUST_08
+    );
+
+    public static final Set<Integer> SOL_BARRICADE_OBJECT_IDS = Set.of(
+            ObjectID1.SHIELD_COMBATANT_1,
+            ObjectID1.SHIELD_COMBATANT_2,
+            ObjectID1.SHIELD_COMBATANT_3,
+            ObjectID1.SHIELD_COMBATANT_4,
+            ObjectID1.SHIELD_COMBATANT_5,
+            ObjectID1.SHIELD_COMBATANT_6
+    );
+
+    public static final int VARBIT_SOL_GRAPPLE_PENDING = VarbitID.COLOSSEUM_SOL_GRAPPLE_PENDING;
+
+    public static final int[] SOL_GRAPPLE_WIDGET_IDS = {
+            InterfaceID.Wornitems.SLOT1,
+            InterfaceID.Wornitems.SLOT4,
+            InterfaceID.Wornitems.SLOT7,
+            InterfaceID.Wornitems.SLOT9,
+            InterfaceID.Wornitems.SLOT10
+    };
+
+    public static int wornSlotWidgetId(EquipmentInventorySlot slot)
+    {
+        if (slot == null)
+        {
+            return -1;
+        }
+        switch (slot)
+        {
+            case CAPE:
+                return InterfaceID.Wornitems.SLOT1;
+            case BODY:
+                return InterfaceID.Wornitems.SLOT4;
+            case LEGS:
+                return InterfaceID.Wornitems.SLOT7;
+            case GLOVES:
+                return InterfaceID.Wornitems.SLOT9;
+            case BOOTS:
+                return InterfaceID.Wornitems.SLOT10;
+            default:
+                return -1;
+        }
+    }
+
+    public static boolean isPillarTile(WorldPoint templatePoint)
+    {
+        if (templatePoint == null)
+        {
+            return false;
+        }
+        int rx = templatePoint.getX() - TEMPLATE_ORIGIN_X;
+        int ry = templatePoint.getY() - TEMPLATE_ORIGIN_Y;
+        boolean nw = rx >= NW_PILLAR_MIN_X && rx <= NW_PILLAR_MAX_X && ry >= NW_PILLAR_MIN_Y && ry <= NW_PILLAR_MAX_Y;
+        boolean sw = rx >= SW_PILLAR_MIN_X && rx <= SW_PILLAR_MAX_X && ry >= SW_PILLAR_MIN_Y && ry <= SW_PILLAR_MAX_Y;
+        boolean ne = rx >= NE_PILLAR_MIN_X && rx <= NE_PILLAR_MAX_X && ry >= NE_PILLAR_MIN_Y && ry <= NE_PILLAR_MAX_Y;
+        boolean se = rx >= SE_PILLAR_MIN_X && rx <= SE_PILLAR_MAX_X && ry >= SE_PILLAR_MIN_Y && ry <= SE_PILLAR_MAX_Y;
+        return nw || sw || ne || se;
+    }
 
     // Wave recommended start overhead prayers (OSRS Wiki wave start table)
     public static final Map<Integer, Prayer> WAVE_START_PRAYERS;

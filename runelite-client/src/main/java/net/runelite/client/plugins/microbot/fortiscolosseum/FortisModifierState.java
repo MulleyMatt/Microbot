@@ -5,6 +5,7 @@ import net.runelite.api.Client;
 import net.runelite.api.gameval.VarbitID;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -39,8 +40,19 @@ public class FortisModifierState
     @Value
     public static class ModifierAdvice
     {
+        String displayName;
         ModifierTier tier;
+        int priorityScore;
         String reason;
+    }
+
+    @Value
+    public static class RankedOffer
+    {
+        int slotIndex;
+        String slotLabel;
+        int rank;
+        ModifierAdvice advice;
     }
 
     int blasphemy;
@@ -145,7 +157,7 @@ public class FortisModifierState
     {
         if (offerText == null || offerText.trim().isEmpty())
         {
-            return new ModifierAdvice(ModifierTier.SITUATIONAL, "Unknown modifier");
+            return new ModifierAdvice("Unknown", ModifierTier.SITUATIONAL, 30, "Unknown modifier");
         }
 
         FortisModifierState state = current != null ? current : EMPTY;
@@ -154,124 +166,191 @@ public class FortisModifierState
 
         if (lower.contains("bees"))
         {
-            return new ModifierAdvice(ModifierTier.AVOID, "Constant 2x2 swarm");
+            return new ModifierAdvice("Bees!", ModifierTier.AVOID, 1, "Constant 2x2 swarm");
         }
         if (lower.contains("quartet"))
         {
-            return new ModifierAdvice(ModifierTier.AVOID, "Extra Frem slows start");
+            return new ModifierAdvice("Quartet", ModifierTier.AVOID, 12, "Extra Frem slows start");
         }
         if (lower.contains("totemic"))
         {
-            return new ModifierAdvice(ModifierTier.AVOID, "Heals NPCs & Sol");
+            return new ModifierAdvice("Totemic", ModifierTier.AVOID, 8, "Heals NPCs & Sol");
         }
         if (lower.contains("red flag"))
         {
-            return new ModifierAdvice(ModifierTier.AVOID, "Minotaurs chase around pillar");
+            return new ModifierAdvice("Red Flag", ModifierTier.AVOID, 6, "Minos chase past pillar");
         }
         if (lower.contains("dynamic duo"))
         {
-            return new ModifierAdvice(ModifierTier.SITUATIONAL, "Double Shockwave spawns");
+            return new ModifierAdvice("Dynamic Duo", ModifierTier.SITUATIONAL, 35, "Double Shockwaves");
         }
         if (lower.contains("blasphemy"))
         {
-            return new ModifierAdvice(ModifierTier.RECOMMENDED, "Only punishes mistakes");
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.blasphemy + 1);
+            int score = nextTier == 1 ? 94 : (nextTier == 2 ? 90 : 84);
+            return new ModifierAdvice("Blasphemy " + roman(nextTier), ModifierTier.RECOMMENDED, score, "Only punishes mistakes");
         }
         if (lower.contains("frailty"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.frailty + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.frailty + 1);
             if (nextTier >= 3)
             {
-                return new ModifierAdvice(ModifierTier.AVOID, "-40% max HP");
+                return new ModifierAdvice("Frailty III", ModifierTier.AVOID, 4, "-40% max HP");
             }
-            return new ModifierAdvice(ModifierTier.RECOMMENDED, "Manageable HP reduction");
+            int score = nextTier == 1 ? 86 : 80;
+            return new ModifierAdvice("Frailty " + roman(nextTier), ModifierTier.RECOMMENDED, score, "Manageable HP loss");
         }
         if (lower.contains("myopia"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.myopia + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.myopia + 1);
             if (nextTier >= 3)
             {
-                return new ModifierAdvice(ModifierTier.SITUATIONAL, "-6 range (watch tile B)");
+                return new ModifierAdvice("Myopia III", ModifierTier.SITUATIONAL, 60, "-6 range (watch tile B)");
             }
-            return new ModifierAdvice(ModifierTier.RECOMMENDED, "Safe on NW pillar");
+            int score = nextTier == 1 ? 96 : 92;
+            return new ModifierAdvice("Myopia " + roman(nextTier), ModifierTier.RECOMMENDED, score, "Safe on NW pillar");
         }
         if (lower.contains("relentless"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.relentless + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.relentless + 1);
             if (nextTier <= 1)
             {
-                return new ModifierAdvice(ModifierTier.RECOMMENDED, "Free if prayed");
+                return new ModifierAdvice("Relentless I", ModifierTier.RECOMMENDED, 88, "Free if prayed");
             }
-            return new ModifierAdvice(ModifierTier.SITUATIONAL, "Punishes missed flicks");
+            int score = nextTier == 2 ? 58 : 50;
+            return new ModifierAdvice("Relentless " + roman(nextTier), ModifierTier.SITUATIONAL, score, "Punishes missed flicks");
         }
         if (lower.contains("mantimayhem"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.mantimayhem + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.mantimayhem + 1);
             if (nextTier >= 3)
             {
-                return new ModifierAdvice(ModifierTier.AVOID, "Randomizes Manticore orbs");
+                return new ModifierAdvice("Mantimayhem III", ModifierTier.AVOID, 10, "Randomizes Manti orbs");
             }
             if (nextTier == 2)
             {
                 return hasVenomImmunityOrCure
-                        ? new ModifierAdvice(ModifierTier.RECOMMENDED, "Serp/Nox blocks venom")
-                        : new ModifierAdvice(ModifierTier.SITUATIONAL, "Venoms on mistake");
+                        ? new ModifierAdvice("Mantimayhem II", ModifierTier.RECOMMENDED, 78, "Serp/Nox blocks venom")
+                        : new ModifierAdvice("Mantimayhem II", ModifierTier.SITUATIONAL, 44, "Venoms on mistake");
             }
-            return new ModifierAdvice(ModifierTier.RECOMMENDED, "Double orbs, same flick");
+            return new ModifierAdvice("Mantimayhem I", ModifierTier.RECOMMENDED, 82, "Double orbs, same flick");
         }
         if (lower.contains("doom"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.doom + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.doom + 1);
             if (nextTier >= 3)
             {
-                return new ModifierAdvice(ModifierTier.AVOID, "5 hits = instant death");
+                return new ModifierAdvice("Doom III", ModifierTier.AVOID, 2, "5 hits = instant death");
             }
             if (nextTier == 2)
             {
                 return state.volatility > 0
-                        ? new ModifierAdvice(ModifierTier.AVOID, "Risky with Volatility")
-                        : new ModifierAdvice(ModifierTier.SITUATIONAL, "10-stack cap");
+                        ? new ModifierAdvice("Doom II", ModifierTier.AVOID, 20, "Risky with Volatility")
+                        : new ModifierAdvice("Doom II", ModifierTier.SITUATIONAL, 40, "10-stack cap");
             }
             return state.volatility > 0
-                    ? new ModifierAdvice(ModifierTier.SITUATIONAL, "Watch Volatility blasts")
-                    : new ModifierAdvice(ModifierTier.RECOMMENDED, "15-stack cap");
+                    ? new ModifierAdvice("Doom I", ModifierTier.SITUATIONAL, 42, "Watch Volatility blasts")
+                    : new ModifierAdvice("Doom I", ModifierTier.RECOMMENDED, 75, "15-stack cap");
         }
         if (lower.contains("volatility"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.volatility + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.volatility + 1);
             if (state.doom > 0 && nextTier <= 2)
             {
-                return new ModifierAdvice(ModifierTier.AVOID, "Adds Doom stacks");
+                return new ModifierAdvice("Volatility " + roman(nextTier), ModifierTier.AVOID, 22, "Adds Doom stacks");
             }
             if (nextTier >= 3 && state.reentry < 2)
             {
-                return new ModifierAdvice(ModifierTier.RECOMMENDED, "Temp sand only");
+                return new ModifierAdvice("Volatility III", ModifierTier.RECOMMENDED, 72, "Temp sand only");
             }
-            return new ModifierAdvice(ModifierTier.SITUATIONAL, "Step back on NPC death");
+            int score = nextTier == 1 ? 52 : 38;
+            return new ModifierAdvice("Volatility " + roman(nextTier), ModifierTier.SITUATIONAL, score, "Step back on NPC death");
         }
         if (lower.contains("solarflare"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.solarflare + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.solarflare + 1);
             if (nextTier >= 3)
             {
-                return new ModifierAdvice(ModifierTier.AVOID, "Fast orb disables prayer");
+                return new ModifierAdvice("Solarflare III", ModifierTier.AVOID, 14, "Fast orb disables pray");
             }
-            return new ModifierAdvice(ModifierTier.SITUATIONAL, "Watch corner orb path");
+            int score = nextTier == 1 ? 55 : 45;
+            return new ModifierAdvice("Solarflare " + roman(nextTier), ModifierTier.SITUATIONAL, score, "Watch corner orb path");
         }
         if (lower.contains("reentry"))
         {
-            int nextTier = offeredTier > 0 ? offeredTier : state.reentry + 1;
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.reentry + 1);
             if (nextTier >= 2)
             {
-                return new ModifierAdvice(ModifierTier.AVOID, "Permanent molten sand");
+                return new ModifierAdvice("Reentry " + roman(nextTier), ModifierTier.AVOID, 16, "Permanent molten sand");
             }
-            return new ModifierAdvice(ModifierTier.SITUATIONAL, "Temp Javelin sand");
+            return new ModifierAdvice("Reentry I", ModifierTier.SITUATIONAL, 48, "Temp Javelin sand");
         }
         if (lower.contains("toxicity"))
         {
-            return new ModifierAdvice(ModifierTier.SITUATIONAL, "Minor drain over time");
+            int nextTier = clampTier(offeredTier > 0 ? offeredTier : state.toxicity + 1);
+            return new ModifierAdvice("Toxicity " + roman(nextTier), ModifierTier.SITUATIONAL, 32, "Minor drain over time");
         }
 
-        return new ModifierAdvice(ModifierTier.SITUATIONAL, "Evaluate vs alternatives");
+        return new ModifierAdvice("Unknown", ModifierTier.SITUATIONAL, 30, "Evaluate vs alternatives");
+    }
+
+    /**
+     * Ranks offered modifier cards from best (#1) to worst (#N) by priorityScore,
+     * breaking ties by slot index ascending.
+     */
+    public static List<RankedOffer> rankOffers(
+            List<String> offerTexts,
+            FortisModifierState current,
+            boolean hasVenomImmunityOrCure)
+    {
+        if (offerTexts == null || offerTexts.isEmpty())
+        {
+            return new ArrayList<>();
+        }
+
+        List<RankedOffer> unsorted = new ArrayList<>();
+        for (int i = 0; i < offerTexts.size(); i++)
+        {
+            String text = offerTexts.get(i);
+            if (text == null || text.trim().isEmpty())
+            {
+                continue;
+            }
+            ModifierAdvice advice = rateModifierOffer(text, current, hasVenomImmunityOrCure);
+            unsorted.add(new RankedOffer(i, slotLabelForIndex(i), 0, advice));
+        }
+
+        unsorted.sort(Comparator
+                .comparingInt((RankedOffer o) -> o.getAdvice().getPriorityScore()).reversed()
+                .thenComparingInt(RankedOffer::getSlotIndex));
+
+        List<RankedOffer> ranked = new ArrayList<>(unsorted.size());
+        for (int i = 0; i < unsorted.size(); i++)
+        {
+            RankedOffer raw = unsorted.get(i);
+            ranked.add(new RankedOffer(raw.getSlotIndex(), raw.getSlotLabel(), i + 1, raw.getAdvice()));
+        }
+        return ranked;
+    }
+
+    private static String slotLabelForIndex(int slotIndex)
+    {
+        switch (slotIndex)
+        {
+            case 0:
+                return "Left";
+            case 1:
+                return "Mid";
+            case 2:
+                return "Right";
+            default:
+                return "#" + (slotIndex + 1);
+        }
+    }
+
+    private static int clampTier(int tier)
+    {
+        return Math.min(3, Math.max(1, tier));
     }
 
     static int parseOfferedTier(String lower)

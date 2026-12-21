@@ -2,6 +2,9 @@ package net.runelite.client.plugins.microbot.fortiscolosseum;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.List;
+
 import static org.junit.Assert.assertEquals;
 
 public class FortisModifierStateTest
@@ -60,5 +63,58 @@ public class FortisModifierStateTest
                 FortisModifierState.ModifierTier.AVOID,
                 FortisModifierState.rateModifierOffer("Volatility (I)", withDoom, true).getTier()
         );
+    }
+
+    @Test
+    public void testWave1RankingAndDisplayNames()
+    {
+        List<FortisModifierState.RankedOffer> ranked = FortisModifierState.rankOffers(
+                Arrays.asList("Blasphemy", "Relentless", "Frailty"),
+                FortisModifierState.EMPTY,
+                true
+        );
+
+        assertEquals(3, ranked.size());
+
+        assertEquals(1, ranked.get(0).getRank());
+        assertEquals(0, ranked.get(0).getSlotIndex());
+        assertEquals("Left", ranked.get(0).getSlotLabel());
+        assertEquals("Blasphemy I", ranked.get(0).getAdvice().getDisplayName());
+
+        assertEquals(2, ranked.get(1).getRank());
+        assertEquals(1, ranked.get(1).getSlotIndex());
+        assertEquals("Mid", ranked.get(1).getSlotLabel());
+        assertEquals("Relentless I", ranked.get(1).getAdvice().getDisplayName());
+
+        assertEquals(3, ranked.get(2).getRank());
+        assertEquals(2, ranked.get(2).getSlotIndex());
+        assertEquals("Right", ranked.get(2).getSlotLabel());
+        assertEquals("Frailty I", ranked.get(2).getAdvice().getDisplayName());
+
+        assertEquals(
+                "Mantimayhem II",
+                FortisModifierState.rateModifierOffer("Mantimayhem (II)", FortisModifierState.EMPTY, true).getDisplayName()
+        );
+    }
+
+    @Test
+    public void testRankingWithAvoidOffersPutsRecommendedFirst()
+    {
+        List<FortisModifierState.RankedOffer> ranked = FortisModifierState.rankOffers(
+                Arrays.asList("Bees!", "Frailty (III)", "Myopia (I)"),
+                FortisModifierState.EMPTY,
+                false
+        );
+
+        assertEquals(3, ranked.size());
+        assertEquals("Myopia I", ranked.get(0).getAdvice().getDisplayName());
+        assertEquals(1, ranked.get(0).getRank());
+        assertEquals("Right", ranked.get(0).getSlotLabel());
+
+        assertEquals("Frailty III", ranked.get(1).getAdvice().getDisplayName());
+        assertEquals(2, ranked.get(1).getRank());
+
+        assertEquals("Bees!", ranked.get(2).getAdvice().getDisplayName());
+        assertEquals(3, ranked.get(2).getRank());
     }
 }

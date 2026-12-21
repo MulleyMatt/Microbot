@@ -5,6 +5,8 @@ import net.runelite.api.Prayer;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumConfig;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumPlugin;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisModifierState;
+import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSolHereditHandler;
+import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSolHereditSolver;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisWaveHandler;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
@@ -55,6 +57,10 @@ public class FortisFlashOverlay extends Overlay
         }
 
         FortisWaveHandler.WaveStateSnapshot snap = plugin.getWaveSnapshot();
+        if (snap.isIntermissionOpen() || snap.isBlockingUiOpen())
+        {
+            return null;
+        }
         Color baseColor = null;
         String bannerText = null;
 
@@ -63,6 +69,66 @@ public class FortisFlashOverlay extends Overlay
         {
             baseColor = new Color(220, 30, 220);
             bannerText = "CRITICAL DOOM STACKS (" + mods.getDoomStacks() + "/" + mods.getMaxDoomStacks() + ")!";
+        }
+        else if (snap.getWaveNumber() >= 12 || snap.isSolPresent())
+        {
+            FortisSolHereditHandler.SolStateSnapshot solSnap = plugin.getSolSnapshot();
+            boolean hasActiveOverhead = client.isPrayerActive(Prayer.PROTECT_FROM_MELEE)
+                    || client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC)
+                    || client.isPrayerActive(Prayer.PROTECT_FROM_MISSILES);
+            if (solSnap.isPlayerInLaserDanger())
+            {
+                baseColor = new Color(255, 35, 180);
+                bannerText = "LIGHT BEAM - MOVE NOW!";
+            }
+            else if (solSnap.isGrappleActive() && solSnap.getGrappleTarget() != null)
+            {
+                String slotName = solSnap.getGrappleTarget().getDisplayName().toUpperCase();
+                if (solSnap.isGrapplePerfectParryTick())
+                {
+                    baseColor = new Color(40, 230, 100);
+                    bannerText = "PERFECT PARRY " + slotName + " NOW!";
+                }
+                else
+                {
+                    baseColor = new Color(255, 85, 25);
+                    bannerText = "GRAPPLE: CLICK " + slotName + " (" + solSnap.getGrappleTicksRemaining() + "t)!";
+                }
+            }
+            else if (solSnap.isPlayerInVolatilityDanger())
+            {
+                baseColor = new Color(255, 200, 30);
+                bannerText = "VOLATILITY BLAST - STEP BACK!";
+            }
+            else if (solSnap.isPlayerInAoEDanger() || solSnap.isPlayerInSandDanger())
+            {
+                baseColor = new Color(255, 80, 20);
+                String label;
+                if (solSnap.isPlayerInAoEDanger()
+                        && solSnap.getActiveTelegraph() != FortisSolHereditSolver.SolRegularAttack.NONE)
+                {
+                    label = solSnap.getActiveTelegraph().getLabel().toUpperCase();
+                }
+                else if (solSnap.isPlayerInSandDanger())
+                {
+                    label = "MOLTEN SAND";
+                }
+                else
+                {
+                    label = "HAZARD";
+                }
+                bannerText = "DODGE " + label + " - MOVE NOW!";
+            }
+            else if (solSnap.isWantProtectMeleeNow() && !client.isPrayerActive(Prayer.PROTECT_FROM_MELEE))
+            {
+                baseColor = new Color(255, 45, 45);
+                bannerText = "PARRY MELEE NOW!";
+            }
+            else if (solSnap.getTripleParry().isActive() && solSnap.isWantOverheadsOff() && hasActiveOverhead)
+            {
+                baseColor = new Color(255, 45, 45);
+                bannerText = "DROP OVERHEAD NOW!";
+            }
         }
         else if (snap.isPlayerInHazardDanger())
         {

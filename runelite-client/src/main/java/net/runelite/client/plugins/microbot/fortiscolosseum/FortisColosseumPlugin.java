@@ -4,6 +4,7 @@ import com.google.inject.Provides;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GameState;
@@ -12,8 +13,6 @@ import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
-import net.runelite.api.MenuAction;
-import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.Prayer;
@@ -26,11 +25,13 @@ import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GrandExchangeSearched;
+import net.runelite.api.events.GraphicsObjectCreated;
 import net.runelite.api.events.GroundObjectDespawned;
 import net.runelite.api.events.GroundObjectSpawned;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.OverheadTextChanged;
 import net.runelite.api.events.PostMenuSort;
 import net.runelite.api.events.ScriptCallbackEvent;
 import net.runelite.api.events.ScriptPostFired;
@@ -45,6 +46,7 @@ import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.fortiscolosseum.overlays.FortisFlashOverlay;
@@ -53,20 +55,20 @@ import net.runelite.client.plugins.microbot.fortiscolosseum.overlays.FortisPraye
 import net.runelite.client.plugins.microbot.fortiscolosseum.overlays.FortisSceneOverlay;
 import net.runelite.client.plugins.microbot.fortiscolosseum.overlays.FortisWidgetOverlay;
 import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
+import net.runelite.client.plugins.microbot.helpercommon.HelperConsumableManager;
+import net.runelite.client.plugins.microbot.helpercommon.HelperGearSwitcher;
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
+import net.runelite.client.plugins.microbot.helpercommon.HelperMicroAssistDispatcher;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
-import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
-import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.sound.Rs2SoundAlert;
 import net.runelite.client.ui.overlay.OverlayManager;
-import net.runelite.client.util.Text;
 
 import javax.inject.Inject;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -127,16 +129,29 @@ public class FortisColosseumPlugin extends Plugin
     private FortisFlashOverlay flashOverlay;
 
     private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final HelperPrayerDebouncer humanizedPrayerDebounceGate = new HelperPrayerDebouncer();
     private final HelperClientInvoker clientInvoker = new HelperClientInvoker();
     private final FortisFremennikGearSwitcher gearSwitcher = new FortisFremennikGearSwitcher();
+    private final HelperConsumableManager consumableManager = new HelperConsumableManager();
+    private final FortisHumanizer fortisHumanizer = new FortisHumanizer();
+    private final HelperMicroAssistDispatcher assistDispatcher = new HelperMicroAssistDispatcher("fortis-colosseum");
     private final FortisWaveHandler waveHandler = new FortisWaveHandler();
+    private final FortisSolHereditHandler solHereditHandler = new FortisSolHereditHandler();
 
     private Predicate<Rs2Thrall> thrallRuneChecker = Rs2Magic::hasRequiredRunes;
 
     private int totalTicks = 0;
     private int lastThrallAttemptTick = -THRALL_RECAST_DEBOUNCE_TICKS;
     private int lastSoundAlertTick = -SOUND_ALERT_COOLDOWN_TICKS;
-    private boolean insideColosseum = false;
+    private volatile boolean insideColosseum = false;
+    private volatile boolean blockingUiOpenSnapshot = false;
+    private volatile boolean wave12ActiveSnapshot = false;
+    private volatile boolean solPresentAliveSnapshot = false;
+    private volatile boolean solGrapplePendingSnapshot = false;
+    private volatile boolean combatActiveSnapshot = false;
+    private volatile boolean waveStartingSnapshot = false;
+    private volatile boolean waveClearedSnapshot = false;
+    private boolean prevWaveClearedForHumanizer = false;
 
     // Client-thread cached equipment/inventory state (safe for overlay reads)
     @Getter
@@ -152,11 +167,20 @@ public class FortisColosseumPlugin extends Plugin
     @Getter
     private volatile boolean gearSwitchBlockedWarning = false;
     @Getter
+    private volatile int highlightConsumableSlot = -1;
+    @Getter
     private volatile List<FortisSupplyCalculator.SupplyStatus> cachedSupplyStatuses = Collections.emptyList();
 
     private volatile List<FortisFremennikGearSwitcher.InventoryItemSnapshot> cachedInventorySnapshot = Collections.emptyList();
+    private volatile List<HelperGearSwitcher.InventoryItemSnapshot> cachedHelperInventorySnapshot = Collections.emptyList();
     private volatile int cachedEmptyInventorySlots = 0;
     private volatile Set<Integer> cachedHighlightInventorySlots = Collections.emptySet();
+
+    public FortisColosseumPlugin()
+    {
+        // Gate only: never invoke Rs2Prayer.toggle directly from the humanized debounce tracker
+        humanizedPrayerDebounceGate.setToggleActionForTest(p -> {});
+    }
 
     @Provides
     FortisColosseumConfig provideConfig(ConfigManager configManager)
@@ -170,6 +194,11 @@ public class FortisColosseumPlugin extends Plugin
         return prayerDebouncer;
     }
 
+    HelperPrayerDebouncer getHumanizedPrayerDebounceGate()
+    {
+        return humanizedPrayerDebounceGate;
+    }
+
     HelperClientInvoker getClientInvoker()
     {
         return clientInvoker;
@@ -180,9 +209,51 @@ public class FortisColosseumPlugin extends Plugin
         return gearSwitcher;
     }
 
+    HelperConsumableManager getConsumableManager()
+    {
+        return consumableManager;
+    }
+
+    FortisHumanizer getFortisHumanizer()
+    {
+        return fortisHumanizer;
+    }
+
+    HelperMicroAssistDispatcher getAssistDispatcher()
+    {
+        return assistDispatcher;
+    }
+
     FortisWaveHandler getWaveHandler()
     {
         return waveHandler;
+    }
+
+    FortisSolHereditHandler getSolHereditHandler()
+    {
+        return solHereditHandler;
+    }
+
+    public FortisSolHereditHandler.SolStateSnapshot getSolSnapshot()
+    {
+        return solHereditHandler.getSnapshot();
+    }
+
+    public String getHumanizerStatusText()
+    {
+        HelperHumanizationProfile profile = effectiveProfile();
+        if (!profile.isEnabled())
+        {
+            return "Off (Instant)";
+        }
+        return String.format(Locale.US, "%s (%.2fx)", profile.getDisplayName(), fortisHumanizer.getCombinedSpeedMultiplier(profile));
+    }
+
+    private HelperHumanizationProfile effectiveProfile()
+    {
+        return config != null && config.humanizationProfile() != null
+                ? config.humanizationProfile()
+                : HelperHumanizationProfile.BALANCED;
     }
 
     void setThrallRuneCheckerForTest(Predicate<Rs2Thrall> checker)
@@ -211,7 +282,7 @@ public class FortisColosseumPlugin extends Plugin
     public int getEffectiveWeaponRange()
     {
         FortisWaveHandler.WaveStateSnapshot snap = waveHandler.getSnapshot();
-        int baseRange = estimateBaseWeaponRange(equippedWeaponId, equippedWeaponName);
+        int baseRange = FortisCombatAssistHelper.estimateBaseWeaponRange(equippedWeaponId, equippedWeaponName);
         return FortisColosseumArenaSolver.computeEffectiveAttackRange(baseRange, snap.getModifiers().getMyopia());
     }
 
@@ -270,6 +341,8 @@ public class FortisColosseumPlugin extends Plugin
             });
         }
 
+        assistDispatcher.shutdown();
+        fortisHumanizer.resetSession();
         resetState();
     }
 
@@ -279,11 +352,44 @@ public class FortisColosseumPlugin extends Plugin
         lastThrallAttemptTick = -THRALL_RECAST_DEBOUNCE_TICKS;
         lastSoundAlertTick = -SOUND_ALERT_COOLDOWN_TICKS;
         insideColosseum = false;
+        blockingUiOpenSnapshot = false;
+        wave12ActiveSnapshot = false;
+        solPresentAliveSnapshot = false;
+        solGrapplePendingSnapshot = false;
+        combatActiveSnapshot = false;
+        waveStartingSnapshot = false;
+        waveClearedSnapshot = false;
+        prevWaveClearedForHumanizer = false;
         gearSwitchBlockedWarning = false;
+        highlightConsumableSlot = -1;
         cachedHighlightInventorySlots = Collections.emptySet();
         prayerDebouncer.reset();
+        humanizedPrayerDebounceGate.reset();
         gearSwitcher.reset();
+        consumableManager.reset();
+        fortisHumanizer.resetSession();
+        assistDispatcher.cancelAllPending();
+        assistDispatcher.clearWidgetBoundsCache();
+        assistDispatcher.resetClickHistory();
         waveHandler.reset();
+        solHereditHandler.reset();
+    }
+
+    @Subscribe
+    public void onConfigChanged(ConfigChanged event)
+    {
+        if (event == null || !"fortiscolosseum".equals(event.getGroup()))
+        {
+            return;
+        }
+        assistDispatcher.cancelAllPending();
+        humanizedPrayerDebounceGate.reset();
+        fortisHumanizer.invalidateThresholdCache();
+        if (effectiveProfile() == HelperHumanizationProfile.OFF)
+        {
+            fortisHumanizer.getCore().resetAttentionForOff();
+            fortisHumanizer.getCore().resetPeriodPerformanceForOff();
+        }
     }
 
     @Subscribe
@@ -304,8 +410,48 @@ public class FortisColosseumPlugin extends Plugin
         {
             return;
         }
+        ChatMessageType type = event.getType();
+        if (type == ChatMessageType.DIALOG)
+        {
+            if (solHereditHandler.onChatMessage(event.getMessage()))
+            {
+                solGrapplePendingSnapshot = false;
+                assistDispatcher.cancelEquipmentPending();
+            }
+            return;
+        }
+        if (type != null
+                && type != ChatMessageType.GAMEMESSAGE
+                && type != ChatMessageType.SPAM)
+        {
+            return;
+        }
         int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
         waveHandler.onChatMessage(event.getMessage(), tick);
+        if (solHereditHandler.onChatMessage(event.getMessage()))
+        {
+            solGrapplePendingSnapshot = false;
+            assistDispatcher.cancelEquipmentPending();
+        }
+    }
+
+    @Subscribe
+    public void onOverheadTextChanged(OverheadTextChanged event)
+    {
+        if (insideColosseum)
+        {
+            solHereditHandler.onOverheadTextChanged(event.getActor(), event.getOverheadText());
+        }
+    }
+
+    @Subscribe
+    public void onGraphicsObjectCreated(GraphicsObjectCreated event)
+    {
+        if (insideColosseum && event.getGraphicsObject() != null)
+        {
+            int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+            solHereditHandler.onGraphicsObjectCreated(client, event.getGraphicsObject(), tick);
+        }
     }
 
     @Subscribe
@@ -316,13 +462,29 @@ public class FortisColosseumPlugin extends Plugin
             return;
         }
         int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
-        waveHandler.onAnimationChanged(client, (NPC) event.getActor(), tick, waveHandler.getSnapshot().getModifiers());
+        NPC npc = (NPC) event.getActor();
+        waveHandler.onAnimationChanged(client, npc, tick, waveHandler.getSnapshot().getModifiers());
+        solHereditHandler.onAnimationChanged(npc);
+        if (npc.getId() == FortisColosseumConstants.NPC_SOL_HEREDIT
+                && npc.getAnimation() == FortisColosseumConstants.ANIM_SOL_DEATH)
+        {
+            solPresentAliveSnapshot = false;
+            solGrapplePendingSnapshot = false;
+            assistDispatcher.cancelEquipmentPending();
+        }
     }
 
     @Subscribe
     public void onNpcDespawned(NpcDespawned event)
     {
         waveHandler.onNpcDespawned(event.getNpc());
+        solHereditHandler.onNpcDespawned(event.getNpc());
+        if (event.getNpc() != null && event.getNpc().getId() == FortisColosseumConstants.NPC_SOL_HEREDIT)
+        {
+            solPresentAliveSnapshot = false;
+            solGrapplePendingSnapshot = false;
+            assistDispatcher.cancelEquipmentPending();
+        }
     }
 
     @Subscribe
@@ -331,6 +493,7 @@ public class FortisColosseumPlugin extends Plugin
         if (insideColosseum)
         {
             waveHandler.onGameObjectSpawned(client, event.getGameObject());
+            solHereditHandler.onGameObjectSpawned(client, event.getGameObject());
         }
     }
 
@@ -340,6 +503,7 @@ public class FortisColosseumPlugin extends Plugin
         if (insideColosseum)
         {
             waveHandler.onGameObjectDespawned(client, event.getGameObject());
+            solHereditHandler.onGameObjectDespawned(client, event.getGameObject());
         }
     }
 
@@ -484,21 +648,74 @@ public class FortisColosseumPlugin extends Plugin
             return;
         }
 
+        boolean wasInside = insideColosseum;
         insideColosseum = true;
+        HelperHumanizationProfile profile = effectiveProfile();
+        if (!wasInside)
+        {
+            Player local = client.getLocalPlayer();
+            fortisHumanizer.ensurePersonalityForAccount(local != null ? local.getName() : null);
+            fortisHumanizer.onRunStart(profile);
+        }
+        fortisHumanizer.onActivityTick(totalTicks, profile);
+        assistDispatcher.refreshWidgetBoundsCache(client, FortisCombatAssistHelper.ALL_CACHE_WIDGET_IDS);
         refreshCachedEquipmentAndInventory();
         FortisModifierState modifiers = FortisModifierState.readFrom(client);
         FortisWaveHandler.WaveStateSnapshot snap = waveHandler.onGameTick(client, tick, config, modifiers);
 
-        if (snap.getWaveNumber() >= 12 || snap.isSolPresent())
+        blockingUiOpenSnapshot = snap.isIntermissionOpen() || snap.isBlockingUiOpen();
+        wave12ActiveSnapshot = snap.getWaveNumber() >= 12 || snap.isSolPresent();
+        combatActiveSnapshot = snap.isCombatActive();
+        waveStartingSnapshot = snap.isWaveStarting();
+        waveClearedSnapshot = waveHandler.isWaveCleared();
+
+        if (waveClearedSnapshot && !prevWaveClearedForHumanizer)
         {
-            // Phase 2 will handle Wave 12 Sol Heredit mechanics; keep Waves 1-11 assists off on Wave 12
-            cachedHighlightInventorySlots = Collections.emptySet();
+            fortisHumanizer.onWaveCompleted();
+        }
+        prevWaveClearedForHumanizer = waveClearedSnapshot;
+
+        if (blockingUiOpenSnapshot)
+        {
+            assistDispatcher.cancelAllPending();
+        }
+
+        boolean consumed = handleConsumables(snap, tick);
+
+        if (wave12ActiveSnapshot)
+        {
+            FortisSolHereditHandler.SolStateSnapshot solSnap = solHereditHandler.onGameTick(
+                    client, tick, config, snap, equippedWeaponId, equippedWeaponName);
+            solPresentAliveSnapshot = solSnap.isSolPresent() && !solSnap.isSolDead();
+            solGrapplePendingSnapshot = solSnap.isGrappleActive();
+            cachedHighlightInventorySlots = solHereditHandler.processAssists(
+                    client,
+                    clientThread,
+                    config,
+                    snap,
+                    prayerDebouncer,
+                    humanizedPrayerDebounceGate,
+                    clientInvoker,
+                    fortisHumanizer,
+                    assistDispatcher,
+                    profile,
+                    cachedInventorySnapshot,
+                    equippedWeaponId,
+                    equippedWeaponName,
+                    tick,
+                    () -> insideColosseum && !blockingUiOpenSnapshot && wave12ActiveSnapshot && solPresentAliveSnapshot,
+                    () -> insideColosseum && !blockingUiOpenSnapshot && wave12ActiveSnapshot
+                            && solPresentAliveSnapshot && solGrapplePendingSnapshot
+            );
+            gearSwitchBlockedWarning = false;
             return;
         }
+        solPresentAliveSnapshot = false;
+        solGrapplePendingSnapshot = false;
 
         handleWavePrayers(snap, tick);
         boolean switchedGear = handleFremennikGearSwitch(snap, tick);
-        if (!switchedGear)
+        if (!consumed && !switchedGear)
         {
             handleAutoThrall(snap, tick);
         }
@@ -511,10 +728,51 @@ public class FortisColosseumPlugin extends Plugin
         {
             return;
         }
-
-        if (config.autoDisablePrayersBetweenWaves() && !snap.isCombatActive() && waveHandler.isWaveCleared() && !snap.isIntermissionOpen())
+        if (snap.isIntermissionOpen() || snap.isBlockingUiOpen())
         {
-            prayerDebouncer.disableActivePrayers(client, tick);
+            return;
+        }
+
+        HelperHumanizationProfile profile = effectiveProfile();
+
+        if (!snap.isCombatActive() && !snap.isWaveStarting())
+        {
+            if (config.autoDisablePrayersBetweenWaves() && waveHandler.shouldDisablePrayersBetweenWaves(tick))
+            {
+                if (!FortisCombatAssistHelper.hasAnyActivePrayer(client))
+                {
+                    waveHandler.markBetweenWaveDisableComplete();
+                }
+                else if (!profile.isEnabled())
+                {
+                    prayerDebouncer.disableActivePrayers(client, tick);
+                }
+                else
+                {
+                    int cumulativeDelayMs = 0;
+                    int idx = 0;
+                    for (Rs2PrayerEnum prayer : Rs2PrayerEnum.values())
+                    {
+                        if (HelperPrayerDebouncer.isPrayerActive(client, prayer)
+                                && humanizedPrayerDebounceGate.tryToggle(prayer, false, true, tick))
+                        {
+                            cumulativeDelayMs += fortisHumanizer.samplePostWaveDisableStaggerMs(profile, idx++);
+                            assistDispatcher.schedulePostKillPrayerDisable(
+                                    client,
+                                    clientThread,
+                                    fortisHumanizer.getCore(),
+                                    profile,
+                                    prayer,
+                                    cumulativeDelayMs,
+                                    () -> insideColosseum
+                                            && !blockingUiOpenSnapshot
+                                            && !combatActiveSnapshot
+                                            && !waveStartingSnapshot
+                            );
+                        }
+                    }
+                }
+            }
             return;
         }
 
@@ -524,34 +782,123 @@ public class FortisColosseumPlugin extends Plugin
         }
 
         Prayer targetOverhead = snap.getRequiredOverhead();
-        boolean allowOverhead = snap.isCombatActive()
-                ? config.autoSwitchOverheadPrayers()
-                : config.autoPreWavePrayer();
+        boolean allowOverhead = snap.isPreWaveOverheadFallback()
+                ? config.autoPreWavePrayer()
+                : config.autoSwitchOverheadPrayers();
 
         if (allowOverhead && targetOverhead != null)
         {
-            Rs2PrayerEnum rs2Overhead = toRs2PrayerEnum(targetOverhead);
+            Rs2PrayerEnum rs2Overhead = FortisCombatAssistHelper.toRs2PrayerEnum(targetOverhead);
             if (rs2Overhead != null && client.getRealSkillLevel(Skill.PRAYER) >= rs2Overhead.getLevel())
             {
                 boolean active = HelperPrayerDebouncer.isPrayerActive(client, targetOverhead, rs2Overhead);
-                prayerDebouncer.tryToggle(rs2Overhead, true, active, tick);
+                if (!profile.isEnabled())
+                {
+                    prayerDebouncer.tryToggle(rs2Overhead, true, active, tick);
+                }
+                else
+                {
+                    assistDispatcher.cancelPendingOverheadIfDifferent(rs2Overhead);
+                    if (!active && humanizedPrayerDebounceGate.tryToggle(rs2Overhead, true, false, tick))
+                    {
+                        int maxSafeDelayMs;
+                        if (snap.getAnsweringThreat() != null
+                                && snap.getUpcomingThreat() != null
+                                && (snap.getUpcomingThreat().getDueTick() - tick) <= 1)
+                        {
+                            maxSafeDelayMs = 85;
+                        }
+                        else if (snap.getAnsweringThreat() != null)
+                        {
+                            maxSafeDelayMs = 120;
+                        }
+                        else
+                        {
+                            maxSafeDelayMs = 180;
+                        }
+                        int delayMs = fortisHumanizer.sampleOverheadDelayMs(profile, maxSafeDelayMs);
+                        assistDispatcher.schedulePrayerToggle(
+                                client,
+                                clientThread,
+                                fortisHumanizer.getCore(),
+                                profile,
+                                true,
+                                rs2Overhead,
+                                true,
+                                false,
+                                delayMs,
+                                () -> insideColosseum
+                                        && !blockingUiOpenSnapshot
+                                        && !wave12ActiveSnapshot
+                                        && (combatActiveSnapshot || waveStartingSnapshot)
+                        );
+                    }
+                }
             }
         }
 
         if (config.autoOffensivePrayer() && snap.isCombatActive())
         {
-            Rs2PrayerEnum offensive = resolveBestOffensivePrayer(equippedWeaponId, equippedWeaponName);
+            Rs2PrayerEnum offensive = FortisCombatAssistHelper.resolveBestOffensivePrayer(equippedWeaponId, equippedWeaponName);
             if (offensive != null && client.getRealSkillLevel(Skill.PRAYER) >= offensive.getLevel())
             {
                 boolean active = HelperPrayerDebouncer.isPrayerActive(client, offensive);
-                prayerDebouncer.tryToggle(offensive, true, active, tick);
+                if (!profile.isEnabled())
+                {
+                    prayerDebouncer.tryToggle(offensive, true, active, tick);
+                }
+                else if (!active && humanizedPrayerDebounceGate.tryToggle(offensive, true, false, tick))
+                {
+                    int delayMs = fortisHumanizer.sampleOffensiveDelayMs(profile);
+                    assistDispatcher.schedulePrayerToggle(
+                            client,
+                            clientThread,
+                            fortisHumanizer.getCore(),
+                            profile,
+                            false,
+                            offensive,
+                            true,
+                            false,
+                            delayMs,
+                            () -> insideColosseum
+                                    && !blockingUiOpenSnapshot
+                                    && !wave12ActiveSnapshot
+                                    && combatActiveSnapshot
+                    );
+                }
             }
         }
     }
 
+    private boolean handleConsumables(FortisWaveHandler.WaveStateSnapshot snap, int tick)
+    {
+        FortisCombatAssistHelper.ConsumableTickResult result = FortisCombatAssistHelper.processConsumables(
+                client,
+                clientThread,
+                config,
+                consumableManager,
+                fortisHumanizer,
+                clientInvoker,
+                assistDispatcher,
+                cachedHelperInventorySnapshot,
+                snap,
+                tick,
+                effectiveProfile(),
+                () -> insideColosseum && !blockingUiOpenSnapshot
+        );
+        highlightConsumableSlot = result.getHighlightSlot();
+        return result.isConsumed();
+    }
+
     private boolean handleFremennikGearSwitch(FortisWaveHandler.WaveStateSnapshot snap, int tick)
     {
-        FortisFremennikGearSwitcher.FremStyle targetStyle = resolveTargetFremStyle(snap);
+        if (snap.isIntermissionOpen() || snap.isBlockingUiOpen() || !snap.isCombatActive())
+        {
+            cachedHighlightInventorySlots = Collections.emptySet();
+            gearSwitchBlockedWarning = false;
+            return false;
+        }
+        FortisFremennikGearSwitcher.FremStyle targetStyle = resolveTargetFremStyle(snap, tick);
         if (targetStyle == null)
         {
             cachedHighlightInventorySlots = Collections.emptySet();
@@ -582,17 +929,51 @@ public class FortisColosseumPlugin extends Plugin
             return false;
         }
 
-        return gearSwitcher.tryDispatch(targetStyle, plan, tick, action -> clientInvoker.invokeInventoryAction(
+        HelperHumanizationProfile profile = effectiveProfile();
+        if (!profile.isEnabled())
+        {
+            return gearSwitcher.tryDispatch(targetStyle, plan, tick, action -> clientInvoker.invokeInventoryAction(
+                    client,
+                    action.getSlot(),
+                    action.getItemId(),
+                    action.getOption(),
+                    action.getItemName(),
+                    action.getIdentifier()
+            ));
+        }
+
+        if (!gearSwitcher.canAttemptSwitch(targetStyle, tick))
+        {
+            return false;
+        }
+        List<HelperGearSwitcher.EquipAction> helperActions = new ArrayList<>(plan.getActions().size());
+        for (FortisFremennikGearSwitcher.EquipAction action : plan.getActions())
+        {
+            helperActions.add(new HelperGearSwitcher.EquipAction(
+                    action.getSlot(),
+                    action.getItemId(),
+                    action.getItemName(),
+                    action.getOption(),
+                    action.getIdentifier()
+            ));
+        }
+        gearSwitcher.markDispatched(targetStyle, tick);
+        assistDispatcher.scheduleGearSwitch(
                 client,
-                action.getSlot(),
-                action.getItemId(),
-                action.getOption(),
-                action.getItemName(),
-                action.getIdentifier()
-        ));
+                clientThread,
+                fortisHumanizer.getCore(),
+                profile,
+                config.staggerGearSwitches(),
+                helperActions,
+                () -> insideColosseum
+                        && !blockingUiOpenSnapshot
+                        && !wave12ActiveSnapshot
+                        && combatActiveSnapshot
+        );
+        return true;
     }
 
-    private FortisFremennikGearSwitcher.FremStyle resolveTargetFremStyle(FortisWaveHandler.WaveStateSnapshot snap)
+    private FortisFremennikGearSwitcher.FremStyle resolveTargetFremStyle(FortisWaveHandler.WaveStateSnapshot snap, int tick)
     {
         Player local = client.getLocalPlayer();
         if (local != null)
@@ -600,24 +981,69 @@ public class FortisColosseumPlugin extends Plugin
             Actor interacting = local.getInteracting();
             if (interacting instanceof NPC)
             {
-                FortisFremennikGearSwitcher.FremStyle byInteracting = fremStyleForNpcId(((NPC) interacting).getId());
-                if (byInteracting != null)
+                NPC npc = (NPC) interacting;
+                if (!npc.isDead())
                 {
-                    return byInteracting;
+                    FortisFremennikGearSwitcher.FremStyle byInteracting =
+                            FortisCombatAssistHelper.fremStyleForNpcId(npc.getId());
+                    if (byInteracting != null)
+                    {
+                        gearSwitcher.lockManualTarget(byInteracting, npc.getIndex(), tick);
+                        return byInteracting;
+                    }
+                    gearSwitcher.clearManualTargetLock();
+                    return null;
                 }
             }
         }
 
-        FortisColosseumArenaSolver.GuidancePlan guidance = snap.getGuidance();
-        if (guidance != null && guidance.getStep() == FortisColosseumArenaSolver.FortisWaveStep.KILL_FREMENNIK_WARBAND)
+        int lockedIdx = gearSwitcher.getLockedManualNpcIndex();
+        if (lockedIdx >= 0)
         {
-            int targetIdx = guidance.getPriorityTargetNpcIndex();
+            boolean lockedAlive = false;
             for (FortisWaveHandler.TrackedNpcInfo npc : snap.getTrackedNpcs())
             {
-                if (npc.getNpcIndex() == targetIdx)
+                if (npc.getNpcIndex() == lockedIdx && !npc.isDead())
                 {
-                    return fremStyleForNpcId(npc.getNpcId());
+                    lockedAlive = true;
+                    break;
                 }
+            }
+            FortisFremennikGearSwitcher.FremStyle lockedStyle = gearSwitcher.getActiveLockedStyle(tick, lockedAlive);
+            if (lockedStyle != null)
+            {
+                return lockedStyle;
+            }
+        }
+
+        if (snap.isCombatActive())
+        {
+            FortisFremennikGearSwitcher.FremStyle bestStyle = null;
+            int bestPriority = Integer.MAX_VALUE;
+            for (FortisWaveHandler.TrackedNpcInfo npc : snap.getTrackedNpcs())
+            {
+                if (npc.isDead())
+                {
+                    continue;
+                }
+                FortisFremennikGearSwitcher.FremStyle style =
+                        FortisCombatAssistHelper.fremStyleForNpcId(npc.getNpcId());
+                if (style == null)
+                {
+                    continue;
+                }
+                int priority = style == FortisFremennikGearSwitcher.FremStyle.MAGIC
+                        ? 0
+                        : (style == FortisFremennikGearSwitcher.FremStyle.RANGED ? 1 : 2);
+                if (priority < bestPriority)
+                {
+                    bestPriority = priority;
+                    bestStyle = style;
+                }
+            }
+            if (bestStyle != null)
+            {
+                return bestStyle;
             }
         }
         return null;
@@ -625,19 +1051,7 @@ public class FortisColosseumPlugin extends Plugin
 
     public static FortisFremennikGearSwitcher.FremStyle fremStyleForNpcId(int npcId)
     {
-        if (npcId == FortisColosseumConstants.NPC_WARBANDER_BERSERKER)
-        {
-            return FortisFremennikGearSwitcher.FremStyle.MAGIC;
-        }
-        if (npcId == FortisColosseumConstants.NPC_WARBANDER_SEER)
-        {
-            return FortisFremennikGearSwitcher.FremStyle.RANGED;
-        }
-        if (npcId == FortisColosseumConstants.NPC_WARBANDER_ARCHER)
-        {
-            return FortisFremennikGearSwitcher.FremStyle.MELEE;
-        }
-        return null;
+        return FortisCombatAssistHelper.fremStyleForNpcId(npcId);
     }
 
     private List<String> getConfiguredSwitchEntries(FortisFremennikGearSwitcher.FremStyle style)
@@ -657,7 +1071,8 @@ public class FortisColosseumPlugin extends Plugin
 
     private void handleAutoThrall(FortisWaveHandler.WaveStateSnapshot snap, int tick)
     {
-        if (!config.autoCastThralls() || snap.getWaveNumber() >= 12 || snap.isSolPresent())
+        if (snap.isIntermissionOpen() || snap.isBlockingUiOpen()
+                || !config.autoCastThralls() || snap.getWaveNumber() >= 12 || snap.isSolPresent())
         {
             return;
         }
@@ -665,7 +1080,7 @@ public class FortisColosseumPlugin extends Plugin
                 || client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_COOLDOWN) >= 1;
         int spellbookVarbit = client.getVarbitValue(VarbitID.SPELLBOOK);
 
-        if (!shouldAttemptThrallCast(
+        if (!FortisCombatAssistHelper.shouldAttemptThrallCast(
                 snap.isCombatActive(),
                 snap.getWaveNumber(),
                 snap.isSolPresent(),
@@ -682,7 +1097,7 @@ public class FortisColosseumPlugin extends Plugin
                 ? config.thrallStyle().getThrallType()
                 : ThrallType.RANGED;
 
-        Rs2Thrall targetThrall = resolveBestThrall(
+        Rs2Thrall targetThrall = FortisCombatAssistHelper.resolveBestThrall(
                 desiredType,
                 client.getBoostedSkillLevel(Skill.MAGIC),
                 client.getBoostedSkillLevel(Skill.PRAYER),
@@ -693,21 +1108,43 @@ public class FortisColosseumPlugin extends Plugin
             return;
         }
 
-        int componentId = thrallToComponentId(targetThrall);
+        int componentId = FortisCombatAssistHelper.thrallToComponentId(targetThrall);
         if (componentId <= 0)
         {
             return;
         }
 
-        if (clientInvoker.invokeSpellWidget(client, componentId, targetThrall.getName()))
+        HelperHumanizationProfile profile = effectiveProfile();
+        if (!profile.isEnabled())
         {
-            lastThrallAttemptTick = tick;
+            if (clientInvoker.invokeSpellWidget(client, componentId, targetThrall.getName()))
+            {
+                lastThrallAttemptTick = tick;
+            }
+            return;
         }
+
+        lastThrallAttemptTick = tick;
+        int delayMs = fortisHumanizer.sampleThrallDelayMs(profile);
+        assistDispatcher.scheduleSpellCast(
+                client,
+                clientThread,
+                fortisHumanizer.getCore(),
+                profile,
+                componentId,
+                targetThrall.getName(),
+                delayMs,
+                () -> insideColosseum
+                        && !blockingUiOpenSnapshot
+                        && !wave12ActiveSnapshot
+                        && combatActiveSnapshot
+        );
     }
 
     private void handleAlerts(FortisWaveHandler.WaveStateSnapshot snap, int tick)
     {
-        if (!config.soundAlerts() || tick - lastSoundAlertTick < SOUND_ALERT_COOLDOWN_TICKS)
+        if (snap.isIntermissionOpen() || snap.isBlockingUiOpen()
+                || !config.soundAlerts() || tick - lastSoundAlertTick < SOUND_ALERT_COOLDOWN_TICKS)
         {
             return;
         }
@@ -723,308 +1160,14 @@ public class FortisColosseumPlugin extends Plugin
         }
     }
 
-    public static boolean shouldAttemptThrallCast(
-            boolean combatActive,
-            int waveNumber,
-            boolean solPresent,
-            boolean thrallActiveOrCooldown,
-            int spellbookVarbit,
-            boolean hasBookOfTheDead,
-            int currentTick,
-            int lastCastTick)
-    {
-        if (!combatActive || waveNumber >= 12 || solPresent || thrallActiveOrCooldown)
-        {
-            return false;
-        }
-        if (spellbookVarbit != Rs2Spellbook.ARCEUUS.getValue() || !hasBookOfTheDead)
-        {
-            return false;
-        }
-        return currentTick - lastCastTick >= THRALL_RECAST_DEBOUNCE_TICKS;
-    }
-
-    public static List<Rs2Thrall> getThrallsByPriority(ThrallType type)
-    {
-        if (type == null)
-        {
-            return Collections.emptyList();
-        }
-        switch (type)
-        {
-            case MAGIC:
-                return Arrays.asList(Rs2Thrall.GREATER_GHOST, Rs2Thrall.SUPERIOR_GHOST, Rs2Thrall.LESSER_GHOST);
-            case RANGED:
-                return Arrays.asList(Rs2Thrall.GREATER_SKELETON, Rs2Thrall.SUPERIOR_SKELETON, Rs2Thrall.LESSER_SKELETON);
-            case MELEE:
-                return Arrays.asList(Rs2Thrall.GREATER_ZOMBIE, Rs2Thrall.SUPERIOR_ZOMBIE, Rs2Thrall.LESSER_ZOMBIE);
-            default:
-                return Collections.emptyList();
-        }
-    }
-
-    public static int getThrallPrayerCost(Rs2Thrall thrall)
-    {
-        if (thrall == null)
-        {
-            return Integer.MAX_VALUE;
-        }
-        switch (thrall)
-        {
-            case LESSER_GHOST:
-            case LESSER_SKELETON:
-            case LESSER_ZOMBIE:
-                return 2;
-            case SUPERIOR_GHOST:
-            case SUPERIOR_SKELETON:
-            case SUPERIOR_ZOMBIE:
-                return 4;
-            case GREATER_GHOST:
-            case GREATER_SKELETON:
-            case GREATER_ZOMBIE:
-                return 6;
-            default:
-                return Integer.MAX_VALUE;
-        }
-    }
-
-    public static Rs2Thrall resolveBestThrall(
-            ThrallType type,
-            int boostedMagicLevel,
-            int boostedPrayerPoints,
-            Predicate<Rs2Thrall> runeCheck)
-    {
-        for (Rs2Thrall candidate : getThrallsByPriority(type))
-        {
-            if (boostedMagicLevel >= candidate.getRequiredLevel()
-                    && boostedPrayerPoints >= getThrallPrayerCost(candidate)
-                    && (runeCheck == null || runeCheck.test(candidate)))
-            {
-                return candidate;
-            }
-        }
-        return null;
-    }
-
-    public static int thrallToComponentId(Rs2Thrall thrall)
-    {
-        if (thrall == null)
-        {
-            return -1;
-        }
-        switch (thrall)
-        {
-            case LESSER_GHOST:
-                return InterfaceID.MagicSpellbook.RESURRECT_LESSER_GHOST;
-            case LESSER_SKELETON:
-                return InterfaceID.MagicSpellbook.RESURRECT_LESSER_SKELETON;
-            case LESSER_ZOMBIE:
-                return InterfaceID.MagicSpellbook.RESURRECT_LESSER_ZOMBIE;
-            case SUPERIOR_GHOST:
-                return InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_GHOST;
-            case SUPERIOR_SKELETON:
-                return InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_SKELETON;
-            case SUPERIOR_ZOMBIE:
-                return InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_ZOMBIE;
-            case GREATER_GHOST:
-                return InterfaceID.MagicSpellbook.RESURRECT_GREATER_GHOST;
-            case GREATER_SKELETON:
-                return InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON;
-            case GREATER_ZOMBIE:
-                return InterfaceID.MagicSpellbook.RESURRECT_GREATER_ZOMBIE;
-            default:
-                return -1;
-        }
-    }
-
-    public static Rs2PrayerEnum toRs2PrayerEnum(Prayer prayer)
-    {
-        if (prayer == null)
-        {
-            return null;
-        }
-        switch (prayer)
-        {
-            case PROTECT_FROM_MAGIC:
-                return Rs2PrayerEnum.PROTECT_MAGIC;
-            case PROTECT_FROM_MISSILES:
-                return Rs2PrayerEnum.PROTECT_RANGE;
-            case PROTECT_FROM_MELEE:
-                return Rs2PrayerEnum.PROTECT_MELEE;
-            default:
-                return null;
-        }
-    }
-
-    public static Rs2PrayerEnum resolveBestOffensivePrayer(int weaponId, String weaponName)
-    {
-        if (weaponId <= 0 && (weaponName == null || weaponName.isEmpty()))
-        {
-            return null;
-        }
-        String lower = weaponName != null ? weaponName.toLowerCase(Locale.ROOT) : "";
-        for (int id : FortisColosseumConstants.BOWFA_IDS)
-        {
-            if (weaponId == id)
-            {
-                return Rs2Prayer.getBestRangePrayer();
-            }
-        }
-        for (int id : FortisColosseumConstants.SANGUINESTI_STAFF_IDS)
-        {
-            if (weaponId == id)
-            {
-                return Rs2Prayer.getBestMagePrayer();
-            }
-        }
-        if (lower.contains("bow") || lower.contains("blowpipe") || lower.contains("crossbow"))
-        {
-            return Rs2Prayer.getBestRangePrayer();
-        }
-        if (lower.contains("staff") || lower.contains("trident") || lower.contains("wand") || lower.contains("sceptre"))
-        {
-            return Rs2Prayer.getBestMagePrayer();
-        }
-        return Rs2Prayer.getBestMeleePrayer();
-    }
-
-    public static int estimateBaseWeaponRange(int weaponId, String weaponName)
-    {
-        for (int id : FortisColosseumConstants.BOWFA_IDS)
-        {
-            if (weaponId == id)
-            {
-                return 10;
-            }
-        }
-        if (weaponId == ItemID.NOXIOUS_HALBERD)
-        {
-            return 2;
-        }
-        String lower = weaponName != null ? weaponName.toLowerCase(Locale.ROOT) : "";
-        if (lower.contains("bow of faerdhinen") || lower.contains("twisted bow"))
-        {
-            return 10;
-        }
-        if (lower.contains("venator bow"))
-        {
-            return 6;
-        }
-        if (lower.contains("blowpipe"))
-        {
-            return 5;
-        }
-        if (lower.contains("sanguinesti") || lower.contains("trident"))
-        {
-            return 7;
-        }
-        if (lower.contains("halberd"))
-        {
-            return 2;
-        }
-        return 1;
-    }
-
     public static boolean swapWalkHereOverNpcs(Menu root)
     {
-        if (root == null)
-        {
-            return false;
-        }
-        MenuEntry[] entries = root.getMenuEntries();
-        if (entries == null || entries.length < 2)
-        {
-            return false;
-        }
-        int topIdx = entries.length - 1;
-        MenuEntry topEntry = entries[topIdx];
-        if (topEntry == null || topEntry.getNpc() == null || topEntry.getType() == MenuAction.WALK)
-        {
-            return false;
-        }
-        int walkIdx = -1;
-        for (int i = topIdx - 1; i >= 0; i--)
-        {
-            if (entries[i] != null && entries[i].getType() == MenuAction.WALK)
-            {
-                walkIdx = i;
-                break;
-            }
-        }
-        if (walkIdx < 0)
-        {
-            return false;
-        }
-        entries[topIdx] = entries[walkIdx];
-        entries[walkIdx] = topEntry;
-        root.setMenuEntries(entries);
-        return true;
+        return FortisCombatAssistHelper.swapWalkHereOverNpcs(root);
     }
 
     public static boolean prioritizeFremennikAttack(Menu root)
     {
-        if (root == null)
-        {
-            return false;
-        }
-        MenuEntry[] entries = root.getMenuEntries();
-        if (entries == null || entries.length < 2)
-        {
-            return false;
-        }
-        int topIdx = entries.length - 1;
-        MenuEntry topEntry = entries[topIdx];
-        int topRank = fremennikMenuPriority(topEntry);
-        if (topRank <= 0)
-        {
-            return false;
-        }
-        int bestIdx = topIdx;
-        int bestRank = topRank;
-        for (int i = topIdx - 1; i >= 0; i--)
-        {
-            int rank = fremennikMenuPriority(entries[i]);
-            if (rank > bestRank)
-            {
-                bestRank = rank;
-                bestIdx = i;
-            }
-        }
-        if (bestIdx == topIdx)
-        {
-            return false;
-        }
-        entries[topIdx] = entries[bestIdx];
-        entries[bestIdx] = topEntry;
-        root.setMenuEntries(entries);
-        return true;
-    }
-
-    private static int fremennikMenuPriority(MenuEntry entry)
-    {
-        if (entry == null || entry.getNpc() == null)
-        {
-            return 0;
-        }
-        String opt = entry.getOption() != null ? Text.removeTags(entry.getOption()) : "";
-        if (!"Attack".equalsIgnoreCase(opt))
-        {
-            return 0;
-        }
-        int id = entry.getNpc().getId();
-        if (id == FortisColosseumConstants.NPC_WARBANDER_BERSERKER)
-        {
-            return 3;
-        }
-        if (id == FortisColosseumConstants.NPC_WARBANDER_SEER)
-        {
-            return 2;
-        }
-        if (id == FortisColosseumConstants.NPC_WARBANDER_ARCHER)
-        {
-            return 1;
-        }
-        return 0;
+        return FortisCombatAssistHelper.prioritizeFremennikAttack(root);
     }
 
     private boolean inColosseum()
@@ -1095,10 +1238,16 @@ public class FortisColosseumPlugin extends Plugin
         wearingOffhand = offhand;
 
         List<FortisFremennikGearSwitcher.InventoryItemSnapshot> invList = new ArrayList<>();
+        List<HelperGearSwitcher.InventoryItemSnapshot> helperInvList = new ArrayList<>();
         int emptySlots = 28;
         ItemContainer inv = client.getItemContainer(InventoryID.INV);
         Widget invWidget = client.getWidget(InterfaceID.Inventory.ITEMS);
-        Widget[] slotWidgets = invWidget != null ? invWidget.getDynamicChildren() : null;
+        Widget[] slotWidgets = null;
+        if (invWidget != null)
+        {
+            Widget[] dynamic = invWidget.getDynamicChildren();
+            slotWidgets = (dynamic != null && dynamic.length > 0) ? dynamic : invWidget.getChildren();
+        }
 
         if (inv != null && inv.getItems() != null)
         {
@@ -1107,7 +1256,7 @@ public class FortisColosseumPlugin extends Plugin
             for (int slot = 0; slot < items.length; slot++)
             {
                 Item item = items[slot];
-                if (item == null || item.getId() <= 0)
+                if (item == null || item.getId() <= 0 || item.getQuantity() <= 0)
                 {
                     emptySlots++;
                     continue;
@@ -1125,10 +1274,17 @@ public class FortisColosseumPlugin extends Plugin
                 String name = comp != null ? comp.getName() : "";
                 boolean noted = comp != null && comp.getNote() != -1;
                 String[] compActions = comp != null ? comp.getInventoryActions() : null;
-                String[] widgetActions = (slotWidgets != null && slot < slotWidgets.length && slotWidgets[slot] != null)
-                        ? slotWidgets[slot].getActions()
-                        : null;
+                Widget slotWidget = findSlotWidget(slotWidgets, slot);
+                String[] widgetActions = slotWidget != null ? slotWidget.getActions() : null;
                 invList.add(new FortisFremennikGearSwitcher.InventoryItemSnapshot(
+                        slot,
+                        id,
+                        name,
+                        noted,
+                        widgetActions,
+                        compActions
+                ));
+                helperInvList.add(new HelperGearSwitcher.InventoryItemSnapshot(
                         slot,
                         id,
                         name,
@@ -1140,6 +1296,7 @@ public class FortisColosseumPlugin extends Plugin
         }
 
         cachedInventorySnapshot = Collections.unmodifiableList(invList);
+        cachedHelperInventorySnapshot = Collections.unmodifiableList(helperInvList);
         cachedEmptyInventorySlots = emptySlots;
         hasBookOfTheDead = foundBook;
         hasVenomProtectionOrCure = foundVenomProt;
@@ -1151,6 +1308,27 @@ public class FortisColosseumPlugin extends Plugin
         {
             cachedSupplyStatuses = Collections.unmodifiableList(supplyCalculator.evaluateSupplies());
         }
+    }
+
+    private static Widget findSlotWidget(Widget[] slotWidgets, int slot)
+    {
+        if (slotWidgets == null || slot < 0)
+        {
+            return null;
+        }
+        if (slot < slotWidgets.length && slotWidgets[slot] != null
+                && (slotWidgets[slot].getIndex() == slot || slotWidgets[slot].getIndex() < 0))
+        {
+            return slotWidgets[slot];
+        }
+        for (Widget child : slotWidgets)
+        {
+            if (child != null && child.getIndex() == slot)
+            {
+                return child;
+            }
+        }
+        return null;
     }
 
     private static boolean isSerpHelm(int itemId)

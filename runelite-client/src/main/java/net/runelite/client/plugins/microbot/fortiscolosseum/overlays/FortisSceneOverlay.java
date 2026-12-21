@@ -12,6 +12,8 @@ import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumArena
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumConstants;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumConfig;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisColosseumPlugin;
+import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSolHereditHandler;
+import net.runelite.client.plugins.microbot.fortiscolosseum.FortisSolHereditSolver;
 import net.runelite.client.plugins.microbot.fortiscolosseum.FortisWaveHandler;
 import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.ui.FontManager;
@@ -83,16 +85,115 @@ public class FortisSceneOverlay extends Overlay
         Font prevFont = graphics.getFont();
         graphics.setFont(FontManager.getRunescapeSmallFont());
 
-        renderTacticalAndPrimaryTiles(graphics, worldView, snap);
-        renderDangerTileSet(graphics, worldView, snap.getArtilleryDangerTiles(), ARTILLERY_ORANGE, "JAV");
-        renderDangerTileSet(graphics, worldView, snap.getMoltenSandTiles(), MOLTEN_RED, "SAND");
-        renderDangerTileSet(graphics, worldView, snap.getVolatilityDangerTiles(), VOLATILITY_YELLOW, "BOOM");
-        renderDangerTileSet(graphics, worldView, snap.getBeeDangerTiles(), BEE_MAGENTA, "BEES");
-        renderDangerTileSet(graphics, worldView, snap.getSolarflareDangerTiles(), FLARE_GOLD, "FLARE");
-        renderNpcBadgesAndOrbs(graphics, worldView, snap);
+        if (snap.getWaveNumber() >= 12 || snap.isSolPresent())
+        {
+            renderSolScene(graphics, worldView, snap, plugin.getSolSnapshot());
+        }
+        else
+        {
+            renderTacticalAndPrimaryTiles(graphics, worldView, snap);
+            renderDangerTileSet(graphics, worldView, snap.getArtilleryDangerTiles(), ARTILLERY_ORANGE, "JAV");
+            renderDangerTileSet(graphics, worldView, snap.getMoltenSandTiles(), MOLTEN_RED, "SAND");
+            renderDangerTileSet(graphics, worldView, snap.getVolatilityDangerTiles(), VOLATILITY_YELLOW, "BOOM");
+            renderDangerTileSet(graphics, worldView, snap.getBeeDangerTiles(), BEE_MAGENTA, "BEES");
+            renderDangerTileSet(graphics, worldView, snap.getSolarflareDangerTiles(), FLARE_GOLD, "FLARE");
+            renderNpcBadgesAndOrbs(graphics, worldView, snap);
+        }
 
         graphics.setFont(prevFont);
         return null;
+    }
+
+    private void renderSolScene(
+            Graphics2D graphics,
+            WorldView worldView,
+            FortisWaveHandler.WaveStateSnapshot snap,
+            FortisSolHereditHandler.SolStateSnapshot solSnap)
+    {
+        if (config.showSolDangerFootprints())
+        {
+            renderDangerTileSet(graphics, worldView, snap.getMoltenSandTiles(), MOLTEN_RED, "SAND");
+            renderDangerTileSet(graphics, worldView, snap.getBeeDangerTiles(), BEE_MAGENTA, "BEES");
+            renderDangerTileSet(graphics, worldView, snap.getSolarflareDangerTiles(), FLARE_GOLD, "FLARE");
+            renderDangerTileSet(graphics, worldView, solSnap.getIncomingSandTiles(), ARTILLERY_ORANGE, "SAND 2T");
+            renderDangerTileSet(graphics, worldView, solSnap.getAoeDangerTiles(), ARTILLERY_ORANGE,
+                    solSnap.getActiveTelegraph() != FortisSolHereditSolver.SolRegularAttack.NONE
+                            ? solSnap.getActiveTelegraph().getLabel().toUpperCase()
+                            : "DUST");
+            renderDangerTileSet(graphics, worldView, solSnap.getLaserChargeTiles(), BEE_MAGENTA, "LASER!");
+            renderDangerTileSet(graphics, worldView, solSnap.getLaserFireTiles(), MOLTEN_RED, "BEAM!");
+            renderDangerTileSet(graphics, worldView, solSnap.getVolatilityBlastTiles(), VOLATILITY_YELLOW, "BOOM!");
+        }
+
+        FortisSolHereditSolver.HoverRecommendation safeTile = solSnap.getSafeTile();
+        if (safeTile != null && safeTile.getTile() != null)
+        {
+            if (safeTile.isEmergencyDodge())
+            {
+                renderTemplateTile(graphics, worldView, safeTile.getTile(), PRIMARY_CLICK_GREEN, 3, 75, safeTile.getShortLabel());
+            }
+            else if (config.showSolHoverTile())
+            {
+                renderTemplateTile(graphics, worldView, safeTile.getTile(), TACTICAL_TILE_CYAN, 2, 45, safeTile.getShortLabel());
+            }
+        }
+
+        renderSolNpcBanner(graphics, worldView, solSnap);
+        renderNpcBadgesAndOrbs(graphics, worldView, snap);
+    }
+
+    private void renderSolNpcBanner(
+            Graphics2D graphics,
+            WorldView worldView,
+            FortisSolHereditHandler.SolStateSnapshot solSnap)
+    {
+        if (!solSnap.isSolPresent() || solSnap.isSolDead() || worldView.npcs() == null)
+        {
+            return;
+        }
+        for (NPC npc : worldView.npcs())
+        {
+            if (npc == null || npc.isDead() || npc.getId() != FortisColosseumConstants.NPC_SOL_HEREDIT)
+            {
+                continue;
+            }
+            if (npc.getLocalLocation() == null)
+            {
+                continue;
+            }
+            Color hullColor = solSnap.isGrappleActive() ? Color.RED
+                    : (solSnap.getTripleParry().isActive() ? Color.CYAN : FLARE_GOLD);
+            Polygon hull = npc.getCanvasTilePoly();
+            if (hull != null)
+            {
+                HelperOverlayUtils.renderPolygon(graphics, hull, hullColor, 3, 25);
+            }
+            String banner;
+            if (solSnap.isGrappleActive() && solSnap.getGrappleTarget() != null)
+            {
+                banner = "GRAPPLE: " + solSnap.getGrappleTarget().getDisplayName().toUpperCase()
+                        + " (" + solSnap.getGrappleTicksRemaining() + "t)";
+            }
+            else if (solSnap.getTripleParry().isActive())
+            {
+                banner = solSnap.isWantProtectMeleeNow()
+                        ? "PARRY " + solSnap.getTripleParry().getCurrentOrNextHitIndex() + "/3: MELEE!"
+                        : "PARRY " + solSnap.getTripleParry().getCurrentOrNextHitIndex() + "/3 ("
+                                + solSnap.getTripleParry().getTicksUntilNextHit() + "t)";
+            }
+            else if (solSnap.getActiveTelegraph() != FortisSolHereditSolver.SolRegularAttack.NONE)
+            {
+                banner = solSnap.getActiveTelegraph().getLabel().toUpperCase()
+                        + " (" + solSnap.getTelegraphTicksRemaining() + "t)";
+            }
+            else
+            {
+                banner = solSnap.getPhase().getLabel() + " (" + solSnap.getHpPercent() + "%)";
+            }
+            Point txtLoc = Perspective.getCanvasTextLocation(
+                    client, graphics, npc.getLocalLocation(), banner, npc.getLogicalHeight() + 30);
+            HelperOverlayUtils.renderTextLocation(graphics, txtLoc, banner, hullColor, true);
+        }
     }
 
     private void renderTacticalAndPrimaryTiles(

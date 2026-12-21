@@ -8,6 +8,7 @@ import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
 import net.runelite.client.config.Range;
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
 
 @ConfigGroup("fortiscolosseum")
@@ -66,6 +67,23 @@ public interface FortisColosseumConfig extends Config
         }
     }
 
+    @Getter
+    @RequiredArgsConstructor
+    enum SolGrappleAssistMode
+    {
+        VISUAL_ONLY("Visual & Sound Only"),
+        AUTO_SAFE_DEFEND("Auto Safe Defend (Tick 2)"),
+        AUTO_PERFECT_PARRY("Auto Perfect Parry (Tick 4)");
+
+        private final String displayName;
+
+        @Override
+        public String toString()
+        {
+            return displayName;
+        }
+    }
+
     @ConfigSection(
             name = "Combat & Prayer Assists",
             description = "Opt-in client-thread-safe prayer, thrall, and menu swap assists",
@@ -74,23 +92,44 @@ public interface FortisColosseumConfig extends Config
     String combatAssistsSection = "combatAssists";
 
     @ConfigSection(
+            name = "Auto Eat & Prayer Restore",
+            description = "Automatic food eating, brew/restore pairing, and prayer restoration",
+            position = 1
+    )
+    String consumablesSection = "consumables";
+
+    @ConfigSection(
+            name = "Humanization",
+            description = "Silent micro-assist reaction timing, stagger, and click scatter (never steals cursor)",
+            position = 2
+    )
+    String humanizationSection = "humanization";
+
+    @ConfigSection(
             name = "Fremennik Gear Switching",
             description = "Client-thread-safe auto gear switches for Fremennik Warband",
-            position = 1
+            position = 3
     )
     String gearSwitchingSection = "gearSwitching";
 
     @ConfigSection(
+            name = "Wave 12: Sol Heredit",
+            description = "Triple Parry auto-prayers, Grapple defend assist, Hover Method tile, and danger footprints",
+            position = 4
+    )
+    String solHereditSection = "solHeredit";
+
+    @ConfigSection(
             name = "Overlays & Guidance",
             description = "Safe tile guidance, prayer box, modifier advisor, and alerts",
-            position = 2
+            position = 5
     )
     String overlaysSection = "overlays";
 
     @ConfigSection(
             name = "Bank & GE Supply Filters",
             description = "1-click supply filters tailored to your budget hybrid loadout",
-            position = 3
+            position = 6
     )
     String suppliesSection = "supplies";
 
@@ -111,7 +150,7 @@ public interface FortisColosseumConfig extends Config
     @ConfigItem(
             keyName = "autoPreWavePrayer",
             name = "Auto Pre-Wave Prayer",
-            description = "Set the recommended wave-start overhead prayer before each wave begins",
+            description = "Set the recommended overhead prayer as a wave starts (never while idle or picking modifiers)",
             position = 1,
             section = combatAssistsSection
     )
@@ -192,6 +231,146 @@ public interface FortisColosseumConfig extends Config
         return true;
     }
 
+    // --- Auto Eat & Prayer Restore ---
+
+    @ConfigItem(
+            keyName = "autoEatFood",
+            name = "Auto Eat Food / Brew",
+            description = "Automatically eat solid food or drink Saradomin brew when HP drops below threshold",
+            position = 0,
+            section = consumablesSection
+    )
+    default boolean autoEatFood()
+    {
+        return true;
+    }
+
+    @Range(min = 10, max = 99)
+    @ConfigItem(
+            keyName = "eatAtHp",
+            name = "Eat Below HP",
+            description = "HP threshold to automatically eat food or sip a Saradomin brew",
+            position = 1,
+            section = consumablesSection
+    )
+    default int eatAtHp()
+    {
+        return 40;
+    }
+
+    @Range(min = 0, max = 80)
+    @ConfigItem(
+            keyName = "comboEatAtHp",
+            name = "Critical Combo-Eat HP",
+            description = "Emergency HP threshold for Hard Food + Brew + Karambwan combo eat (0 disables)",
+            position = 2,
+            section = consumablesSection
+    )
+    default int comboEatAtHp()
+    {
+        return 25;
+    }
+
+    @ConfigItem(
+            keyName = "useSaradominBrews",
+            name = "Use Saradomin Brews",
+            description = "Allow Saradomin brews as healing fallback and in emergency combo eats",
+            position = 3,
+            section = consumablesSection
+    )
+    default boolean useSaradominBrews()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "autoDrinkPrayer",
+            name = "Auto Drink Prayer Restore",
+            description = "Automatically drink lowest-dose Prayer potion, Super restore, or Sanfew serum",
+            position = 4,
+            section = consumablesSection
+    )
+    default boolean autoDrinkPrayer()
+    {
+        return true;
+    }
+
+    @Range(min = 1, max = 95)
+    @ConfigItem(
+            keyName = "drinkPrayerAtPoints",
+            name = "Drink Prayer Under Points",
+            description = "Prayer point threshold to automatically sip a prayer restore dose",
+            position = 5,
+            section = consumablesSection
+    )
+    default int drinkPrayerAtPoints()
+    {
+        return 20;
+    }
+
+    @ConfigItem(
+            keyName = "autoBrewRestorePairing",
+            name = "Auto Brew-Restore Pairing",
+            description = "Automatically sip a Super restore after Saradomin brew sips or combat stat drain",
+            position = 6,
+            section = consumablesSection
+    )
+    default boolean autoBrewRestorePairing()
+    {
+        return true;
+    }
+
+    @Range(min = 1, max = 4)
+    @ConfigItem(
+            keyName = "brewSipsPerRestore",
+            name = "Brew Sips Per Restore",
+            description = "Number of Saradomin brew sips before automatically drinking a restore dose",
+            position = 7,
+            section = consumablesSection
+    )
+    default int brewSipsPerRestore()
+    {
+        return 3;
+    }
+
+    // --- Humanization ---
+
+    @ConfigItem(
+            keyName = "humanizationProfile",
+            name = "Humanization Profile",
+            description = "Reaction timing and non-repeating click scatter profile for micro-assists (OFF = instant)",
+            position = 0,
+            section = humanizationSection
+    )
+    default HelperHumanizationProfile humanizationProfile()
+    {
+        return HelperHumanizationProfile.BALANCED;
+    }
+
+    @ConfigItem(
+            keyName = "staggerGearSwitches",
+            name = "Stagger Multi-Item Gear Switches",
+            description = "Spaces Fremennik gear swap items off the client thread with log-normal cadence",
+            position = 1,
+            section = humanizationSection
+    )
+    default boolean staggerGearSwitches()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "fuzzConsumableThresholds",
+            name = "Fuzz Eat & Prayer Thresholds",
+            description = "Varies HP and Prayer triggers slightly upward each wave so thresholds stay non-robotic",
+            position = 2,
+            section = humanizationSection
+    )
+    default boolean fuzzConsumableThresholds()
+    {
+        return true;
+    }
+
     // --- Fremennik Gear Switching ---
 
     @ConfigItem(
@@ -240,6 +419,68 @@ public interface FortisColosseumConfig extends Config
     default String meleeSwitchGear()
     {
         return "Serpentine helm, Eclipse moon chestplate, Amulet of fury, Osmumten's fang, Abyssal tentacle, Noxious halberd, Avernic defender";
+    }
+
+    // --- Wave 12: Sol Heredit ---
+
+    @ConfigItem(
+            keyName = "autoSolTripleParry",
+            name = "Auto Triple Parry Prayers",
+            description = "Flick Protect from Melee on Triple Parry hits (+3, +6, +9/+10) and drop immediately after each hit",
+            position = 0,
+            section = solHereditSection
+    )
+    default boolean autoSolTripleParry()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "autoSolKeepOverheadsOff",
+            name = "Auto Keep Overheads Off",
+            description = "Disable protection overheads outside Triple Parry on Wave 12 so Sol does not punish eager prayers",
+            position = 1,
+            section = solHereditSection
+    )
+    default boolean autoSolKeepOverheadsOff()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "solGrappleAssistMode",
+            name = "Grapple Assist Mode",
+            description = "Visual alert only, safe Tick 2 auto-defend, or Tick 4 Perfect Parry via silent CC_OP",
+            position = 2,
+            section = solHereditSection
+    )
+    default SolGrappleAssistMode solGrappleAssistMode()
+    {
+        return SolGrappleAssistMode.AUTO_SAFE_DEFEND;
+    }
+
+    @ConfigItem(
+            keyName = "showSolHoverTile",
+            name = "Show Hover Method Tile",
+            description = "Highlight the preemptive safe Hover Method tile based on Sol's previous attack",
+            position = 3,
+            section = solHereditSection
+    )
+    default boolean showSolHoverTile()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "showSolDangerFootprints",
+            name = "Show Sol Danger Footprints",
+            description = "Highlight Spear 1/2, Shield 1/2, Light Beam, incoming Molten Sand, and Volatility danger tiles",
+            position = 4,
+            section = solHereditSection
+    )
+    default boolean showSolDangerFootprints()
+    {
+        return true;
     }
 
     // --- Overlays & Guidance ---

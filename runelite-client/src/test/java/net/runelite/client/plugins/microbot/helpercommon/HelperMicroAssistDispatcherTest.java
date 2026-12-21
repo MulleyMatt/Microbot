@@ -1,15 +1,20 @@
 package net.runelite.client.plugins.microbot.helpercommon;
 
 import net.runelite.api.Client;
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuAction;
 import net.runelite.api.Player;
 import net.runelite.api.Point;
 import net.runelite.api.Skill;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import org.junit.After;
@@ -21,14 +26,20 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -250,5 +261,227 @@ public class HelperMicroAssistDispatcherTest
                 client, humanizer, HelperHumanizationProfile.OFF, false,
                 Collections.singletonList(gear.get(0)), () -> true);
         assertTrue(entries.isEmpty());
+    }
+
+    @Test
+    public void testHiddenInventoryTabDispatchesInClearSceneInsteadOfSidePanel()
+    {
+        Client client = mockClient(765, 503);
+        when(client.getViewportXOffset()).thenReturn(0);
+        when(client.getViewportYOffset()).thenReturn(0);
+        when(client.getViewportWidth()).thenReturn(765);
+        when(client.getViewportHeight()).thenReturn(503);
+        when(client.getTopLevelInterfaceId()).thenReturn(InterfaceID.TOPLEVEL_OSRS_STRETCH);
+
+        Widget sideMenu = mock(Widget.class);
+        when(sideMenu.isHidden()).thenReturn(false);
+        when(sideMenu.getBounds()).thenReturn(new Rectangle(548, 200, 217, 303));
+        when(client.getWidget(InterfaceID.ToplevelOsrsStretch.SIDE_MENU)).thenReturn(sideMenu);
+
+        Widget invContainer = mock(Widget.class);
+        when(invContainer.isHidden()).thenReturn(true);
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invContainer);
+
+        // Cursor is currently in the side panel -> must pick a clear 3D scene point away from x>=548
+        dispatcher.setCursorPosSupplierForTest(() -> new Point(620, 340));
+        dispatcher.scheduleInventoryAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                10, ItemID._4DOSEPOTIONOFSARADOMIN, "Saradomin brew(4)", "Drink", 2, 0, () -> true);
+        assertEquals(1, entries.size());
+        Rectangle rect = rects.get(0);
+        assertTrue("Expected clear scene click away from side panel, got x=" + rect.x, rect.x < 548);
+
+        // Cursor already inside clear 3D scene -> reuse exact cursor coordinate (no jump)
+        entries.clear();
+        rects.clear();
+        dispatcher.setCursorPosSupplierForTest(() -> new Point(250, 220));
+        dispatcher.scheduleInventoryAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                10, ItemID._4DOSE2RESTORE, "Super restore(4)", "Drink", 2, 0, () -> true);
+        assertEquals(1, entries.size());
+        assertEquals(250, rects.get(0).x);
+        assertEquals(220, rects.get(0).y);
+    }
+
+    @Test
+    public void testVisibleInventoryTabClicksInsideLiveSlotBounds()
+    {
+        Client client = mockClient(765, 503);
+        Widget invContainer = mock(Widget.class);
+        Widget slot0 = mock(Widget.class);
+        Rectangle expectedSlot0 = new Rectangle(563, 213, 32, 32);
+        when(invContainer.isHidden()).thenReturn(false);
+        when(invContainer.getDynamicChildren()).thenReturn(new Widget[]{slot0});
+        when(slot0.isHidden()).thenReturn(false);
+        when(slot0.getIndex()).thenReturn(0);
+        when(slot0.getBounds()).thenReturn(expectedSlot0);
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invContainer);
+
+        dispatcher.scheduleInventoryAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                0, ItemID._4DOSEPOTIONOFSARADOMIN, "Saradomin brew(4)", "Drink", 2, 0, () -> true);
+        assertEquals(1, entries.size());
+        Rectangle rect = rects.get(0);
+        assertTrue(expectedSlot0.contains(rect.x, rect.y));
+    }
+
+    @Test
+    public void testAsyncClientThreadMarshallingReResolvesShiftedSlotAndIsolatesSpellsFromConsumables() throws Exception
+    {
+        Client client = mockClient(765, 503);
+        when(client.isClientThread()).thenReturn(false);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(-1, 0),
+                new Item(-1, 0),
+                new Item(ItemID._2DOSE2RESTORE, 1)
+        });
+
+        ItemComposition restoreComp = mock(ItemComposition.class);
+        when(restoreComp.getName()).thenReturn("Super restore(2)");
+        when(restoreComp.getInventoryActions()).thenReturn(new String[]{"Drink"});
+        when(client.getItemDefinition(ItemID._2DOSE2RESTORE)).thenReturn(restoreComp);
+
+        ClientThread clientThread = mock(ClientThread.class);
+        AtomicInteger clientThreadCalls = new AtomicInteger(0);
+        when(clientThread.runOnClientThreadOptional(any())).thenAnswer(invocation ->
+        {
+            clientThreadCalls.incrementAndGet();
+            @SuppressWarnings("unchecked")
+            Callable<Object> callable = invocation.getArgument(0);
+            return Optional.ofNullable(callable.call());
+        });
+
+        CountDownLatch latch = new CountDownLatch(2);
+        dispatcher.setSynchronousTestModeForTest(false);
+        dispatcher.setQuickMenuInvokerForTest((entry, rect) ->
+        {
+            synchronized (entries)
+            {
+                entries.add(entry);
+                rects.add(rect);
+            }
+            latch.countDown();
+        });
+
+        // Schedule a consumable (preferred slot 0, actually shifted to slot 2) and then immediately schedule a spell cast
+        dispatcher.scheduleInventoryAction(
+                client, clientThread, humanizer, HelperHumanizationProfile.OFF,
+                0, ItemID._2DOSE2RESTORE, "Super restore(2)", "Drink", 2, 40, () -> true);
+        dispatcher.scheduleSpellCast(
+                client, clientThread, humanizer, HelperHumanizationProfile.OFF,
+                InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON, "Resurrect Greater Skeleton", 10, () -> true);
+
+        assertTrue("Expected both consumable and spell to execute without cancellation", latch.await(3, TimeUnit.SECONDS));
+        assertTrue(clientThreadCalls.get() >= 2);
+        assertTrue(entries.stream().anyMatch(e -> e.getItemId() == ItemID._2DOSE2RESTORE && e.getParam0() == 2));
+        assertTrue(entries.stream().anyMatch(e -> e.getParam1() == InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON));
+
+        // Item missing from live inventory -> aborted cleanly without invoking
+        entries.clear();
+        CountDownLatch missingLatch = new CountDownLatch(1);
+        when(inv.getItems()).thenReturn(new Item[]{new Item(ItemID.SHARK, 1)});
+        dispatcher.setQuickMenuInvokerForTest((entry, rect) ->
+        {
+            synchronized (entries)
+            {
+                entries.add(entry);
+            }
+            missingLatch.countDown();
+        });
+        dispatcher.scheduleGearSwitch(
+                client, clientThread, humanizer, HelperHumanizationProfile.OFF, false,
+                Collections.singletonList(new HelperGearSwitcher.EquipAction(0, ItemID.OSMUMTENS_FANG, "Osmumten's fang", "Wield", 2)),
+                () -> true);
+        assertFalse("Missing item should not invoke click", missingLatch.await(150, TimeUnit.MILLISECONDS));
+        assertTrue(entries.isEmpty());
+    }
+
+    @Test
+    public void testScheduleEquipmentSlotActionVisibleHiddenAndEmptySlot()
+    {
+        Client client = mockClient(765, 503);
+        ItemContainer worn = mock(ItemContainer.class);
+        Item[] wornItems = new Item[14];
+        for (int i = 0; i < wornItems.length; i++)
+        {
+            wornItems[i] = new Item(-1, 0);
+        }
+        wornItems[EquipmentInventorySlot.CAPE.getSlotIdx()] = new Item(ItemID.TZHAAR_CAPE_FIRE, 1);
+        when(worn.getItems()).thenReturn(wornItems);
+        when(client.getItemContainer(InventoryID.WORN)).thenReturn(worn);
+
+        ItemComposition capeComp = mock(ItemComposition.class);
+        when(capeComp.getName()).thenReturn("Fire cape");
+        when(client.getItemDefinition(ItemID.TZHAAR_CAPE_FIRE)).thenReturn(capeComp);
+
+        // 1. Visible Equipment tab slot widget -> click lands inside slot bounds
+        Widget capeWidget = mock(Widget.class);
+        Rectangle expectedSlotBounds = new Rectangle(580, 240, 32, 32);
+        when(capeWidget.isHidden()).thenReturn(false);
+        when(capeWidget.getBounds()).thenReturn(expectedSlotBounds);
+        when(client.getWidget(InterfaceID.Wornitems.SLOT1)).thenReturn(capeWidget);
+
+        dispatcher.scheduleEquipmentSlotAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                EquipmentInventorySlot.CAPE, InterfaceID.Wornitems.SLOT1, "Remove", 0, () -> true);
+        assertEquals(1, entries.size());
+        assertEquals(MenuAction.CC_OP, entries.get(0).getType());
+        assertEquals(-1, entries.get(0).getParam0());
+        assertEquals(InterfaceID.Wornitems.SLOT1, entries.get(0).getParam1());
+        assertEquals(1, entries.get(0).getIdentifier());
+        assertTrue(expectedSlotBounds.contains(rects.get(0).x, rects.get(0).y));
+
+        // 2. Hidden Equipment tab -> click falls back to clear 3D scene (x < 548)
+        entries.clear();
+        rects.clear();
+        when(capeWidget.isHidden()).thenReturn(true);
+        dispatcher.scheduleEquipmentSlotAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                EquipmentInventorySlot.CAPE, InterfaceID.Wornitems.SLOT1, "Remove", 0, () -> true);
+        assertEquals(1, entries.size());
+        assertTrue("Hidden equipment tab must scatter in clear 3D scene, got x=" + rects.get(0).x, rects.get(0).x < 548);
+
+        // 3. Empty equipment slot -> aborted cleanly with 0 invocations
+        entries.clear();
+        wornItems[EquipmentInventorySlot.BOOTS.getSlotIdx()] = new Item(-1, 0);
+        dispatcher.scheduleEquipmentSlotAction(
+                client, null, humanizer, HelperHumanizationProfile.OFF,
+                EquipmentInventorySlot.BOOTS, InterfaceID.Wornitems.SLOT10, "Remove", 0, () -> true);
+        assertTrue(entries.isEmpty());
+
+        // 4. Cancelled guard -> 0 invocations
+        entries.clear();
+        dispatcher.scheduleEquipmentSlotAction(
+                client, null, humanizer, HelperHumanizationProfile.OFF,
+                EquipmentInventorySlot.CAPE, InterfaceID.Wornitems.SLOT1, "Remove", 0, () -> false);
+        assertTrue(entries.isEmpty());
+
+        // 5. Async cancellation via cancelEquipmentPending() prevents delayed click
+        ClientThread clientThread = mock(ClientThread.class);
+        when(clientThread.runOnClientThreadOptional(any())).thenAnswer(invocation ->
+        {
+            @SuppressWarnings("unchecked")
+            Callable<Object> callable = invocation.getArgument(0);
+            return Optional.ofNullable(callable.call());
+        });
+        dispatcher.setSynchronousTestModeForTest(false);
+        entries.clear();
+        dispatcher.scheduleEquipmentSlotAction(
+                client, clientThread, humanizer, HelperHumanizationProfile.OFF,
+                EquipmentInventorySlot.CAPE, ItemID.TZHAAR_CAPE_FIRE,
+                InterfaceID.Wornitems.SLOT1, "Remove", 80, () -> true, () -> true);
+        dispatcher.cancelEquipmentPending();
+        try
+        {
+            Thread.sleep(130L);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+        assertTrue("Cancelled equipment action must not execute", entries.isEmpty());
     }
 }

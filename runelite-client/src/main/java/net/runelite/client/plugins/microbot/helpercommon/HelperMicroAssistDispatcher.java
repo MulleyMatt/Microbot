@@ -1,21 +1,29 @@
 package net.runelite.client.plugins.microbot.helpercommon;
 
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuAction;
 import net.runelite.api.Point;
 import net.runelite.api.Skill;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
+import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 
 import java.awt.Rectangle;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -42,6 +50,7 @@ import java.util.function.Supplier;
  * {@link Microbot#doInvokeQuick(NewMenuEntry, Rectangle)} with cached widget bounds and
  * non-repeating anisotropic click scatter so the player's real mouse cursor is never hijacked.
  */
+@Slf4j
 public final class HelperMicroAssistDispatcher
 {
     public static final int RECENT_CLICK_HISTORY_LIMIT = 6;
@@ -72,6 +81,32 @@ public final class HelperMicroAssistDispatcher
             InterfaceID.Toplevel.SIDE_PANELS
     };
 
+    private static final int[] STRETCH_OVERLAY_WIDGET_IDS = {
+            InterfaceID.ToplevelOsrsStretch.SIDE_MENU,
+            InterfaceID.ToplevelOsrsStretch.CHAT_CONTAINER,
+            InterfaceID.ToplevelOsrsStretch.MAP_CONTAINER
+    };
+
+    private static final int[] PRE_EOC_OVERLAY_WIDGET_IDS = {
+            InterfaceID.ToplevelPreEoc.SIDE_CONTAINER,
+            InterfaceID.ToplevelPreEoc.CHAT_CONTAINER,
+            InterfaceID.ToplevelPreEoc.MAP_CONTAINER
+    };
+
+    private static final int OVERLAY_CHILD_DEPTH = 4;
+
+    private static final class PreparedClick
+    {
+        final NewMenuEntry entry;
+        final Rectangle clickRect;
+
+        PreparedClick(NewMenuEntry entry, Rectangle clickRect)
+        {
+            this.entry = entry;
+            this.clickRect = clickRect;
+        }
+    }
+
     private final String threadPrefix;
     private final HelperHumanizedInput coreInput;
 
@@ -80,18 +115,24 @@ public final class HelperMicroAssistDispatcher
     private final AtomicLong postKillGeneration = new AtomicLong(0L);
     private final AtomicLong gearGeneration = new AtomicLong(0L);
     private final AtomicLong consumableGeneration = new AtomicLong(0L);
+    private final AtomicLong spellGeneration = new AtomicLong(0L);
     private final AtomicLong specGeneration = new AtomicLong(0L);
+    private final AtomicLong equipmentGeneration = new AtomicLong(0L);
 
     private final List<ScheduledFuture<?>> overheadFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> offensiveFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> postKillFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> gearFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> consumableFutures = new CopyOnWriteArrayList<>();
+    private final List<ScheduledFuture<?>> spellFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> specFutures = new CopyOnWriteArrayList<>();
+    private final List<ScheduledFuture<?>> equipmentFutures = new CopyOnWriteArrayList<>();
 
     private final Object executorLock = new Object();
     private volatile ScheduledExecutorService prayerExecutor;
     private volatile ScheduledExecutorService actionExecutor;
+    private volatile ScheduledExecutorService consumableExecutor;
+    private volatile ScheduledExecutorService equipmentExecutor;
 
     private volatile Rs2PrayerEnum pendingOverheadPrayer;
     private volatile AtomicBoolean pendingOverheadExecuted;
@@ -392,6 +433,271 @@ public final class HelperMicroAssistDispatcher
             }
         }
         return canvasSafeFallbackRect(client);
+    }
+
+    private Rectangle resolveVisiblePrayerBounds(Client client, Rs2PrayerEnum prayer)
+    {
+        if (client != null && prayer != null)
+        {
+            Widget w = client.getWidget(prayer.getIndex());
+            if (w != null && !w.isHidden())
+            {
+                Rectangle live = validBounds(client, w.getBounds());
+                if (live != null)
+                {
+                    cachedPrayerBounds.put(prayer.getIndex(), live);
+                    return live;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Rectangle resolveVisibleInventorySlotBounds(Client client, int slot)
+    {
+        if (client != null && slot >= 0 && slot < 28)
+        {
+            Widget invContainer = client.getWidget(InterfaceID.Inventory.ITEMS);
+            if (invContainer != null && !invContainer.isHidden())
+            {
+                Widget slotWidget = findInventorySlotWidget(getInventorySlotWidgets(invContainer), slot);
+                if (slotWidget != null && !slotWidget.isHidden())
+                {
+                    Rectangle live = validBounds(client, slotWidget.getBounds());
+                    if (live != null)
+                    {
+                        cachedInventorySlotBounds.put(slot, live);
+                        return live;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private Rectangle resolveVisibleWidgetBounds(Client client, int componentId)
+    {
+        if (client != null && componentId > 0)
+        {
+            Widget w = client.getWidget(componentId);
+            if (w != null && !w.isHidden())
+            {
+                Rectangle live = validBounds(client, w.getBounds());
+                if (live != null)
+                {
+                    cachedMiscWidgetBounds.put(componentId, live);
+                    return live;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolves a clear interior rectangle inside the 3D scene viewport unobstructed by
+     * side panels, chatbox, or minimap. Must be called on the client thread.
+     */
+    public Rectangle resolveClearSceneViewportBounds(Client client)
+    {
+        if (client == null)
+        {
+            return null;
+        }
+        int vw = client.getViewportWidth();
+        int vh = client.getViewportHeight();
+        int vx = client.getViewportXOffset();
+        int vy = client.getViewportYOffset();
+        if (vw >= 40 && vh >= 40)
+        {
+            Rectangle viewport = new Rectangle(vx, vy, vw, vh);
+            List<Rectangle> overlayBounds = collectVisibleSceneOverlayBounds(client, viewport);
+            Rectangle clear = Rs2UiHelper.clearOfInterfaces(viewport, viewport, overlayBounds);
+            if (clear != null && clear.width >= 20 && clear.height >= 20)
+            {
+                int insetX = Math.min(8, clear.width / 6);
+                int insetY = Math.min(8, clear.height / 6);
+                Rectangle inset = new Rectangle(
+                        clear.x + insetX,
+                        clear.y + insetY,
+                        Math.max(1, clear.width - insetX * 2),
+                        Math.max(1, clear.height - insetY * 2)
+                );
+                Rectangle clipped = clipIfCanvasKnown(client, inset);
+                if (clipped != null)
+                {
+                    return clipped;
+                }
+            }
+        }
+
+        int cw = client.getCanvasWidth();
+        int ch = client.getCanvasHeight();
+        if (cw > 24 && ch > 24)
+        {
+            int w = cw > 300 ? Math.max(40, cw - 240) : Math.max(12, cw - 12);
+            int h = ch > 240 ? Math.max(40, ch - 180) : Math.max(12, ch - 12);
+            int x = Math.max(4, Math.min(20, cw - w - 4));
+            int y = Math.max(4, Math.min(20, ch - h - 4));
+            return new Rectangle(x, y, w, h);
+        }
+        return new Rectangle(40, 40, 120, 120);
+    }
+
+    private static List<Rectangle> collectVisibleSceneOverlayBounds(Client client, Rectangle viewport)
+    {
+        int[] components = client.getTopLevelInterfaceId() == InterfaceID.TOPLEVEL_PRE_EOC
+                ? PRE_EOC_OVERLAY_WIDGET_IDS
+                : STRETCH_OVERLAY_WIDGET_IDS;
+        List<Widget> level = new ArrayList<>();
+        for (int componentId : components)
+        {
+            Widget w = client.getWidget(componentId);
+            if (w != null)
+            {
+                level.add(w);
+            }
+        }
+        List<Rectangle> bounds = new ArrayList<>();
+        for (int depth = 0; depth <= OVERLAY_CHILD_DEPTH && !level.isEmpty(); depth++)
+        {
+            List<Widget> next = new ArrayList<>();
+            for (Widget widget : level)
+            {
+                if (widget == null || widget.isHidden())
+                {
+                    continue;
+                }
+                Rectangle wb = widget.getBounds();
+                if (wb == null || wb.isEmpty())
+                {
+                    continue;
+                }
+                Rectangle covered = wb.intersection(viewport);
+                boolean coversMost = !covered.isEmpty()
+                        && (long) covered.width * covered.height * 2 > (long) viewport.width * viewport.height;
+                if (!coversMost)
+                {
+                    bounds.add(wb);
+                    continue;
+                }
+                addNonNullChildren(next, widget.getStaticChildren());
+                addNonNullChildren(next, widget.getDynamicChildren());
+                addNonNullChildren(next, widget.getNestedChildren());
+            }
+            level = next;
+        }
+        return bounds;
+    }
+
+    private static void addNonNullChildren(List<Widget> target, Widget[] children)
+    {
+        if (children != null)
+        {
+            Collections.addAll(target, children);
+        }
+    }
+
+    private Rectangle resolveDispatchClickRect(
+            Client client,
+            Rectangle liveVisibleBounds,
+            HelperHumanizer humanizer,
+            String targetKey,
+            HelperHumanizationProfile profile)
+    {
+        int cw = client != null ? client.getCanvasWidth() : 0;
+        int ch = client != null ? client.getCanvasHeight() : 0;
+        if (liveVisibleBounds != null)
+        {
+            return sampleClickBounds(humanizer, targetKey, liveVisibleBounds, profile, cw, ch);
+        }
+        Rectangle clearScene = resolveClearSceneViewportBounds(client);
+        Point cur = cursorPosSupplier.get();
+        if (cur != null && clearScene != null && clearScene.contains(cur.getX(), cur.getY()))
+        {
+            return toNonFallbackClickRect(cur, cw, ch);
+        }
+        return sampleClickBounds(
+                humanizer,
+                targetKey + ":scene",
+                clearScene != null ? clearScene : canvasSafeFallbackRect(client),
+                profile,
+                cw,
+                ch
+        );
+    }
+
+    private static Widget[] getInventorySlotWidgets(Widget invContainer)
+    {
+        if (invContainer == null)
+        {
+            return null;
+        }
+        Widget[] dynamic = invContainer.getDynamicChildren();
+        return (dynamic != null && dynamic.length > 0) ? dynamic : invContainer.getChildren();
+    }
+
+    private static Widget findInventorySlotWidget(Widget[] children, int slot)
+    {
+        if (children == null || slot < 0)
+        {
+            return null;
+        }
+        if (slot < children.length && children[slot] != null
+                && (children[slot].getIndex() == slot || children[slot].getIndex() < 0))
+        {
+            return children[slot];
+        }
+        for (Widget child : children)
+        {
+            if (child != null && child.getIndex() == slot)
+            {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    private static int resolveSlotForItem(Item[] items, int preferredSlot, int itemId)
+    {
+        if (items == null)
+        {
+            return preferredSlot;
+        }
+        if (preferredSlot >= 0 && preferredSlot < items.length)
+        {
+            Item atPreferred = items[preferredSlot];
+            if (atPreferred != null && atPreferred.getQuantity() > 0 && atPreferred.getId() == itemId)
+            {
+                return preferredSlot;
+            }
+        }
+        for (int i = 0; i < Math.min(28, items.length); i++)
+        {
+            Item item = items[i];
+            if (item != null && item.getQuantity() > 0 && item.getId() == itemId)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int countEmptyInventorySlots(Item[] items)
+    {
+        if (items == null)
+        {
+            return 28;
+        }
+        int empty = Math.max(0, 28 - items.length);
+        for (int i = 0; i < Math.min(28, items.length); i++)
+        {
+            Item item = items[i];
+            if (item == null || item.getId() <= 0 || item.getQuantity() <= 0)
+            {
+                empty++;
+            }
+        }
+        return empty;
     }
 
     public static int resolveSpecOrbComponentId(Client client)
@@ -962,13 +1268,21 @@ public final class HelperMicroAssistDispatcher
         return true;
     }
 
+    public void cancelEquipmentPending()
+    {
+        equipmentGeneration.incrementAndGet();
+        cancelFutures(equipmentFutures);
+    }
+
     public void cancelFightPending()
     {
         overheadGeneration.incrementAndGet();
         offensiveGeneration.incrementAndGet();
         gearGeneration.incrementAndGet();
         consumableGeneration.incrementAndGet();
+        spellGeneration.incrementAndGet();
         specGeneration.incrementAndGet();
+        equipmentGeneration.incrementAndGet();
         pendingOverheadPrayer = null;
         pendingOverheadExecuted = null;
 
@@ -976,7 +1290,9 @@ public final class HelperMicroAssistDispatcher
         cancelFutures(offensiveFutures);
         cancelFutures(gearFutures);
         cancelFutures(consumableFutures);
+        cancelFutures(spellFutures);
         cancelFutures(specFutures);
+        cancelFutures(equipmentFutures);
     }
 
     public void cancelAllPending()
@@ -1004,6 +1320,16 @@ public final class HelperMicroAssistDispatcher
             {
                 actionExecutor.shutdownNow();
                 actionExecutor = null;
+            }
+            if (consumableExecutor != null)
+            {
+                consumableExecutor.shutdownNow();
+                consumableExecutor = null;
+            }
+            if (equipmentExecutor != null)
+            {
+                equipmentExecutor.shutdownNow();
+                equipmentExecutor = null;
             }
         }
     }
@@ -1106,37 +1432,30 @@ public final class HelperMicroAssistDispatcher
         {
             return;
         }
-        Rectangle bounds = coreInput.runOnClientThread(client, clientThread, () ->
+        Rectangle clickRect = coreInput.runOnClientThread(client, clientThread, () ->
         {
             if (!isPrayerStateEligible(client, prayer, desiredActive, allowZeroPrayerPoints))
             {
                 return null;
             }
-            return resolvePrayerBounds(client, prayer);
+            Rectangle liveBounds = resolveVisiblePrayerBounds(client, prayer);
+            return resolveDispatchClickRect(client, liveBounds, humanizer, "prayer:" + prayer.name(), profile);
         });
-        if (bounds == null || !isStillValid(genCounter, expectedGen, activeGuard))
+        if (clickRect == null || !isStillValid(genCounter, expectedGen, activeGuard))
         {
-            if (bounds == null && executedFlag != null)
+            if (clickRect == null && executedFlag != null)
             {
                 executedFlag.set(true);
             }
             return;
         }
-        Rectangle clickRect = sampleClickBounds(
-                humanizer,
-                "prayer:" + prayer.name(),
-                bounds,
-                profile,
-                client.getCanvasWidth(),
-                client.getCanvasHeight()
-        );
         NewMenuEntry entry = new NewMenuEntry()
                 .param0(-1)
                 .param1(prayer.getIndex())
                 .opcode(MenuAction.CC_OP.getId())
                 .identifier(1)
                 .itemId(-1)
-                .option("Activate");
+                .option(desiredActive ? "Activate" : "Deactivate");
         if (executedFlag != null)
         {
             executedFlag.set(true);
@@ -1173,6 +1492,18 @@ public final class HelperMicroAssistDispatcher
             List<HelperGearSwitcher.EquipAction> actions,
             BooleanSupplier activeGuard)
     {
+        scheduleGearSwitch(client, null, humanizer, profile, staggerSwitches, actions, activeGuard);
+    }
+
+    public void scheduleGearSwitch(
+            Client client,
+            ClientThread clientThread,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            boolean staggerSwitches,
+            List<HelperGearSwitcher.EquipAction> actions,
+            BooleanSupplier activeGuard)
+    {
         if (actions == null || actions.isEmpty())
         {
             return;
@@ -1180,45 +1511,69 @@ public final class HelperMicroAssistDispatcher
         long myGen = gearGeneration.incrementAndGet();
         cancelFutures(gearFutures);
 
-        int cumulativeDelayMs = 0;
-        for (int i = 0; i < actions.size(); i++)
+        int initialDelayMs = (staggerSwitches && humanizer != null && profile != null && profile.isEnabled())
+                ? sampleGearItemStaggerMs(humanizer, profile, 0)
+                : 0;
+        scheduleOnLane(getOrCreateActionExecutor(), gearFutures, gearGeneration, myGen, initialDelayMs, activeGuard, () ->
         {
-            HelperGearSwitcher.EquipAction action = actions.get(i);
-            if (action == null)
+            for (int i = 0; i < actions.size(); i++)
             {
-                continue;
+                if (i > 0 && staggerSwitches && humanizer != null && profile != null && profile.isEnabled())
+                {
+                    int gapMs = sampleGearItemStaggerMs(humanizer, profile, i);
+                    if (gapMs > 0)
+                    {
+                        sleeper.accept(gapMs);
+                    }
+                }
+                if (!isStillValid(gearGeneration, myGen, activeGuard))
+                {
+                    return;
+                }
+                HelperGearSwitcher.EquipAction action = actions.get(i);
+                if (action == null)
+                {
+                    continue;
+                }
+                PreparedClick prepared = coreInput.runOnClientThread(client, clientThread, () ->
+                        prepareInventoryClickOnClientThread(
+                                client,
+                                humanizer,
+                                profile,
+                                action.getSlot(),
+                                action.getItemId(),
+                                action.getItemName(),
+                                action.getOption(),
+                                action.getIdentifier(),
+                                "gear",
+                                true
+                        ));
+                if (prepared != null && isStillValid(gearGeneration, myGen, activeGuard))
+                {
+                    quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+                }
             }
-            if (staggerSwitches && humanizer != null && profile != null && profile.isEnabled())
-            {
-                cumulativeDelayMs += sampleGearItemStaggerMs(humanizer, profile, i);
-            }
-            final int dispatchDelay = cumulativeDelayMs;
-            scheduleOnLane(getOrCreateActionExecutor(), gearFutures, gearGeneration, myGen, dispatchDelay, activeGuard, () ->
-            {
-                Rectangle rawBounds = resolveInventorySlotBounds(client, action.getSlot());
-                Rectangle bounds = sampleClickBounds(
-                        humanizer,
-                        "gear:" + action.getSlot(),
-                        rawBounds,
-                        profile,
-                        client != null ? client.getCanvasWidth() : 0,
-                        client != null ? client.getCanvasHeight() : 0
-                );
-                NewMenuEntry entry = new NewMenuEntry()
-                        .option(action.getOption())
-                        .target("<col=ff9040>" + action.getItemName() + "</col>")
-                        .identifier(action.getIdentifier())
-                        .opcode(MenuAction.CC_OP.getId())
-                        .param0(action.getSlot())
-                        .param1(InterfaceID.Inventory.ITEMS)
-                        .itemId(action.getItemId());
-                quickMenuInvoker.accept(entry, bounds);
-            }, null);
-        }
+        }, null);
     }
 
     public void scheduleInventoryAction(
             Client client,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            int slot,
+            int itemId,
+            String itemName,
+            String option,
+            int identifier,
+            int delayMs,
+            BooleanSupplier activeGuard)
+    {
+        scheduleInventoryAction(client, null, humanizer, profile, slot, itemId, itemName, option, identifier, delayMs, activeGuard);
+    }
+
+    public void scheduleInventoryAction(
+            Client client,
+            ClientThread clientThread,
             HelperHumanizer humanizer,
             HelperHumanizationProfile profile,
             int slot,
@@ -1236,26 +1591,25 @@ public final class HelperMicroAssistDispatcher
         long myGen = consumableGeneration.incrementAndGet();
         cancelFutures(consumableFutures);
 
-        scheduleOnLane(getOrCreateActionExecutor(), consumableFutures, consumableGeneration, myGen, delayMs, activeGuard, () ->
+        scheduleOnLane(getOrCreateConsumableExecutor(), consumableFutures, consumableGeneration, myGen, delayMs, activeGuard, () ->
         {
-            Rectangle rawBounds = resolveInventorySlotBounds(client, slot);
-            Rectangle bounds = sampleClickBounds(
-                    humanizer,
-                    "inv:" + slot,
-                    rawBounds,
-                    profile,
-                    client != null ? client.getCanvasWidth() : 0,
-                    client != null ? client.getCanvasHeight() : 0
-            );
-            NewMenuEntry entry = new NewMenuEntry()
-                    .option(option)
-                    .target("<col=ff9040>" + (itemName != null ? itemName : "") + "</col>")
-                    .identifier(identifier)
-                    .opcode(MenuAction.CC_OP.getId())
-                    .param0(slot)
-                    .param1(InterfaceID.Inventory.ITEMS)
-                    .itemId(itemId);
-            quickMenuInvoker.accept(entry, bounds);
+            PreparedClick prepared = coreInput.runOnClientThread(client, clientThread, () ->
+                    prepareInventoryClickOnClientThread(
+                            client,
+                            humanizer,
+                            profile,
+                            slot,
+                            itemId,
+                            itemName,
+                            option,
+                            identifier,
+                            "inv",
+                            false
+                    ));
+            if (prepared != null && isStillValid(consumableGeneration, myGen, activeGuard))
+            {
+                quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+            }
         }, null);
     }
 
@@ -1268,34 +1622,230 @@ public final class HelperMicroAssistDispatcher
             int delayMs,
             BooleanSupplier activeGuard)
     {
+        scheduleSpellCast(client, null, humanizer, profile, componentId, spellName, delayMs, activeGuard);
+    }
+
+    public void scheduleSpellCast(
+            Client client,
+            ClientThread clientThread,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            int componentId,
+            String spellName,
+            int delayMs,
+            BooleanSupplier activeGuard)
+    {
         if (componentId <= 0 || spellName == null || spellName.isEmpty())
         {
             return;
         }
-        long myGen = consumableGeneration.incrementAndGet();
-        cancelFutures(consumableFutures);
+        long myGen = spellGeneration.incrementAndGet();
+        cancelFutures(spellFutures);
 
-        scheduleOnLane(getOrCreateActionExecutor(), consumableFutures, consumableGeneration, myGen, delayMs, activeGuard, () ->
+        scheduleOnLane(getOrCreateActionExecutor(), spellFutures, spellGeneration, myGen, delayMs, activeGuard, () ->
         {
-            Rectangle rawBounds = resolveWidgetBounds(client, componentId);
-            Rectangle bounds = sampleClickBounds(
-                    humanizer,
-                    "spell:" + componentId,
-                    rawBounds,
-                    profile,
-                    client != null ? client.getCanvasWidth() : 0,
-                    client != null ? client.getCanvasHeight() : 0
-            );
-            NewMenuEntry entry = new NewMenuEntry()
-                    .option("Cast")
-                    .target("<col=00ff00>" + spellName + "</col>")
-                    .identifier(1)
-                    .opcode(MenuAction.CC_OP.getId())
-                    .param0(-1)
-                    .param1(componentId)
-                    .itemId(-1);
-            quickMenuInvoker.accept(entry, bounds);
+            PreparedClick prepared = coreInput.runOnClientThread(client, clientThread, () ->
+                    prepareSpellClickOnClientThread(client, humanizer, profile, componentId, spellName));
+            if (prepared != null && isStillValid(spellGeneration, myGen, activeGuard))
+            {
+                quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+            }
         }, null);
+    }
+
+    private PreparedClick prepareInventoryClickOnClientThread(
+            Client client,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            int preferredSlot,
+            int itemId,
+            String itemName,
+            String option,
+            int defaultIdentifier,
+            String keyPrefix,
+            boolean checkTwoHandedFullInvGuard)
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN || !HelperPrayerDebouncer.isPlayerAlive(client))
+        {
+            return null;
+        }
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        Item[] items = inv != null ? inv.getItems() : null;
+        int resolvedSlot = resolveSlotForItem(items, preferredSlot, itemId);
+        if (resolvedSlot < 0)
+        {
+            return null;
+        }
+        if (checkTwoHandedFullInvGuard && items != null && HelperGearSwitcher.isTwoHandedWeapon(itemId, itemName))
+        {
+            ItemContainer worn = client.getItemContainer(InventoryID.WORN);
+            Item[] wornItems = worn != null ? worn.getItems() : null;
+            int weaponIdx = EquipmentInventorySlot.WEAPON.getSlotIdx();
+            int shieldIdx = EquipmentInventorySlot.SHIELD.getSlotIdx();
+            boolean hasWeapon = wornItems != null && weaponIdx < wornItems.length
+                    && wornItems[weaponIdx] != null && wornItems[weaponIdx].getId() > 0;
+            boolean hasOffhand = wornItems != null && shieldIdx < wornItems.length
+                    && wornItems[shieldIdx] != null && wornItems[shieldIdx].getId() > 0;
+            if (hasWeapon && hasOffhand && countEmptyInventorySlots(items) <= 0)
+            {
+                return null;
+            }
+        }
+
+        Widget invContainer = client.getWidget(InterfaceID.Inventory.ITEMS);
+        Widget slotWidget = findInventorySlotWidget(getInventorySlotWidgets(invContainer), resolvedSlot);
+        String[] widgetActions = slotWidget != null ? slotWidget.getActions() : null;
+
+        ItemComposition comp = client.getItemDefinition(itemId);
+        String[] compActions = comp != null ? comp.getInventoryActions() : null;
+        int resolvedIdentifier = HelperClientInvoker.resolveInventoryCcOpIdentifier(
+                widgetActions, compActions, option, defaultIdentifier);
+
+        Rectangle liveBounds = resolveVisibleInventorySlotBounds(client, resolvedSlot);
+        Rectangle clickRect = resolveDispatchClickRect(
+                client, liveBounds, humanizer, keyPrefix + ":" + resolvedSlot, profile);
+
+        String resolvedName = (itemName != null && !itemName.isEmpty())
+                ? itemName
+                : (comp != null && comp.getName() != null ? comp.getName() : "");
+        NewMenuEntry entry = new NewMenuEntry()
+                .option(option)
+                .target("<col=ff9040>" + resolvedName + "</col>")
+                .identifier(resolvedIdentifier)
+                .opcode(MenuAction.CC_OP.getId())
+                .param0(resolvedSlot)
+                .param1(InterfaceID.Inventory.ITEMS)
+                .itemId(itemId);
+        return new PreparedClick(entry, clickRect);
+    }
+
+    private PreparedClick prepareSpellClickOnClientThread(
+            Client client,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            int componentId,
+            String spellName)
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN || !HelperPrayerDebouncer.isPlayerAlive(client))
+        {
+            return null;
+        }
+        Rectangle liveBounds = resolveVisibleWidgetBounds(client, componentId);
+        Rectangle clickRect = resolveDispatchClickRect(
+                client, liveBounds, humanizer, "spell:" + componentId, profile);
+        NewMenuEntry entry = new NewMenuEntry()
+                .option("Cast")
+                .target("<col=00ff00>" + spellName + "</col>")
+                .identifier(1)
+                .opcode(MenuAction.CC_OP.getId())
+                .param0(-1)
+                .param1(componentId)
+                .itemId(-1);
+        return new PreparedClick(entry, clickRect);
+    }
+
+    public void scheduleEquipmentSlotAction(
+            Client client,
+            ClientThread clientThread,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            EquipmentInventorySlot slot,
+            int componentId,
+            String option,
+            int delayMs,
+            BooleanSupplier activeGuard)
+    {
+        scheduleEquipmentSlotAction(
+                client, clientThread, humanizer, profile,
+                slot, -1, componentId, option, delayMs, activeGuard, null);
+    }
+
+    public void scheduleEquipmentSlotAction(
+            Client client,
+            ClientThread clientThread,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            EquipmentInventorySlot slot,
+            int expectedItemId,
+            int componentId,
+            String option,
+            int delayMs,
+            BooleanSupplier activeGuard,
+            BooleanSupplier recheckOnClientThread)
+    {
+        if (client == null || slot == null || componentId <= 0 || option == null || option.isEmpty())
+        {
+            return;
+        }
+        ClientThread effectiveClientThread = resolveEffectiveClientThread(clientThread);
+        if (!synchronousTestMode && effectiveClientThread == null)
+        {
+            log.debug("[{}] Skipping equipment slot action without ClientThread off test mode", threadPrefix);
+            return;
+        }
+        long myGen = equipmentGeneration.incrementAndGet();
+        cancelFutures(equipmentFutures);
+
+        scheduleOnLane(getOrCreateEquipmentExecutor(), equipmentFutures, equipmentGeneration, myGen, delayMs, activeGuard, () ->
+        {
+            PreparedClick prepared = coreInput.runOnClientThread(client, effectiveClientThread, () ->
+                    prepareEquipmentSlotClickOnClientThread(
+                            client, humanizer, profile, slot, expectedItemId, componentId, option, recheckOnClientThread));
+            if (prepared != null && isStillValid(equipmentGeneration, myGen, activeGuard))
+            {
+                quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+            }
+        }, null);
+    }
+
+    private ClientThread resolveEffectiveClientThread(ClientThread clientThread)
+    {
+        return clientThread != null ? clientThread : Microbot.getClientThread();
+    }
+
+    private PreparedClick prepareEquipmentSlotClickOnClientThread(
+            Client client,
+            HelperHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            EquipmentInventorySlot slot,
+            int expectedItemId,
+            int componentId,
+            String option,
+            BooleanSupplier recheckOnClientThread)
+    {
+        if (client == null || client.getGameState() != GameState.LOGGED_IN || !HelperPrayerDebouncer.isPlayerAlive(client))
+        {
+            return null;
+        }
+        if (recheckOnClientThread != null && !recheckOnClientThread.getAsBoolean())
+        {
+            return null;
+        }
+        ItemContainer worn = client.getItemContainer(InventoryID.WORN);
+        Item[] items = worn != null ? worn.getItems() : null;
+        int idx = slot.getSlotIdx();
+        if (items == null || idx < 0 || idx >= items.length || items[idx] == null || items[idx].getId() <= 0)
+        {
+            return null;
+        }
+        if (expectedItemId > 0 && items[idx].getId() != expectedItemId)
+        {
+            return null;
+        }
+        ItemComposition comp = client.getItemDefinition(items[idx].getId());
+        String itemName = (comp != null && comp.getName() != null) ? comp.getName() : slot.name();
+        Rectangle liveBounds = resolveVisibleWidgetBounds(client, componentId);
+        Rectangle clickRect = resolveDispatchClickRect(
+                client, liveBounds, humanizer, "equip:" + slot.name(), profile);
+        NewMenuEntry entry = new NewMenuEntry()
+                .option(option)
+                .target("<col=ff9040>" + itemName + "</col>")
+                .identifier(1)
+                .opcode(MenuAction.CC_OP.getId())
+                .param0(-1)
+                .param1(componentId)
+                .itemId(-1);
+        return new PreparedClick(entry, clickRect);
     }
 
     public void scheduleSpecOrbClick(
@@ -1327,15 +1877,8 @@ public final class HelperMicroAssistDispatcher
                     return null;
                 }
                 int specOrbId = resolveSpecOrbComponentId(client);
-                Rectangle bounds = resolveWidgetBounds(client, specOrbId);
-                Rectangle rect = sampleClickBounds(
-                        humanizer,
-                        "spec:orb",
-                        bounds,
-                        profile,
-                        client.getCanvasWidth(),
-                        client.getCanvasHeight()
-                );
+                Rectangle liveBounds = resolveVisibleWidgetBounds(client, specOrbId);
+                Rectangle rect = resolveDispatchClickRect(client, liveBounds, humanizer, "spec:orb", profile);
                 NewMenuEntry entry = new NewMenuEntry()
                         .option("Use")
                         .target("<col=00ff00>Special Attack</col>")
@@ -1372,29 +1915,15 @@ public final class HelperMicroAssistDispatcher
         }
 
         Widget invContainer = client.getWidget(InterfaceID.Inventory.ITEMS);
-        String[] widgetActions = null;
-        if (invContainer != null)
-        {
-            Widget[] children = invContainer.getDynamicChildren();
-            if (children != null && slot < children.length && children[slot] != null)
-            {
-                widgetActions = children[slot].getActions();
-            }
-        }
+        Widget slotWidget = findInventorySlotWidget(getInventorySlotWidgets(invContainer), slot);
+        String[] widgetActions = slotWidget != null ? slotWidget.getActions() : null;
         ItemComposition comp = client.getItemDefinition(itemId);
         String[] compActions = comp != null ? comp.getInventoryActions() : null;
         int identifier = HelperClientInvoker.resolveInventoryCcOpIdentifier(
                 widgetActions, compActions, option, defaultIdentifier);
 
-        Rectangle rawBounds = resolveInventorySlotBounds(client, slot);
-        Rectangle clickRect = sampleClickBounds(
-                humanizer,
-                "inv:" + slot,
-                rawBounds,
-                profile,
-                client.getCanvasWidth(),
-                client.getCanvasHeight()
-        );
+        Rectangle liveBounds = resolveVisibleInventorySlotBounds(client, slot);
+        Rectangle clickRect = resolveDispatchClickRect(client, liveBounds, humanizer, "inv:" + slot, profile);
         NewMenuEntry entry = new NewMenuEntry()
                 .option(option)
                 .target(target != null ? target : "")
@@ -1437,6 +1966,10 @@ public final class HelperMicroAssistDispatcher
                     return;
                 }
                 task.run();
+            }
+            catch (Throwable t)
+            {
+                log.warn("[{}] Micro-assist task failed", threadPrefix, t);
             }
             finally
             {
@@ -1514,6 +2047,50 @@ public final class HelperMicroAssistDispatcher
                 });
             }
             return actionExecutor;
+        }
+    }
+
+    private ScheduledExecutorService getOrCreateConsumableExecutor()
+    {
+        ScheduledExecutorService exec = consumableExecutor;
+        if (exec != null && !exec.isShutdown())
+        {
+            return exec;
+        }
+        synchronized (executorLock)
+        {
+            if (consumableExecutor == null || consumableExecutor.isShutdown())
+            {
+                consumableExecutor = Executors.newSingleThreadScheduledExecutor(r ->
+                {
+                    Thread t = new Thread(r, threadPrefix + "-consumable");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            return consumableExecutor;
+        }
+    }
+
+    private ScheduledExecutorService getOrCreateEquipmentExecutor()
+    {
+        ScheduledExecutorService exec = equipmentExecutor;
+        if (exec != null && !exec.isShutdown())
+        {
+            return exec;
+        }
+        synchronized (executorLock)
+        {
+            if (equipmentExecutor == null || equipmentExecutor.isShutdown())
+            {
+                equipmentExecutor = Executors.newSingleThreadScheduledExecutor(r ->
+                {
+                    Thread t = new Thread(r, threadPrefix + "-equipment");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            return equipmentExecutor;
         }
     }
 }

@@ -32,6 +32,7 @@ public final class FortisFremennikGearSwitcher
 
     public static final int SAME_STYLE_RETRY_TICKS = 2;
     public static final long SAME_STYLE_RETRY_COOLDOWN_MS = 1_000L;
+    public static final int MANUAL_TARGET_LOCK_TICKS = 3;
 
     private static final List<String> EQUIP_VERBS = List.of("Wear", "Wield", "Equip");
 
@@ -104,6 +105,10 @@ public final class FortisFremennikGearSwitcher
     private int lastAttemptTick = Integer.MIN_VALUE;
     private long lastAttemptMs = Long.MIN_VALUE;
 
+    private FremStyle lockedManualStyle;
+    private int lockedManualNpcIndex = -1;
+    private int lockedManualUntilTick = Integer.MIN_VALUE;
+
     private Consumer<EquipAction> testDispatcher;
     private LongSupplier clockMillis = System::currentTimeMillis;
 
@@ -125,6 +130,41 @@ public final class FortisFremennikGearSwitcher
         lastTargetStyle = null;
         lastAttemptTick = Integer.MIN_VALUE;
         lastAttemptMs = Long.MIN_VALUE;
+        clearManualTargetLock();
+    }
+
+    public void lockManualTarget(FremStyle style, int npcIndex, int currentTick)
+    {
+        if (style == null || npcIndex < 0)
+        {
+            clearManualTargetLock();
+            return;
+        }
+        lockedManualStyle = style;
+        lockedManualNpcIndex = npcIndex;
+        lockedManualUntilTick = currentTick + MANUAL_TARGET_LOCK_TICKS;
+    }
+
+    public FremStyle getActiveLockedStyle(int currentTick, boolean npcStillAlive)
+    {
+        if (lockedManualStyle != null && npcStillAlive && currentTick < lockedManualUntilTick)
+        {
+            return lockedManualStyle;
+        }
+        clearManualTargetLock();
+        return null;
+    }
+
+    public int getLockedManualNpcIndex()
+    {
+        return lockedManualNpcIndex;
+    }
+
+    public void clearManualTargetLock()
+    {
+        lockedManualStyle = null;
+        lockedManualNpcIndex = -1;
+        lockedManualUntilTick = Integer.MIN_VALUE;
     }
 
     public boolean canAttemptSwitch(FremStyle targetStyle, int currentTick)
@@ -171,10 +211,15 @@ public final class FortisFremennikGearSwitcher
             dispatcher.accept(action);
         }
 
+        markDispatched(targetStyle, currentTick);
+        return true;
+    }
+
+    public void markDispatched(FremStyle targetStyle, int currentTick)
+    {
         lastTargetStyle = targetStyle;
         lastAttemptTick = currentTick;
         lastAttemptMs = clockMillis.getAsLong();
-        return true;
     }
 
     public static List<String> parseConfiguredEntries(String rawConfig)

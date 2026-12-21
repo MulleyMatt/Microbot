@@ -112,4 +112,30 @@ public class FortisFremennikGearSwitcherTest
         assertTrue(plan.isBlockedTwoHandedForFullInventory());
         assertTrue(plan.getActions().isEmpty());
     }
+
+    @Test
+    public void testManualTargetLockExpiresAndClearsOnDeathOrReset()
+    {
+        FortisFremennikGearSwitcher switcher = new FortisFremennikGearSwitcher();
+        switcher.lockManualTarget(FortisFremennikGearSwitcher.FremStyle.MELEE, 42, 10);
+
+        assertEquals(42, switcher.getLockedManualNpcIndex());
+        assertEquals(FortisFremennikGearSwitcher.FremStyle.MELEE, switcher.getActiveLockedStyle(10, true));
+        assertEquals(FortisFremennikGearSwitcher.FremStyle.MELEE, switcher.getActiveLockedStyle(12, true));
+
+        // Expired at tick 10 + MANUAL_TARGET_LOCK_TICKS (13)
+        assertEquals(null, switcher.getActiveLockedStyle(13, true));
+        assertEquals(-1, switcher.getLockedManualNpcIndex());
+
+        // Clears immediately when locked NPC dies
+        switcher.lockManualTarget(FortisFremennikGearSwitcher.FremStyle.RANGED, 55, 20);
+        assertEquals(null, switcher.getActiveLockedStyle(21, false));
+        assertEquals(-1, switcher.getLockedManualNpcIndex());
+
+        // Clears on reset()
+        switcher.lockManualTarget(FortisFremennikGearSwitcher.FremStyle.MAGIC, 66, 30);
+        switcher.reset();
+        assertEquals(-1, switcher.getLockedManualNpcIndex());
+        assertEquals(null, switcher.getActiveLockedStyle(30, true));
+    }
 }

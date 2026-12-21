@@ -8,6 +8,7 @@ import net.runelite.api.GraphicsObject;
 import net.runelite.api.GroundObject;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
+import net.runelite.api.Perspective;
 import net.runelite.api.Player;
 import net.runelite.api.Prayer;
 import net.runelite.api.WorldView;
@@ -38,7 +39,9 @@ import java.util.regex.Pattern;
  */
 public final class FortisWaveHandler
 {
-    private static final Pattern WAVE_MESSAGE_PATTERN = Pattern.compile("^Wave:\\s*(\\d+)$");
+    private static final Pattern WAVE_MESSAGE_PATTERN = Pattern.compile("^Wave:\\s*(\\d+)(?:\\b.*)?$");
+    private static final Pattern WAVE_COMPLETE_PATTERN = Pattern.compile("^Wave\\s+(\\d+)\\s+completed!.*");
+    private static final int BETWEEN_WAVE_DISABLE_WINDOW_TICKS = 6;
 
     @Value
     public static class TrackedNpcInfo
@@ -58,9 +61,9 @@ public final class FortisWaveHandler
     public static class WaveStateSnapshot
     {
         public static final WaveStateSnapshot EMPTY = new WaveStateSnapshot(
-                false, 1, false, false, false, -1, 0,
+                false, 1, false, false, false, false, false, false, -1, 0,
                 FortisModifierState.EMPTY,
-                null, null, null, false,
+                null, false, null, null, false,
                 Collections.emptyList(),
                 Collections.emptySet(),
                 Collections.emptySet(),
@@ -74,12 +77,16 @@ public final class FortisWaveHandler
         boolean insideColosseum;
         int waveNumber;
         boolean intermissionOpen;
+        boolean blockingUiOpen;
+        boolean waveStarted;
+        boolean waveStarting;
         boolean combatActive;
         boolean solPresent;
         int ticksSinceWaveStart;
         int reinforcementTicksRemaining;
         FortisModifierState modifiers;
         Prayer requiredOverhead;
+        boolean preWaveOverheadFallback;
         FortisPrayerEngine.ScheduledThreat answeringThreat;
         FortisPrayerEngine.ScheduledThreat upcomingThreat;
         boolean prayerConflict;
@@ -98,9 +105,12 @@ public final class FortisWaveHandler
     private final Set<WorldPoint> moltenSandTiles = new LinkedHashSet<>();
 
     private int waveNumber = 1;
-    private boolean prevIntermissionOpen = false;
+    private boolean waveStarted = false;
+    private boolean sawHostilesThisWave = false;
     private int waveStartTick = -1;
     private boolean waveCleared = false;
+    private boolean pendingBetweenWaveDisable = false;
+    private int waveClearedTick = -1;
     private volatile WaveStateSnapshot snapshot = WaveStateSnapshot.EMPTY;
 
     FortisPrayerEngine getPrayerEngine()
@@ -123,15 +133,45 @@ public final class FortisWaveHandler
         return waveCleared;
     }
 
+    boolean isWaveStarted()
+    {
+        return waveStarted;
+    }
+
+    boolean shouldDisablePrayersBetweenWaves(int currentTick)
+    {
+        return pendingBetweenWaveDisable
+                && (waveClearedTick < 0 || currentTick - waveClearedTick <= BETWEEN_WAVE_DISABLE_WINDOW_TICKS);
+    }
+
+    void markBetweenWaveDisableComplete()
+    {
+        pendingBetweenWaveDisable = false;
+    }
+
+    private void markWaveCleared(int currentTick)
+    {
+        waveStarted = false;
+        waveCleared = true;
+        sawHostilesThisWave = false;
+        waveStartTick = -1;
+        waveClearedTick = currentTick;
+        pendingBetweenWaveDisable = true;
+        prayerEngine.reset();
+    }
+
     void reset()
     {
         prayerEngine.reset();
         volatilityExpiries.clear();
         moltenSandTiles.clear();
         waveNumber = 1;
-        prevIntermissionOpen = false;
+        waveStarted = false;
+        sawHostilesThisWave = false;
         waveStartTick = -1;
         waveCleared = false;
+        pendingBetweenWaveDisable = false;
+        waveClearedTick = -1;
         snapshot = WaveStateSnapshot.EMPTY;
     }
 
@@ -142,17 +182,42 @@ public final class FortisWaveHandler
             return;
         }
         String plain = Text.removeTags(rawMessage).trim();
+        if (plain.contains("Sol Heredit jumps down from his seat"))
+        {
+            waveNumber = 12;
+            waveStarted = true;
+            waveStartTick = currentTick;
+            waveCleared = false;
+            sawHostilesThisWave = false;
+            pendingBetweenWaveDisable = false;
+            volatilityExpiries.clear();
+            prayerEngine.reset();
+            return;
+        }
         Matcher m = WAVE_MESSAGE_PATTERN.matcher(plain);
         if (m.matches())
         {
             waveNumber = Integer.parseInt(m.group(1));
+            waveStarted = true;
             waveStartTick = currentTick;
             waveCleared = false;
+            sawHostilesThisWave = false;
+            pendingBetweenWaveDisable = false;
             volatilityExpiries.clear();
+            prayerEngine.reset();
+            return;
+        }
+        Matcher cm = WAVE_COMPLETE_PATTERN.matcher(plain);
+        if (cm.matches())
+        {
+            int completed = Integer.parseInt(cm.group(1));
+            waveNumber = Math.min(12, completed + 1);
+            markWaveCleared(currentTick);
         }
         else if (plain.startsWith("Wave completed!"))
         {
-            waveCleared = true;
+            waveNumber = Math.min(12, waveNumber + 1);
+            markWaveCleared(currentTick);
         }
     }
 
@@ -170,13 +235,13 @@ public final class FortisWaveHandler
                 && modifiers.getVolatility() > 0
                 && FortisColosseumConstants.DEATH_ANIMATION_IDS.contains(animId)
                 && client != null
-                && npc.getWorldLocation() != null)
+                && (npc.getWorldLocation() != null || npc.getLocalLocation() != null))
         {
-            WorldPoint swTemplate = toTemplatePoint(client, npc.getLocalLocation());
+            NPCComposition comp = npc.getTransformedComposition();
+            int size = comp != null ? Math.max(1, comp.getSize()) : 1;
+            WorldPoint swTemplate = resolveNpcSwTemplate(client, client.getTopLevelWorldView(), npc, size);
             if (swTemplate != null)
             {
-                NPCComposition comp = npc.getTransformedComposition();
-                int size = comp != null ? Math.max(1, comp.getSize()) : 1;
                 for (WorldPoint tile : FortisColosseumArenaSolver.computeVolatilityDangerTiles(swTemplate, size, modifiers.getVolatility()))
                 {
                     volatilityExpiries.put(tile, currentTick + 4);
@@ -263,12 +328,7 @@ public final class FortisWaveHandler
         }
 
         boolean intermissionOpen = isIntermissionVisible(client);
-        if (prevIntermissionOpen && !intermissionOpen)
-        {
-            waveStartTick = currentTick;
-            waveCleared = false;
-        }
-        prevIntermissionOpen = intermissionOpen;
+        boolean blockingUiOpen = intermissionOpen || isDialogueVisible(client);
 
         pruneExpiredVolatility(currentTick);
         Set<WorldPoint> artilleryTiles = scanArtilleryTiles(client, worldView);
@@ -298,9 +358,9 @@ public final class FortisWaveHandler
                 continue;
             }
 
-            WorldPoint swTemplate = toTemplatePoint(client, npc.getLocalLocation());
             NPCComposition comp = npc.getTransformedComposition();
             int size = comp != null ? Math.max(1, comp.getSize()) : 1;
+            WorldPoint swTemplate = resolveNpcSwTemplate(client, worldView, npc, size);
 
             if (id == FortisColosseumConstants.NPC_BEE_SWARM && !npc.isDead() && swTemplate != null)
             {
@@ -374,20 +434,35 @@ public final class FortisWaveHandler
             ));
         }
 
-        if (hasLivingHostiles && waveStartTick < 0)
+        if (hasLivingHostiles)
         {
-            waveStartTick = currentTick;
+            sawHostilesThisWave = true;
+            waveStarted = true;
             waveCleared = false;
+            pendingBetweenWaveDisable = false;
+            if (waveStartTick < 0)
+            {
+                waveStartTick = currentTick;
+            }
         }
-        if (!hasLivingHostiles && waveStartTick >= 0 && !intermissionOpen && currentTick - waveStartTick > 2)
+        else if (intermissionOpen)
         {
-            waveCleared = true;
+            waveStarted = false;
+            waveStartTick = -1;
+        }
+        else if (sawHostilesThisWave)
+        {
+            markWaveCleared(currentTick);
         }
 
-        int ticksSinceStart = waveStartTick >= 0 ? Math.max(0, currentTick - waveStartTick) : -1;
-        int reinforcementRemaining = waveStartTick >= 0
+        int ticksSinceStart = (waveStarted && waveStartTick >= 0) ? Math.max(0, currentTick - waveStartTick) : -1;
+        int reinforcementRemaining = (waveStarted && waveStartTick >= 0)
                 ? Math.max(0, FortisColosseumConstants.WAVE_REINFORCEMENT_TICKS - ticksSinceStart)
                 : FortisColosseumConstants.WAVE_REINFORCEMENT_TICKS;
+        boolean waveStarting = waveStarted
+                && !blockingUiOpen
+                && ticksSinceStart >= 0
+                && ticksSinceStart < FortisColosseumConstants.WAVE_START_TARGET_TICK;
 
         Prayer activeOverhead = resolveActiveOverhead(client);
         FortisPrayerEngine.Decision prayerDecision = prayerEngine.evaluate(
@@ -410,10 +485,37 @@ public final class FortisWaveHandler
         );
         FortisColosseumArenaSolver.GuidancePlan guidance = FortisColosseumArenaSolver.solveNextAction(arenaInput);
 
-        Prayer requiredOverhead = prayerDecision.getPrayer();
-        if (requiredOverhead == null && (intermissionOpen || !hasLivingHostiles || (ticksSinceStart >= 0 && ticksSinceStart < FortisColosseumConstants.WAVE_START_TARGET_TICK)))
+        Prayer requiredOverhead;
+        boolean preWaveOverheadFallback = false;
+        FortisPrayerEngine.ScheduledThreat answeringThreat;
+        FortisPrayerEngine.ScheduledThreat upcomingThreat;
+        boolean prayerConflict;
+
+        if (blockingUiOpen || !waveStarted)
         {
-            requiredOverhead = guidance.getRecommendedPreWavePrayer();
+            requiredOverhead = null;
+            answeringThreat = null;
+            upcomingThreat = null;
+            prayerConflict = false;
+        }
+        else
+        {
+            answeringThreat = prayerDecision.getAnswering();
+            upcomingThreat = prayerDecision.getUpcoming();
+            prayerConflict = prayerDecision.isConflict();
+            if (prayerDecision.getPrayer() != null)
+            {
+                requiredOverhead = prayerDecision.getPrayer();
+            }
+            else if (waveStarting)
+            {
+                requiredOverhead = guidance.getRecommendedPreWavePrayer();
+                preWaveOverheadFallback = requiredOverhead != null;
+            }
+            else
+            {
+                requiredOverhead = null;
+            }
         }
 
         Set<WorldPoint> volSnapshot = new LinkedHashSet<>(volatilityExpiries.keySet());
@@ -432,15 +534,19 @@ public final class FortisWaveHandler
                 true,
                 waveNumber,
                 intermissionOpen,
+                blockingUiOpen,
+                waveStarted,
+                waveStarting,
                 hasLivingHostiles,
                 solPresent,
                 ticksSinceStart,
                 reinforcementRemaining,
                 modifiers,
                 requiredOverhead,
-                prayerDecision.getAnswering(),
-                prayerDecision.getUpcoming(),
-                prayerDecision.isConflict(),
+                preWaveOverheadFallback,
+                answeringThreat,
+                upcomingThreat,
+                prayerConflict,
                 Collections.unmodifiableList(trackedInfos),
                 Collections.unmodifiableSet(artilleryTiles),
                 Collections.unmodifiableSet(sandSnapshot),
@@ -503,8 +609,25 @@ public final class FortisWaveHandler
     private static boolean isIntermissionVisible(Client client)
     {
         return isWidgetVisible(client, InterfaceID.ColosseumIntermission2.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.ColosseumIntermission2.FRAME)
+                || isWidgetVisible(client, InterfaceID.ColosseumIntermission2.MOD_BUTTONS)
+                || isWidgetVisible(client, InterfaceID.ColosseumIntermission2.MOD_BUTTON_1)
                 || isWidgetVisible(client, InterfaceID.ColosseumReward.FRAME)
-                || isWidgetVisible(client, InterfaceID.ColosseumIntermission.UNIVERSE);
+                || isWidgetVisible(client, InterfaceID.ColosseumReward.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.ColosseumIntermission.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.ColosseumIntermission.FRAME)
+                || isWidgetVisible(client, InterfaceID.ColosseumRewardChest2.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.ColosseumRewardChest2.FRAME)
+                || isWidgetVisible(client, InterfaceID.ColosseumRewardChest.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.ColosseumRewardChest.FRAME);
+    }
+
+    private static boolean isDialogueVisible(Client client)
+    {
+        return isWidgetVisible(client, InterfaceID.ChatLeft.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.ChatRight.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.Chatmenu.UNIVERSE)
+                || isWidgetVisible(client, InterfaceID.Messagebox.UNIVERSE);
     }
 
     private static boolean isWidgetVisible(Client client, int componentId)
@@ -528,6 +651,32 @@ public final class FortisWaveHandler
             return Prayer.PROTECT_FROM_MELEE;
         }
         return null;
+    }
+
+    static WorldPoint resolveNpcSwTemplate(Client client, WorldView worldView, NPC npc, int size)
+    {
+        if (client == null || npc == null)
+        {
+            return null;
+        }
+        int clampedSize = Math.max(1, size);
+        WorldPoint worldLoc = npc.getWorldLocation();
+        if (worldLoc != null && worldView != null)
+        {
+            LocalPoint swLocal = LocalPoint.fromWorld(worldView, worldLoc);
+            if (swLocal != null)
+            {
+                return toTemplatePoint(client, swLocal);
+            }
+        }
+        LocalPoint centerLocal = npc.getLocalLocation();
+        if (centerLocal == null)
+        {
+            return null;
+        }
+        int halfOffset = ((clampedSize - 1) * Perspective.LOCAL_TILE_SIZE) / 2;
+        LocalPoint swLocal = new LocalPoint(centerLocal.getX() - halfOffset, centerLocal.getY() - halfOffset, centerLocal.getWorldView());
+        return toTemplatePoint(client, swLocal);
     }
 
     static WorldPoint toTemplatePoint(Client client, LocalPoint localPoint)
