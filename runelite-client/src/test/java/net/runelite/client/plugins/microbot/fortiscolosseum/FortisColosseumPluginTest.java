@@ -841,6 +841,8 @@ public class FortisColosseumPluginTest
                 FortisWaveHandler.resolveNpcSwTemplate(fx.client, fx.wv, npc, 3));
 
         // Live getWorldLocation() path takes precedence over local center
+        when(fx.wv.getSizeX()).thenReturn(104);
+        when(fx.wv.getSizeY()).thenReturn(104);
         when(npc.getWorldLocation()).thenReturn(FortisColosseumConstants.templatePoint(24, 39));
         assertEquals(FortisColosseumConstants.templatePoint(24, 39),
                 FortisWaveHandler.resolveNpcSwTemplate(fx.client, fx.wv, npc, 3));
