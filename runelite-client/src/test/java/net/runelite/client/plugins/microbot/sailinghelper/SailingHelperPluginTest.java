@@ -7,6 +7,7 @@ import net.runelite.api.GameState;
 import net.runelite.api.GroundObject;
 import net.runelite.api.IndexedObjectSet;
 import net.runelite.api.MenuAction;
+import net.runelite.api.NPC;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.Player;
 import net.runelite.api.Point;
@@ -14,13 +15,16 @@ import net.runelite.api.Scene;
 import net.runelite.api.Tile;
 import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GroundObjectSpawned;
+import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.WorldViewUnloaded;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.ObjectID1;
 import net.runelite.api.gameval.VarbitID;
@@ -70,6 +74,7 @@ public class SailingHelperPluginTest
         assertEquals(SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, defaults.windMoteMode());
         assertEquals(SailingFetidPoolDetector.DEFAULT_LOOKAHEAD_TILES, defaults.fetidPoolLookaheadTiles());
         assertTrue(defaults.autoStopNavigatingInDock());
+        assertTrue(defaults.autoClickJubblyFlagsAndToads());
         assertTrue(defaults.enableMenuSwaps());
         assertEquals(SailingHelperConfig.SupplyFilterScope.CURRENT_MILESTONE, defaults.supplyFilterScope());
     }
@@ -743,6 +748,221 @@ public class SailingHelperPluginTest
         plugin.advanceTicksForTest(1);
         assertFalse(plugin.tryAutoStopNavigatingAtDock(new WorldPoint(3080, 2985, 0)));
         assertEquals(1, dispatched.size());
+    }
+
+    @Test
+    public void testAutoClickJubblyToadSupplyAndFlagsRespectsSafetyFilters() throws Exception
+    {
+        SailingHelperPlugin plugin = new SailingHelperPlugin();
+        Client client = mock(Client.class);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getVarbitValue(VarbitID.SAILING_BT_JUBBLY_JIVE_MASTER_STATE)).thenReturn(2);
+
+        WorldView topWv = mock(WorldView.class);
+        when(topWv.isTopLevel()).thenReturn(true);
+        when(topWv.getId()).thenReturn(WorldView.TOPLEVEL);
+        when(topWv.getPlane()).thenReturn(0);
+        when(topWv.getBaseX()).thenReturn(2200);
+        when(topWv.getBaseY()).thenReturn(2900);
+
+        // Toad Supply boat at (2245, 3009)
+        GameObject supplyObj = mockTopLevelGameObject(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_PARENT, topWv, new WorldPoint(2245, 3009, 0));
+        ObjectComposition supplyParent = mockMultilocParent(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_CHILD, "Balloon toad pile", "Collect-from");
+        when(client.getObjectDefinition(ObjectID1.SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_PARENT)).thenReturn(supplyParent);
+
+        // Yellow visual pillar (MUST NEVER BE CLICKED) and active Yellow clickbox (59130)
+        GameObject yellowVisual = mockTopLevelGameObject(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_1_PARENT, topWv, new WorldPoint(2295, 2989, 0));
+        GameObject yellowClickbox = mockTopLevelGameObject(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_PARENT, topWv, new WorldPoint(2295, 2989, 0));
+        ObjectComposition yellowVisualParent = mockMultilocParent(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK1_NO_TOAD, "Outcrop", "Launch-toad-at");
+        ObjectComposition yellowClickboxParent = mockMultilocParent(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1, "Outcrop", "Launch-toad-at");
+        when(client.getObjectDefinition(ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_1_PARENT)).thenReturn(yellowVisualParent);
+        when(client.getObjectDefinition(ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_PARENT)).thenReturn(yellowClickboxParent);
+
+        // Green clickbox (59124 - MUST NEVER BE CLICKED)
+        GameObject greenClickbox = mockTopLevelGameObject(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_0_PARENT, topWv, new WorldPoint(2265, 3003, 0));
+        ObjectComposition greenClickboxParent = mockMultilocParent(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_0, "Outcrop", "Launch-toad-at");
+        when(client.getObjectDefinition(ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_0_PARENT)).thenReturn(greenClickboxParent);
+
+        // Blue clickbox (59142) with Jubbly bird perched on it (MUST BE SKIPPED)
+        GameObject blueClickbox = mockTopLevelGameObject(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_3_PARENT, topWv, new WorldPoint(2350, 3000, 0));
+        ObjectComposition blueClickboxParent = mockMultilocParent(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_3, "Outcrop", "Launch-toad-at");
+        when(client.getObjectDefinition(ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_3_PARENT)).thenReturn(blueClickboxParent);
+        NPC bird = mock(NPC.class);
+        when(bird.getId()).thenReturn(NpcID.SAILING_BT_JUBBLY_JIVE_BIRD);
+        when(bird.getWorldLocation()).thenReturn(new WorldPoint(2350, 3000, 0));
+
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", new SailingHelperConfig() {});
+        plugin.setSnapshotForTest(SailingSnapshot.builder()
+                .boardedBoat(true)
+                .inTrial(true)
+                .sailingLevel(58)
+                .constructionLevel(47)
+                .build());
+        injectTrialState(plugin.getTrialTracker(), new SailingTrialTracker.TrialState(
+                SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
+                SailingTrialRoutes.TrialRank.MARLIN,
+                10, 321, 0, 3, 0, 56, false, true, 9));
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.setInvokeActionForTest((entry, rect) -> dispatched.add(entry));
+
+        for (GameObject go : Arrays.asList(supplyObj, yellowVisual, yellowClickbox, greenClickbox, blueClickbox))
+        {
+            GameObjectSpawned ev = new GameObjectSpawned();
+            ev.setGameObject(go);
+            plugin.onGameObjectSpawned(ev);
+        }
+        NpcSpawned birdSpawn = new NpcSpawned(bird);
+        plugin.onNpcSpawned(birdSpawn);
+
+        // 1. In range of Toad Supply boat -> Collect-from on 59169
+        assertTrue(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2248, 3009, 0)));
+        assertEquals(1, dispatched.size());
+        assertEquals(MenuAction.GAME_OBJECT_FIRST_OPTION, dispatched.get(0).getType());
+        assertEquals(ObjectID1.SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_PARENT, dispatched.get(0).getIdentifier());
+        assertEquals(WorldView.TOPLEVEL, dispatched.get(0).getWorldViewId());
+        assertEquals("Collect-from", dispatched.get(0).getOption());
+        assertEquals("Balloon toad pile", dispatched.get(0).getTarget());
+
+        // 2. Near Green clickbox -> MUST NOT click
+        plugin.advanceTicksForTest(3);
+        assertFalse(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2265, 3003, 0)));
+        assertEquals(1, dispatched.size());
+
+        // 3. Near Bird-occupied Blue clickbox -> MUST NOT click
+        plugin.advanceTicksForTest(3);
+        assertFalse(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2350, 3000, 0)));
+        assertEquals(1, dispatched.size());
+
+        // 4. Near Yellow -> MUST click clickbox 59130 (NOT visual 59127)
+        plugin.advanceTicksForTest(3);
+        assertTrue(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2295, 2995, 0)));
+        assertEquals(2, dispatched.size());
+        assertEquals(MenuAction.GAME_OBJECT_FIRST_OPTION, dispatched.get(1).getType());
+        assertEquals(ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_PARENT, dispatched.get(1).getIdentifier());
+        assertEquals(WorldView.TOPLEVEL, dispatched.get(1).getWorldViewId());
+        assertEquals("Launch-toad-at", dispatched.get(1).getOption());
+        assertEquals("Outcrop", dispatched.get(1).getTarget());
+
+        // 5. Yellow flipped to NOOP -> MUST NOT click
+        ObjectComposition yellowNoopParent = mockMultilocParent(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_NOOP, "Outcrop", "Launch-toad-at");
+        when(client.getObjectDefinition(ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_PARENT)).thenReturn(yellowNoopParent);
+        plugin.advanceTicksForTest(3);
+        assertFalse(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2295, 2995, 0)));
+        assertEquals(2, dispatched.size());
+
+        // 6. Toggle OFF -> MUST NOT click and clears lastInRangeJubblyTarget
+        when(client.getObjectDefinition(ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_PARENT)).thenReturn(yellowClickboxParent);
+        injectField(plugin, "config", new SailingHelperConfig()
+        {
+            @Override
+            public boolean autoClickJubblyFlagsAndToads()
+            {
+                return false;
+            }
+        });
+        plugin.advanceTicksForTest(3);
+        assertFalse(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2295, 2995, 0)));
+        assertNull(plugin.getLastInRangeJubblyTarget());
+        assertEquals(2, dispatched.size());
+
+        // 7. Blocking UI (menu open) with toggle ON -> MUST NOT click and clears lastInRangeJubblyTarget
+        injectField(plugin, "config", new SailingHelperConfig() {});
+        when(client.isMenuOpen()).thenReturn(true);
+        plugin.advanceTicksForTest(3);
+        assertFalse(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2295, 2995, 0)));
+        assertNull(plugin.getLastInRangeJubblyTarget());
+        assertEquals(2, dispatched.size());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testResolvePlayerMainWorldPointUsesTransformToMainWorld() throws Exception
+    {
+        SailingHelperPlugin plugin = new SailingHelperPlugin();
+        Client client = mock(Client.class);
+        WorldView topWv = mock(WorldView.class);
+        when(topWv.isTopLevel()).thenReturn(true);
+        when(topWv.getId()).thenReturn(WorldView.TOPLEVEL);
+        when(topWv.getPlane()).thenReturn(0);
+        when(topWv.getBaseX()).thenReturn(2200);
+        when(topWv.getBaseY()).thenReturn(2900);
+        when(client.getTopLevelWorldView()).thenReturn(topWv);
+        when(client.isInInstancedRegion()).thenReturn(false);
+
+        WorldView boatWv = mockBoatWorldView(7);
+        Player player = mock(Player.class);
+        LocalPoint helmLocal = new LocalPoint(512, 512, boatWv);
+        when(player.getWorldView()).thenReturn(boatWv);
+        when(player.getLocalLocation()).thenReturn(helmLocal);
+        when(client.getLocalPlayer()).thenReturn(player);
+
+        LocalPoint mainHelmLocal = LocalPoint.fromScene(95, 89, topWv);
+        LocalPoint boatCenterLocal = LocalPoint.fromScene(98, 92, topWv);
+        WorldEntity boatEntity = mock(WorldEntity.class);
+        when(boatEntity.transformToMainWorld(helmLocal)).thenReturn(mainHelmLocal);
+        when(boatEntity.getLocalLocation()).thenReturn(boatCenterLocal);
+        IndexedObjectSet<WorldEntity> worldEntities = mock(IndexedObjectSet.class);
+        when(worldEntities.byIndex(7)).thenReturn(boatEntity);
+        doReturn(worldEntities).when(topWv).worldEntities();
+        when(client.getWorldView(WorldView.TOPLEVEL)).thenReturn(topWv);
+
+        injectField(plugin, "client", client);
+
+        WorldPoint result = plugin.resolvePlayerMainWorldPoint();
+        verify(boatEntity).transformToMainWorld(helmLocal);
+        assertEquals(new WorldPoint(2295, 2989, 0), result);
+
+        // Fallback to boat center when transformToMainWorld throws
+        when(boatEntity.transformToMainWorld(helmLocal)).thenThrow(new RuntimeException("transient"));
+        assertEquals(new WorldPoint(2298, 2992, 0), plugin.resolvePlayerMainWorldPoint());
+
+        // Null-safe when client.getWorldView returns null during unload
+        when(client.getWorldView(WorldView.TOPLEVEL)).thenReturn(null);
+        assertNull(plugin.resolvePlayerMainWorldPoint());
+    }
+
+    private static GameObject mockTopLevelGameObject(int id, WorldView topWv, WorldPoint wp)
+    {
+        GameObject obj = mock(GameObject.class);
+        when(obj.getId()).thenReturn(id);
+        when(obj.getWorldView()).thenReturn(topWv);
+        when(obj.getWorldLocation()).thenReturn(wp);
+        when(obj.getSceneMinLocation()).thenReturn(new Point(wp.getX() - 2200, wp.getY() - 2900));
+        when(obj.getSceneMaxLocation()).thenReturn(new Point(wp.getX() - 2200, wp.getY() - 2900));
+        return obj;
+    }
+
+    private static ObjectComposition mockMultilocParent(int impostorId, String name, String action)
+    {
+        ObjectComposition impostor = mock(ObjectComposition.class);
+        when(impostor.getId()).thenReturn(impostorId);
+        when(impostor.getName()).thenReturn(name);
+        when(impostor.getActions()).thenReturn(new String[]{action, null, null, null, null});
+
+        ObjectComposition parent = mock(ObjectComposition.class);
+        when(parent.getImpostorIds()).thenReturn(new int[]{impostorId});
+        when(parent.getImpostor()).thenReturn(impostor);
+        return parent;
+    }
+
+    private static void injectTrialState(SailingTrialTracker tracker, SailingTrialTracker.TrialState state) throws Exception
+    {
+        Field f = SailingTrialTracker.class.getDeclaredField("currentTrial");
+        f.setAccessible(true);
+        f.set(tracker, state);
     }
 
     private static WorldView mockBoatWorldView(int worldViewId)

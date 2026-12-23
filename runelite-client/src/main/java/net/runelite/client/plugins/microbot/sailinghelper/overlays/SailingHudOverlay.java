@@ -5,9 +5,11 @@ import net.runelite.api.GameState;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingCourierAdvisor;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingHelperConfig;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingHelperPlugin;
+import net.runelite.client.plugins.microbot.sailinghelper.SailingJubblyJiveAutoClicker;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingRouteSolver;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingRouteStep;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingSnapshot;
+import net.runelite.client.plugins.microbot.sailinghelper.SailingTrialRoutes;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingTrialTracker;
 import net.runelite.client.ui.overlay.OverlayPanel;
 import net.runelite.client.ui.overlay.OverlayPosition;
@@ -140,6 +142,18 @@ public class SailingHudOverlay extends OverlayPanel
                     .leftColor(PENDING_COLOR)
                     .rightColor(Color.MAGENTA)
                     .build());
+
+            if (trial.getLocation() == SailingTrialRoutes.TrialLocation.JUBBLY_JIVE)
+            {
+                boolean autoEnabled = config.autoClickJubblyFlagsAndToads();
+                String statusText = resolveJubblyAutoStatus(autoEnabled, trial.getToadCount(), plugin.getLastInRangeJubblyTarget());
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Toads: " + trial.getToadCount() + (autoEnabled ? " (Auto ON)" : " (Auto OFF)"))
+                        .right(statusText)
+                        .leftColor(autoEnabled ? DONE_COLOR : MUTED_COLOR)
+                        .rightColor(autoEnabled && plugin.getLastInRangeJubblyTarget() != null ? STEP_COLOR : PENDING_COLOR)
+                        .build());
+            }
         }
         else if (!plugin.getActiveCourierTasks().isEmpty())
         {
@@ -229,5 +243,24 @@ public class SailingHudOverlay extends OverlayPanel
             return "0:00";
         }
         return String.format("%d:%02d", totalSeconds / 60, totalSeconds % 60);
+    }
+
+    private static String resolveJubblyAutoStatus(
+            boolean autoEnabled,
+            int toadCount,
+            SailingJubblyJiveAutoClicker.TargetDecision target)
+    {
+        if (autoEnabled && target != null)
+        {
+            if (target.getKind() == SailingJubblyJiveAutoClicker.TargetKind.COLLECT_TOADS)
+            {
+                return "COLLECTING";
+            }
+            if (target.getColor() != null)
+            {
+                return "THROWING " + target.getColor().getDisplayName().toUpperCase();
+            }
+        }
+        return toadCount > 0 ? "Watching Flags" : "Need Toads";
     }
 }

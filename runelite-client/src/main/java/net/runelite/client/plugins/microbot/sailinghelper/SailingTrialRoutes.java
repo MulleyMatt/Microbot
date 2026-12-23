@@ -2,8 +2,9 @@ package net.runelite.client.plugins.microbot.sailinghelper;
 
 import lombok.Getter;
 import net.runelite.api.coords.WorldPoint;
-import net.runelite.api.gameval.ObjectID;
+import net.runelite.api.gameval.ObjectID1;
 
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -49,27 +50,143 @@ public final class SailingTrialRoutes
     @Getter
     public enum ToadFlagColor
     {
-        GREEN(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_0_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_0_PARENT),
-        YELLOW(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_1_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_PARENT),
-        RED(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_2_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_2_PARENT),
-        BLUE(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_3_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_3_PARENT),
-        ORANGE(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_4_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_4_PARENT),
-        TEAL(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_5_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_5_PARENT),
-        PINK(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_6_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_6_PARENT),
-        WHITE(ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_7_PARENT, ObjectID.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_7_PARENT);
+        GREEN(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_0_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK0_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK0_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_0_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_0_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_0,
+                "Green",
+                new Color(55, 220, 95)
+        ),
+        YELLOW(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_1_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK1_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK1_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_1,
+                "Yellow",
+                new Color(255, 230, 60)
+        ),
+        RED(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_2_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK2_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK2_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_2_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_2_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_2,
+                "Red",
+                new Color(255, 85, 85)
+        ),
+        BLUE(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_3_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK3_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK3_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_3_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_3_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_3,
+                "Blue",
+                new Color(85, 165, 255)
+        ),
+        ORANGE(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_4_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK4_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK4_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_4_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_4_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_4,
+                "Orange",
+                new Color(255, 165, 45)
+        ),
+        TEAL(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_5_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK5_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK5_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_5_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_5_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_5,
+                "Teal",
+                new Color(65, 225, 215)
+        ),
+        PINK(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_6_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK6_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK6_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_6_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_6_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_6,
+                "Purple",
+                new Color(210, 95, 255)
+        ),
+        WHITE(
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_7_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK7_NO_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_ROCK7_TOAD,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_7_PARENT,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_7_NOOP,
+                ObjectID1.SAILING_BT_JUBBLY_JIVE_PILLAR_CLICKBOX_7,
+                "White",
+                new Color(235, 240, 245)
+        );
 
         private final int pillarParentId;
+        private final int pillarNoToadImpostorId;
+        private final int pillarToadImpostorId;
         private final int clickboxParentId;
+        private final int noopClickboxImpostorId;
+        private final int activeClickboxImpostorId;
+        private final String displayName;
+        private final Color overlayColor;
 
-        ToadFlagColor(int pillarParentId, int clickboxParentId)
+        ToadFlagColor(
+                int pillarParentId,
+                int pillarNoToadImpostorId,
+                int pillarToadImpostorId,
+                int clickboxParentId,
+                int noopClickboxImpostorId,
+                int activeClickboxImpostorId,
+                String displayName,
+                Color overlayColor)
         {
             this.pillarParentId = pillarParentId;
+            this.pillarNoToadImpostorId = pillarNoToadImpostorId;
+            this.pillarToadImpostorId = pillarToadImpostorId;
             this.clickboxParentId = clickboxParentId;
+            this.noopClickboxImpostorId = noopClickboxImpostorId;
+            this.activeClickboxImpostorId = activeClickboxImpostorId;
+            this.displayName = displayName;
+            this.overlayColor = overlayColor;
         }
 
         public boolean matchesObjectId(int objectId)
         {
             return objectId == pillarParentId || objectId == clickboxParentId;
+        }
+
+        public static ToadFlagColor fromClickboxParentId(int objectId)
+        {
+            for (ToadFlagColor color : values())
+            {
+                if (color.clickboxParentId == objectId)
+                {
+                    return color;
+                }
+            }
+            return null;
+        }
+
+        public static ToadFlagColor fromAnyObjectId(int objectId)
+        {
+            for (ToadFlagColor color : values())
+            {
+                if (color.matchesObjectId(objectId))
+                {
+                    return color;
+                }
+            }
+            return null;
         }
     }
 

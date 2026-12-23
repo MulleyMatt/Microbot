@@ -18,6 +18,7 @@ import net.runelite.client.plugins.microbot.sailinghelper.SailingCourierAdvisor;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingFetidPoolDetector;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingHelperConfig;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingHelperPlugin;
+import net.runelite.client.plugins.microbot.sailinghelper.SailingJubblyJiveAutoClicker;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingRouteStep;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingSnapshot;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingTrialRoutes;
@@ -58,6 +59,9 @@ public class SailingSceneOverlay extends Overlay
     private static final Color PORT_HIGHLIGHT = new Color(255, 205, 65, 220);
     private static final Color WRECK_ACTIVE_COLOR = new Color(60, 235, 120, 200);
     private static final Color WRECK_STUMP_COLOR = new Color(165, 175, 185, 135);
+    private static final Color IN_RANGE_AUTO_COLOR = new Color(65, 255, 130, 225);
+    private static final double JUBBLY_OVERLAY_DISPLAY_RANGE = 28.0;
+    private static final int RANGE_RING_SEGMENTS = 32;
 
     private final Client client;
     private final SailingHelperPlugin plugin;
@@ -167,28 +171,153 @@ public class SailingSceneOverlay extends Overlay
         }
         else if (trial.getLocation() == SailingTrialRoutes.TrialLocation.JUBBLY_JIVE)
         {
-            if (trial.getToadCount() <= 0 && plugin.getToadSupplyBoat() != null)
+            renderJubblyTrialOverlay(graphics, tracker, trial);
+        }
+    }
+
+    private void renderJubblyTrialOverlay(
+            Graphics2D graphics,
+            SailingTrialTracker tracker,
+            SailingTrialTracker.TrialState trial)
+    {
+        WorldPoint playerMainPos = plugin.resolvePlayerMainWorldPoint();
+        boolean autoEnabled = config.autoClickJubblyFlagsAndToads();
+
+        GameObject supplyBoat = plugin.getToadSupplyBoat();
+        boolean supplyClickable = plugin.isCachedToadSupplyClickable();
+        if (supplyBoat != null && (supplyClickable || trial.getToadCount() <= 0))
+        {
+            if (autoEnabled && supplyClickable)
             {
-                renderGameObjectHighlight(graphics, plugin.getToadSupplyBoat(), TARGET_HIGHLIGHT, "COLLECT TOADS");
-            }
-            SailingTrialRoutes.ToadFlagColor nextColor = tracker.getNextToadFlagColor();
-            if (nextColor != null)
-            {
-                List<GameObject> pillars = plugin.getToadFlagObjects().get(nextColor.getClickboxParentId());
-                if (pillars == null || pillars.isEmpty())
+                SailingJubblyJiveAutoClicker.ObjectCenter center = plugin.getCachedToadSupplyCenter();
+                double dist = SailingJubblyJiveAutoClicker.distanceToCenter(playerMainPos, center);
+                boolean inRange = dist <= SailingJubblyJiveAutoClicker.TOAD_COLLECT_RANGE_TILES;
+                Color color = inRange ? IN_RANGE_AUTO_COLOR : TARGET_HIGHLIGHT;
+                if (dist <= JUBBLY_OVERLAY_DISPLAY_RANGE)
                 {
-                    pillars = plugin.getToadFlagObjects().get(nextColor.getPillarParentId());
+                    drawRangeRing(graphics, supplyBoat, SailingJubblyJiveAutoClicker.TOAD_COLLECT_RANGE_TILES, color);
                 }
-                if (pillars != null)
+                renderGameObjectHighlight(graphics, supplyBoat, color, "AUTO COLLECT");
+            }
+            else
+            {
+                renderGameObjectHighlight(graphics, supplyBoat, TARGET_HIGHLIGHT, "COLLECT TOADS");
+            }
+        }
+
+        if (autoEnabled)
+        {
+            if (trial.getToadCount() <= 0)
+            {
+                return;
+            }
+            for (SailingJubblyJiveAutoClicker.PillarCandidate candidate : plugin.getCachedEligibleJubblyPillars())
+            {
+                SailingTrialRoutes.ToadFlagColor color = candidate.getColor();
+                GameObject clickbox = candidate.getClickboxObject();
+                SailingJubblyJiveAutoClicker.ObjectCenter center = candidate.getCenter();
+                if (color == null || clickbox == null || center == null)
                 {
-                    String label = "THROW " + nextColor.name() + " (#" + (tracker.getToadsThrown() + 1) + ")";
-                    for (GameObject pillar : pillars)
-                    {
-                        renderGameObjectHighlight(graphics, pillar, NEXT_WAYPOINT_COLOR, label);
-                    }
+                    continue;
+                }
+                double dist = SailingJubblyJiveAutoClicker.distanceToCenter(playerMainPos, center);
+                if (dist > JUBBLY_OVERLAY_DISPLAY_RANGE)
+                {
+                    continue;
+                }
+                boolean inRange = dist <= SailingJubblyJiveAutoClicker.PILLAR_THROW_RANGE_TILES;
+                Color flagColor = inRange ? IN_RANGE_AUTO_COLOR : color.getOverlayColor();
+                Color ringColor = inRange ? IN_RANGE_AUTO_COLOR : withAlpha(color.getOverlayColor(), 170);
+                drawRangeRing(graphics, clickbox, SailingJubblyJiveAutoClicker.PILLAR_THROW_RANGE_TILES, ringColor);
+                String label = (inRange ? "AUTO THROW " : "AUTO: ") + color.getDisplayName().toUpperCase();
+                renderGameObjectHighlight(graphics, clickbox, flagColor, label);
+            }
+            return;
+        }
+
+        SailingTrialRoutes.ToadFlagColor nextColor = tracker.getNextToadFlagColor();
+        if (nextColor != null)
+        {
+            List<GameObject> pillars = plugin.getToadFlagObjects().get(nextColor.getClickboxParentId());
+            if (pillars == null || pillars.isEmpty())
+            {
+                pillars = plugin.getToadFlagObjects().get(nextColor.getPillarParentId());
+            }
+            if (pillars != null)
+            {
+                String label = "THROW " + nextColor.name() + " (#" + (tracker.getToadsThrown() + 1) + ")";
+                for (GameObject pillar : pillars)
+                {
+                    renderGameObjectHighlight(graphics, pillar, NEXT_WAYPOINT_COLOR, label);
                 }
             }
         }
+    }
+
+    private void drawRangeRing(Graphics2D graphics, GameObject obj, double radiusTiles, Color color)
+    {
+        WorldView top = client.getTopLevelWorldView();
+        if (obj == null || obj.getLocalLocation() == null || top == null || radiusTiles <= 0.0)
+        {
+            return;
+        }
+        LocalPoint centerLp = obj.getLocalLocation();
+        double radiusLocal = radiusTiles * Perspective.LOCAL_TILE_SIZE;
+        Stroke prevStroke = graphics.getStroke();
+        Color prevColor = graphics.getColor();
+        graphics.setColor(withAlpha(color, 155));
+        graphics.setStroke(new BasicStroke(
+                1.75f,
+                BasicStroke.CAP_ROUND,
+                BasicStroke.JOIN_ROUND,
+                0f,
+                new float[]{6f, 5f},
+                0f
+        ));
+
+        Point first = null;
+        Point previous = null;
+        for (int i = 0; i < RANGE_RING_SEGMENTS; i++)
+        {
+            double angle = (2.0 * Math.PI * i) / RANGE_RING_SEGMENTS;
+            int lx = centerLp.getX() + (int) Math.round(radiusLocal * Math.cos(angle));
+            int ly = centerLp.getY() + (int) Math.round(radiusLocal * Math.sin(angle));
+            LocalPoint vertex = new LocalPoint(lx, ly, top);
+            int sx = vertex.getSceneX();
+            int sy = vertex.getSceneY();
+            if (sx < 0 || sy < 0 || sx >= top.getSizeX() || sy >= top.getSizeY())
+            {
+                previous = null;
+                continue;
+            }
+            Point pt = Perspective.localToCanvas(client, vertex, top.getPlane());
+            if (pt == null)
+            {
+                previous = null;
+                continue;
+            }
+            if (first == null && i == 0)
+            {
+                first = pt;
+            }
+            if (previous != null)
+            {
+                graphics.drawLine(previous.getX(), previous.getY(), pt.getX(), pt.getY());
+            }
+            previous = pt;
+        }
+        if (first != null && previous != null)
+        {
+            graphics.drawLine(previous.getX(), previous.getY(), first.getX(), first.getY());
+        }
+
+        graphics.setStroke(prevStroke);
+        graphics.setColor(prevColor);
+    }
+
+    private static Color withAlpha(Color color, int alpha)
+    {
+        return new Color(color.getRed(), color.getGreen(), color.getBlue(), Math.max(0, Math.min(255, alpha)));
     }
 
     private void renderBoatFacilityHighlights(Graphics2D graphics, SailingSnapshot snap)

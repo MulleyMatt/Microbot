@@ -58,6 +58,8 @@ public class SailingTrialTracker
     private int lastVisitedIndex = -1;
     @Getter
     private int toadsThrown = 0;
+    @Getter
+    private int trialResetGeneration = 0;
 
     private int nullTrialTicks = 0;
 
@@ -66,6 +68,7 @@ public class SailingTrialTracker
         currentTrial = null;
         lastVisitedIndex = -1;
         toadsThrown = 0;
+        trialResetGeneration++;
         nullTrialTicks = 0;
     }
 
@@ -82,6 +85,7 @@ public class SailingTrialTracker
             {
                 lastVisitedIndex = -1;
                 toadsThrown = 0;
+                trialResetGeneration++;
             }
             else if (inTrialVarbit
                     && parsed.getLocation() == SailingTrialRoutes.TrialLocation.JUBBLY_JIVE

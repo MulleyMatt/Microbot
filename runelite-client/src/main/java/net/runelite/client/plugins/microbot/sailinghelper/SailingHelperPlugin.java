@@ -345,6 +345,22 @@ public class SailingHelperPlugin extends Plugin
     @Getter
     private final List<NPC> trackedNpcs = new ArrayList<>();
 
+    private final List<NPC> jubblyBirds = new ArrayList<>();
+
+    @Getter
+    private final SailingJubblyJiveAutoClicker jubblyAutoClicker = new SailingJubblyJiveAutoClicker();
+
+    @Getter
+    private SailingJubblyJiveAutoClicker.TargetDecision lastInRangeJubblyTarget;
+    private int lastJubblyDispatchTick = -100;
+
+    @Getter
+    private List<SailingJubblyJiveAutoClicker.PillarCandidate> cachedEligibleJubblyPillars = Collections.emptyList();
+    @Getter
+    private boolean cachedToadSupplyClickable = false;
+    @Getter
+    private SailingJubblyJiveAutoClicker.ObjectCenter cachedToadSupplyCenter;
+
     private final List<TileObject> dockBuoyObjects = new ArrayList<>();
     private final List<TileObject> dockAnchorObjects = new ArrayList<>();
     @Getter
@@ -522,6 +538,8 @@ public class SailingHelperPlugin extends Plugin
         trialTracker.reset();
         dockStopStateMachine.reset();
         windMoteController.reset();
+        jubblyAutoClicker.reset();
+        clearJubblyOverlayCache();
         lastBoatPosition = null;
         clearAllSceneCaches();
     }
@@ -549,6 +567,8 @@ public class SailingHelperPlugin extends Plugin
         ledgerTables.clear();
         gangplanksById.clear();
         trackedNpcs.clear();
+        jubblyBirds.clear();
+        clearJubblyOverlayCache();
         dockBuoyObjects.clear();
         dockAnchorObjects.clear();
         cachedDockZones = Collections.emptyList();
@@ -614,6 +634,10 @@ public class SailingHelperPlugin extends Plugin
         {
             windMoteController.onSpeedBoostConfirmed(totalTicks, SailingWindMoteController.SPEED_BOOST_PROTECT_TICKS);
         }
+        else if (msg.contains("balloon toads. time to lure"))
+        {
+            jubblyAutoClicker.onToadsCollectedChat(totalTicks);
+        }
     }
 
     @Subscribe(priority = -1)
@@ -677,12 +701,20 @@ public class SailingHelperPlugin extends Plugin
         }
         lastStep = currentAdvice != null ? currentAdvice.getStep() : null;
 
+        WorldPoint playerMainPos = resolvePlayerMainWorldPoint();
         if (!tryAutoStopNavigatingAtDock(boatPos))
         {
-            if (!tryAutoTrimSails())
+            if (!tryAutoClickJubblyFlagsAndToads(playerMainPos))
             {
-                tryAutoReleaseWindMote(boatPos);
+                if (!tryAutoTrimSails())
+                {
+                    tryAutoReleaseWindMote(boatPos);
+                }
             }
+        }
+        else
+        {
+            lastInRangeJubblyTarget = null;
         }
         lastBoatPosition = currentSnapshot.isBoardedBoat() ? boatPos : null;
     }
@@ -1420,14 +1452,256 @@ public class SailingHelperPlugin extends Plugin
         return windCatcherObject;
     }
 
-    private boolean invokeGameObjectAction(GameObject obj, String targetAction)
+    private void clearJubblyOverlayCache()
     {
-        if (obj == null || client == null)
+        lastInRangeJubblyTarget = null;
+        lastJubblyDispatchTick = -100;
+        cachedEligibleJubblyPillars = Collections.emptyList();
+        cachedToadSupplyClickable = false;
+        cachedToadSupplyCenter = null;
+    }
+
+    /**
+     * Client-thread-safe micro-assist that auto-clicks the Toad Supply boat ({@code Collect-from})
+     * and active eligible colored flag clickboxes ({@code Launch-toad-at}) during The Jubbly Jive.
+     */
+    boolean tryAutoClickJubblyFlagsAndToads(WorldPoint playerMainPos)
+    {
+        if (client == null || currentSnapshot == null)
+        {
+            clearJubblyOverlayCache();
+            return false;
+        }
+        jubblyAutoClicker.syncTrialGeneration(trialTracker.getTrialResetGeneration());
+        SailingTrialTracker.TrialState trial = trialTracker.getCurrentTrial();
+        int masterState = safeVarbit(VarbitID.SAILING_BT_JUBBLY_JIVE_MASTER_STATE);
+        if (!SailingJubblyJiveAutoClicker.isInJubblyJiveTrial(currentSnapshot, trial, masterState))
+        {
+            clearJubblyOverlayCache();
+            jubblyAutoClicker.reset();
+            return false;
+        }
+
+        int toadCount = trial != null ? trial.getToadCount() : 0;
+        SailingTrialRoutes.TrialRank rank = trial != null ? trial.getRank() : null;
+        jubblyAutoClicker.observeState(toadCount, totalTicks);
+
+        GameObject supplyObj = toadSupplyBoat;
+        ObjectComposition supplyImpostor = SailingJubblyJiveAutoClicker.resolveLiveImpostor(client, supplyObj);
+        boolean supplyClickable = SailingJubblyJiveAutoClicker.isToadSupplyClickable(supplyImpostor);
+        SailingJubblyJiveAutoClicker.ObjectCenter supplyCenter =
+                supplyObj != null ? SailingJubblyJiveAutoClicker.resolveObjectCenter(client, supplyObj) : null;
+
+        List<SailingJubblyJiveAutoClicker.PillarCandidate> candidates = buildJubblyPillarCandidates();
+        List<WorldPoint> birdLocations = resolveJubblyBirdLocations();
+
+        // Cache per-tick state for SailingSceneOverlay so render() avoids repeated composition lookups.
+        cachedToadSupplyClickable = supplyClickable && !jubblyAutoClicker.isToadSupplyOnConfirmedCooldown(totalTicks);
+        cachedToadSupplyCenter = supplyCenter;
+        List<SailingJubblyJiveAutoClicker.PillarCandidate> overlayEligible = new ArrayList<>();
+        for (SailingJubblyJiveAutoClicker.PillarCandidate candidate : candidates)
+        {
+            if (candidate.isClickable()
+                    && SailingJubblyJiveAutoClicker.isColorEligibleForRank(candidate.getColor(), rank)
+                    && !jubblyAutoClicker.isPillarOnConfirmedCooldown(candidate.getColor(), totalTicks)
+                    && candidate.getCenter() != null
+                    && !SailingJubblyJiveAutoClicker.isBirdNearCenter(
+                    candidate.getCenter(),
+                    birdLocations,
+                    SailingJubblyJiveAutoClicker.BIRD_OCCUPIED_RADIUS_TILES))
+            {
+                overlayEligible.add(candidate);
+            }
+        }
+        cachedEligibleJubblyPillars = Collections.unmodifiableList(overlayEligible);
+
+        if (config == null || !config.autoClickJubblyFlagsAndToads() || isBlockingUiOpen())
+        {
+            lastInRangeJubblyTarget = null;
+            return false;
+        }
+
+        SailingJubblyJiveAutoClicker.TargetDecision decision = jubblyAutoClicker.selectTarget(
+                playerMainPos,
+                rank,
+                toadCount,
+                supplyObj,
+                supplyCenter,
+                supplyClickable,
+                candidates,
+                birdLocations,
+                totalTicks
+        );
+
+        if (decision == null)
+        {
+            if (totalTicks - lastJubblyDispatchTick >= SailingJubblyJiveAutoClicker.DISPATCH_RETRY_DEBOUNCE_TICKS)
+            {
+                lastInRangeJubblyTarget = null;
+            }
+            return false;
+        }
+
+        String fallbackAction = decision.getKind() == SailingJubblyJiveAutoClicker.TargetKind.THROW_TOAD ? "toad" : null;
+        if (invokeLiveImpostorAction(decision.getTargetObject(), decision.getActionSubstring(), fallbackAction))
+        {
+            jubblyAutoClicker.markDispatched(decision, totalTicks);
+            lastInRangeJubblyTarget = decision;
+            lastJubblyDispatchTick = totalTicks;
+            return true;
+        }
+        lastInRangeJubblyTarget = null;
+        return false;
+    }
+
+    public boolean isToadSupplyClickable()
+    {
+        if (client == null || toadSupplyBoat == null)
         {
             return false;
         }
+        ObjectComposition impostor = SailingJubblyJiveAutoClicker.resolveLiveImpostor(client, toadSupplyBoat);
+        return SailingJubblyJiveAutoClicker.isToadSupplyClickable(impostor);
+    }
+
+    public GameObject getJubblyClickboxObject(SailingTrialRoutes.ToadFlagColor color)
+    {
+        if (color == null)
+        {
+            return null;
+        }
+        return getFirstGameObject(toadFlagObjects.get(color.getClickboxParentId()));
+    }
+
+    public boolean isPillarClickboxEligibleAndActive(SailingTrialRoutes.ToadFlagColor color)
+    {
+        if (client == null || color == null)
+        {
+            return false;
+        }
+        SailingTrialTracker.TrialState trial = trialTracker.getCurrentTrial();
+        SailingTrialRoutes.TrialRank rank = trial != null ? trial.getRank() : null;
+        if (!SailingJubblyJiveAutoClicker.isColorEligibleForRank(color, rank))
+        {
+            return false;
+        }
+        GameObject clickbox = getFirstGameObject(toadFlagObjects.get(color.getClickboxParentId()));
+        if (clickbox == null)
+        {
+            return false;
+        }
+        GameObject visualPillar = getFirstGameObject(toadFlagObjects.get(color.getPillarParentId()));
+        ObjectComposition clickboxImpostor = SailingJubblyJiveAutoClicker.resolveLiveImpostor(client, clickbox);
+        ObjectComposition visualImpostor = visualPillar != null
+                ? SailingJubblyJiveAutoClicker.resolveLiveImpostor(client, visualPillar)
+                : null;
+        if (!SailingJubblyJiveAutoClicker.isPillarClickboxClickable(color, clickboxImpostor, visualImpostor))
+        {
+            return false;
+        }
+        SailingJubblyJiveAutoClicker.ObjectCenter center = SailingJubblyJiveAutoClicker.resolveObjectCenter(client, clickbox);
+        if (center == null)
+        {
+            return false;
+        }
+        return !SailingJubblyJiveAutoClicker.isBirdNearCenter(
+                center,
+                resolveJubblyBirdLocations(),
+                SailingJubblyJiveAutoClicker.BIRD_OCCUPIED_RADIUS_TILES
+        );
+    }
+
+    private List<SailingJubblyJiveAutoClicker.PillarCandidate> buildJubblyPillarCandidates()
+    {
+        List<SailingJubblyJiveAutoClicker.PillarCandidate> result = new ArrayList<>();
+        for (SailingTrialRoutes.ToadFlagColor color : SailingTrialRoutes.ToadFlagColor.values())
+        {
+            GameObject clickbox = getFirstGameObject(toadFlagObjects.get(color.getClickboxParentId()));
+            if (clickbox == null)
+            {
+                continue;
+            }
+            GameObject visualPillar = getFirstGameObject(toadFlagObjects.get(color.getPillarParentId()));
+            ObjectComposition clickboxImpostor = SailingJubblyJiveAutoClicker.resolveLiveImpostor(client, clickbox);
+            ObjectComposition visualImpostor = visualPillar != null
+                    ? SailingJubblyJiveAutoClicker.resolveLiveImpostor(client, visualPillar)
+                    : null;
+            boolean clickable = SailingJubblyJiveAutoClicker.isPillarClickboxClickable(color, clickboxImpostor, visualImpostor);
+            SailingJubblyJiveAutoClicker.ObjectCenter center =
+                    SailingJubblyJiveAutoClicker.resolveObjectCenter(client, clickbox);
+            result.add(new SailingJubblyJiveAutoClicker.PillarCandidate(color, clickbox, center, clickable));
+        }
+        return result;
+    }
+
+    private List<WorldPoint> resolveJubblyBirdLocations()
+    {
+        if (jubblyBirds.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+        List<WorldPoint> locations = new ArrayList<>(jubblyBirds.size());
+        for (NPC bird : jubblyBirds)
+        {
+            if (bird == null)
+            {
+                continue;
+            }
+            WorldPoint wp = null;
+            if (client != null && bird.getLocalLocation() != null)
+            {
+                try
+                {
+                    wp = WorldPoint.fromLocalInstance(client, bird.getLocalLocation());
+                }
+                catch (RuntimeException ignored)
+                {
+                }
+            }
+            if (wp == null)
+            {
+                wp = bird.getWorldLocation();
+            }
+            if (wp != null)
+            {
+                locations.add(wp);
+            }
+        }
+        return locations;
+    }
+
+    private static GameObject getFirstGameObject(List<GameObject> list)
+    {
+        if (list == null || list.isEmpty())
+        {
+            return null;
+        }
+        return list.get(0);
+    }
+
+    private boolean invokeGameObjectAction(GameObject obj, String targetAction)
+    {
         ObjectComposition comp = resolveObjectComposition(obj);
+        return invokeWithComposition(obj, comp, targetAction);
+    }
+
+    private boolean invokeLiveImpostorAction(GameObject obj, String primaryAction, String fallbackAction)
+    {
+        ObjectComposition comp = SailingJubblyJiveAutoClicker.resolveLiveImpostor(client, obj);
         if (comp == null || comp.getActions() == null)
+        {
+            return false;
+        }
+        if (invokeWithComposition(obj, comp, primaryAction))
+        {
+            return true;
+        }
+        return fallbackAction != null && invokeWithComposition(obj, comp, fallbackAction);
+    }
+
+    private boolean invokeWithComposition(GameObject obj, ObjectComposition comp, String targetAction)
+    {
+        if (obj == null || client == null || comp == null || comp.getActions() == null || targetAction == null)
         {
             return false;
         }
@@ -1531,6 +1805,26 @@ public class SailingHelperPlugin extends Plugin
         Rs2SoundAlert.triggerAlert(vol);
     }
 
+    private WorldPoint safeFromLocalInstance(LocalPoint local)
+    {
+        if (client == null || local == null)
+        {
+            return null;
+        }
+        try
+        {
+            if (client.getWorldView(local.getWorldView()) == null)
+            {
+                return null;
+            }
+            return WorldPoint.fromLocalInstance(client, local);
+        }
+        catch (RuntimeException ex)
+        {
+            return null;
+        }
+    }
+
     public WorldPoint resolvePlayerWorldPoint()
     {
         if (client == null || client.getLocalPlayer() == null)
@@ -1540,16 +1834,65 @@ public class SailingHelperPlugin extends Plugin
         Player player = client.getLocalPlayer();
         WorldView wv = player.getWorldView();
         WorldView top = client.getTopLevelWorldView();
-        if (wv != null && !wv.isTopLevel() && top != null)
+        if (wv != null && !wv.isTopLevel() && top != null && top.worldEntities() != null)
         {
             WorldEntity boat = top.worldEntities().byIndex(wv.getId());
-            if (boat != null && boat.getLocalLocation() != null)
+            LocalPoint boatLocal = boat != null ? boat.getLocalLocation() : null;
+            if (boatLocal != null)
             {
-                return WorldPoint.fromLocalInstance(client, boat.getLocalLocation());
+                WorldPoint boatWp = safeFromLocalInstance(boatLocal);
+                if (boatWp != null)
+                {
+                    return boatWp;
+                }
             }
         }
-        LocalPoint local = player.getLocalLocation();
-        return local != null ? WorldPoint.fromLocalInstance(client, local) : null;
+        return safeFromLocalInstance(player.getLocalLocation());
+    }
+
+    /**
+     * Resolves the player's own main-world tile (helm position while aboard a boat sub-WorldView),
+     * falling back to boat center if {@link WorldEntity#transformToMainWorld(LocalPoint)} is unavailable.
+     */
+    public WorldPoint resolvePlayerMainWorldPoint()
+    {
+        if (client == null || client.getLocalPlayer() == null)
+        {
+            return null;
+        }
+        Player player = client.getLocalPlayer();
+        WorldView wv = player.getWorldView();
+        WorldView top = client.getTopLevelWorldView();
+        if (wv != null && !wv.isTopLevel() && top != null && top.worldEntities() != null)
+        {
+            WorldEntity boat = top.worldEntities().byIndex(wv.getId());
+            if (boat != null)
+            {
+                LocalPoint playerLocal = player.getLocalLocation();
+                if (playerLocal != null)
+                {
+                    try
+                    {
+                        LocalPoint mainLocal = boat.transformToMainWorld(playerLocal);
+                        WorldPoint mainWp = safeFromLocalInstance(mainLocal);
+                        if (mainWp != null)
+                        {
+                            return mainWp;
+                        }
+                    }
+                    catch (RuntimeException ignored)
+                    {
+                    }
+                }
+                LocalPoint boatLocal = boat.getLocalLocation();
+                WorldPoint boatWp = safeFromLocalInstance(boatLocal);
+                if (boatWp != null)
+                {
+                    return boatWp;
+                }
+            }
+        }
+        return safeFromLocalInstance(player.getLocalLocation());
     }
 
     int resolveBoatOrientation()
@@ -1623,12 +1966,20 @@ public class SailingHelperPlugin extends Plugin
         }
         else if (id == ObjectID1.SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_PARENT)
         {
-            toadSupplyBoat = obj;
+            if (obj.getWorldView() == null || obj.getWorldView().isTopLevel())
+            {
+                toadSupplyBoat = obj;
+            }
         }
 
-        if (SailingTrialRoutes.ALL_TOAD_FLAG_OBJECT_IDS.contains(id))
+        if (SailingTrialRoutes.ALL_TOAD_FLAG_OBJECT_IDS.contains(id)
+                && (obj.getWorldView() == null || obj.getWorldView().isTopLevel()))
         {
-            toadFlagObjects.computeIfAbsent(id, k -> new ArrayList<>()).add(obj);
+            List<GameObject> flags = toadFlagObjects.computeIfAbsent(id, k -> new ArrayList<>());
+            if (!flags.contains(obj))
+            {
+                flags.add(obj);
+            }
         }
 
         if (id == ObjectID1.SAILING_LARGE_SHIPWRECK)
@@ -1784,6 +2135,7 @@ public class SailingHelperPlugin extends Plugin
         noticeBoardsById.values().removeIf(o -> o.getWorldView() == wv);
         gangplanksById.values().removeIf(o -> o.getWorldView() == wv);
         ledgerTables.removeIf(o -> o.getWorldView() == wv);
+        jubblyBirds.removeIf(n -> n != null && n.getWorldView() == wv);
     }
 
     @Subscribe
@@ -1914,9 +2266,49 @@ public class SailingHelperPlugin extends Plugin
                         {
                             trackDockMarker(go);
                             trackFetidPool(go);
+                            trackTrialSceneObject(go);
                         }
                     }
                 }
+            }
+        }
+        if (top.npcs() != null)
+        {
+            for (NPC npc : top.npcs())
+            {
+                if (npc != null && npc.getId() == NpcID.SAILING_BT_JUBBLY_JIVE_BIRD && !jubblyBirds.contains(npc))
+                {
+                    jubblyBirds.add(npc);
+                }
+            }
+        }
+    }
+
+    private void trackTrialSceneObject(GameObject go)
+    {
+        if (go == null)
+        {
+            return;
+        }
+        int id = go.getId();
+        if (id == ObjectID1.SAILING_BT_TEMPOR_TANTRUM_NORTH_LOC_PARENT)
+        {
+            rumNorthBoat = go;
+        }
+        else if (id == ObjectID1.SAILING_BT_TEMPOR_TANTRUM_SOUTH_LOC_PARENT)
+        {
+            rumSouthBoat = go;
+        }
+        else if (id == ObjectID1.SAILING_BT_JUBBLY_JIVE_TOAD_SUPPLIES_PARENT)
+        {
+            toadSupplyBoat = go;
+        }
+        if (SailingTrialRoutes.ALL_TOAD_FLAG_OBJECT_IDS.contains(id))
+        {
+            List<GameObject> flags = toadFlagObjects.computeIfAbsent(id, k -> new ArrayList<>());
+            if (!flags.contains(go))
+            {
+                flags.add(go);
             }
         }
     }
@@ -1972,16 +2364,26 @@ public class SailingHelperPlugin extends Plugin
     public void onNpcSpawned(NpcSpawned event)
     {
         NPC npc = event.getNpc();
-        if (npc != null && TRACKED_NPC_IDS.contains(npc.getId()) && !trackedNpcs.contains(npc))
+        if (npc == null)
+        {
+            return;
+        }
+        if (TRACKED_NPC_IDS.contains(npc.getId()) && !trackedNpcs.contains(npc))
         {
             trackedNpcs.add(npc);
+        }
+        if (npc.getId() == NpcID.SAILING_BT_JUBBLY_JIVE_BIRD && !jubblyBirds.contains(npc))
+        {
+            jubblyBirds.add(npc);
         }
     }
 
     @Subscribe
     public void onNpcDespawned(NpcDespawned event)
     {
-        trackedNpcs.remove(event.getNpc());
+        NPC npc = event.getNpc();
+        trackedNpcs.remove(npc);
+        jubblyBirds.remove(npc);
     }
 
     // --- Bank & Grand Exchange filter event forwarding ---

@@ -76,7 +76,7 @@ public interface SailingHelperConfig extends Config
 
     @ConfigSection(
             name = "Opt-In Micro-Assists",
-            description = "Client-thread-safe Sail Trim, Wind Mote release, and menu entry swaps",
+            description = "Client-thread-safe Sail Trim, Wind Mote release, Jubbly Jive flags & toads, and menu entry swaps",
             position = 1
     )
     String assistsSection = "assistsSection";
@@ -228,11 +228,23 @@ public interface SailingHelperConfig extends Config
     }
 
     @ConfigItem(
+            keyName = "autoClickJubblyFlagsAndToads",
+            name = "Auto-Click Jubbly Flags & Toads",
+            description = "Automatically click active Jubbly Jive colored flags (Launch-toad-at) and the Toad Supply boat (Collect-from) as you sail past",
+            section = assistsSection,
+            position = 5
+    )
+    default boolean autoClickJubblyFlagsAndToads()
+    {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = "enableMenuSwaps",
             name = "Left-Click Menu Swaps",
             description = "Swap Customise (Junior Jim), Recover (Soraya), Start-trial (Ralph/Gurtob), Trim, and Release-mote to left-click",
             section = assistsSection,
-            position = 5
+            position = 6
     )
     default boolean enableMenuSwaps()
     {
