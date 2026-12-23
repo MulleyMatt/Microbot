@@ -181,7 +181,7 @@ public interface SailingHelperConfig extends Config
     @ConfigItem(
             keyName = "autoReleaseWindMote",
             name = "Auto-Release Wind Mote",
-            description = "Automatically release stored Wind Motes right before green Fetid Pools in Jubbly Jive (or per Wind Mote Timing)",
+            description = "Automatically release stored Wind Motes before green Fetid Pools and Wiki route boost/rapid hotspots in Jubbly Jive (or per Wind Mote Timing)",
             section = assistsSection,
             position = 1
     )
@@ -193,13 +193,13 @@ public interface SailingHelperConfig extends Config
     @ConfigItem(
             keyName = "windMoteMode",
             name = "Wind Mote Timing",
-            description = "When to auto-release stored Wind Motes while moving forward (default: only before green Fetid Pools in Jubbly Jive)",
+            description = "When to auto-release stored Wind Motes while moving forward (default: before green Fetid Pools and Wiki route boost/rapid hotspots)",
             section = assistsSection,
             position = 2
     )
     default WindMoteMode windMoteMode()
     {
-        return WindMoteMode.FETID_POOLS_ONLY;
+        return WindMoteMode.FETID_POOLS_AND_HOTSPOTS;
     }
 
     @Range(min = 3, max = 14)

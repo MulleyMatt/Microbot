@@ -145,6 +145,29 @@ public class SailingHudOverlay extends OverlayPanel
 
             if (trial.getLocation() == SailingTrialRoutes.TrialLocation.JUBBLY_JIVE)
             {
+                SailingTrialRoutes.RouteSegment segment = plugin.getTrialTracker().getCurrentRouteSegment();
+                SailingTrialRoutes.ParCheckpoint par = plugin.getTrialTracker().getNextParCheckpoint();
+                if (segment != null && segment != SailingTrialRoutes.RouteSegment.DEFAULT)
+                {
+                    Color lc = segment.getLineColor();
+                    Color segColor = new Color(lc.getRed(), lc.getGreen(), lc.getBlue());
+                    String parText = par != null
+                            ? "Par " + par.getLabel() + " " + formatSeconds(par.getParTimeSeconds())
+                            : "";
+                    Color parColor = PENDING_COLOR;
+                    if (par != null)
+                    {
+                        int delta = trial.getCurrentTimeSeconds() - par.getParTimeSeconds();
+                        parColor = delta <= 0 ? DONE_COLOR : (delta <= 10 ? STEP_COLOR : WARNING_COLOR);
+                    }
+                    panelComponent.getChildren().add(LineComponent.builder()
+                            .left(segment.getDisplayName())
+                            .right(parText)
+                            .leftColor(segColor)
+                            .rightColor(parColor)
+                            .build());
+                }
+
                 boolean autoEnabled = config.autoClickJubblyFlagsAndToads();
                 String statusText = resolveJubblyAutoStatus(autoEnabled, trial.getToadCount(), plugin.getLastInRangeJubblyTarget());
                 panelComponent.getChildren().add(LineComponent.builder()

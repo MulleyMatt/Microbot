@@ -20,8 +20,11 @@ import java.util.regex.Pattern;
  */
 public class SailingTrialTracker
 {
-    public static final int WAYPOINT_VISIT_RADIUS = 14;
+    public static final int WAYPOINT_VISIT_RADIUS = 10;
     public static final int WIND_MOTE_HOTSPOT_RADIUS = 8;
+    private static final int RECOVERY_LOOKAHEAD = 18;
+    private static final int RECOVERY_RADIUS = 8;
+    private static final int RECOVERY_OFF_ROUTE_MARGIN = 4;
     private static final int HOTSPOT_PROGRESS_LOOKBEHIND = 12;
     private static final int HOTSPOT_PROGRESS_LOOKAHEAD = 6;
 
@@ -121,6 +124,36 @@ public class SailingTrialTracker
         return SailingTrialRoutes.find(currentTrial.getLocation(), currentTrial.getRank());
     }
 
+    public int getVisibleAheadStartIndex()
+    {
+        return Math.max(0, lastVisitedIndex);
+    }
+
+    public SailingTrialRoutes.RouteSegment getCurrentRouteSegment()
+    {
+        SailingTrialRoutes.TrialRoute route = getActiveRoute();
+        return route != null
+                ? route.getSegmentAtInterpolatedIndex(Math.max(0, lastVisitedIndex))
+                : SailingTrialRoutes.RouteSegment.DEFAULT;
+    }
+
+    public SailingTrialRoutes.ParCheckpoint getNextParCheckpoint()
+    {
+        SailingTrialRoutes.TrialRoute route = getActiveRoute();
+        return route != null
+                ? route.getNextParCheckpoint(Math.max(0, lastVisitedIndex))
+                : null;
+    }
+
+    public boolean isInJubblyMarlinLap1Green()
+    {
+        return currentTrial != null
+                && currentTrial.getLocation() == SailingTrialRoutes.TrialLocation.JUBBLY_JIVE
+                && currentTrial.getRank() == SailingTrialRoutes.TrialRank.MARLIN
+                && currentTrial.getCollectedPrimary() == 0
+                && getCurrentRouteSegment() == SailingTrialRoutes.RouteSegment.JUBBLY_LAP_1_GREEN;
+    }
+
     public List<WorldPoint> getVisibleAheadPoints(int limit)
     {
         SailingTrialRoutes.TrialRoute route = getActiveRoute();
@@ -172,7 +205,9 @@ public class SailingTrialTracker
                     continue;
                 }
             }
-            if (boatLocation.distanceTo(hotspots.get(i)) <= WIND_MOTE_HOTSPOT_RADIUS)
+            WorldPoint hotspot = hotspots.get(i);
+            if (boatLocation.getPlane() == hotspot.getPlane()
+                    && Math.hypot(boatLocation.getX() - hotspot.getX(), boatLocation.getY() - hotspot.getY()) <= WIND_MOTE_HOTSPOT_RADIUS)
             {
                 return true;
             }
@@ -191,7 +226,7 @@ public class SailingTrialTracker
             return lastVisited;
         }
 
-        int currentIdx = Math.max(0, lastVisited);
+        int currentIdx = Math.max(0, Math.min(lastVisited, points.size() - 1));
         if (lastVisited < 0)
         {
             int bestIdx = 0;
@@ -214,14 +249,34 @@ public class SailingTrialTracker
         }
 
         int lookaheadEnd = Math.min(points.size() - 1, currentIdx + 5);
+        int bestIdx = -1;
+        int bestDist = Integer.MAX_VALUE;
         for (int i = currentIdx; i <= lookaheadEnd; i++)
         {
-            if (boatPos.distanceTo(points.get(i)) <= visitRadius)
+            int d = boatPos.distanceTo(points.get(i));
+            if (d <= visitRadius && d <= bestDist)
             {
-                currentIdx = Math.max(currentIdx, i + 1 < points.size() ? i + 1 : i);
+                bestDist = d;
+                bestIdx = i;
             }
         }
-        return Math.min(currentIdx, points.size() - 1);
+        if (bestIdx >= 0)
+        {
+            return Math.min(bestIdx + 1, points.size() - 1);
+        }
+
+        if (boatPos.distanceTo(points.get(currentIdx)) > visitRadius + RECOVERY_OFF_ROUTE_MARGIN)
+        {
+            int recoveryEnd = Math.min(points.size() - 1, currentIdx + RECOVERY_LOOKAHEAD);
+            for (int i = lookaheadEnd + 1; i <= recoveryEnd; i++)
+            {
+                if (boatPos.distanceTo(points.get(i)) <= RECOVERY_RADIUS)
+                {
+                    return Math.min(i + 1, points.size() - 1);
+                }
+            }
+        }
+        return currentIdx;
     }
 
     public static List<WorldPoint> sliceAheadPoints(List<WorldPoint> points, int lastVisited, int limit)

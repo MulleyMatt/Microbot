@@ -59,6 +59,30 @@ public class SailingJubblyJiveAutoClickerTest
                 assertEquals(color != ToadFlagColor.GREEN, SailingJubblyJiveAutoClicker.isColorEligibleForRank(color, rank));
             }
         }
+
+        // Route-stage filter skips YELLOW only on MARLIN Lap 1 Green
+        assertFalse(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.YELLOW, TrialRank.MARLIN, true));
+        assertTrue(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.ORANGE, TrialRank.MARLIN, true));
+        assertTrue(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.TEAL, TrialRank.MARLIN, true));
+        assertTrue(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.PINK, TrialRank.MARLIN, true));
+        assertTrue(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.WHITE, TrialRank.MARLIN, true));
+        assertTrue(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.YELLOW, TrialRank.MARLIN, false));
+        assertTrue(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.YELLOW, TrialRank.SHARK, true));
+        assertFalse(SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(ToadFlagColor.YELLOW, TrialRank.SWORDFISH, false));
+
+        // 10-arg selectTarget honors inMarlinLap1Green
+        SailingJubblyJiveAutoClicker clicker = new SailingJubblyJiveAutoClicker();
+        GameObject yellowObj = mock(GameObject.class);
+        List<PillarCandidate> yellowOnly = Collections.singletonList(
+                new PillarCandidate(ToadFlagColor.YELLOW, yellowObj, new ObjectCenter(2296.0, 2989.0, 0), true));
+        assertNull(clicker.selectTarget(
+                new WorldPoint(2296, 2978, 0), TrialRank.MARLIN, 9,
+                null, null, false, yellowOnly, Collections.emptyList(), 10, true));
+        TargetDecision lap2Yellow = clicker.selectTarget(
+                new WorldPoint(2296, 2999, 0), TrialRank.MARLIN, 5,
+                null, null, false, yellowOnly, Collections.emptyList(), 10, false);
+        assertNotNull(lap2Yellow);
+        assertEquals(ToadFlagColor.YELLOW, lap2Yellow.getColor());
     }
 
     @Test

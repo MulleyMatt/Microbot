@@ -905,7 +905,7 @@ public class SailingHelperPlugin extends Plugin
         {
             return false;
         }
-        boolean inTrial = currentSnapshot.isInTrial() || trialTracker.getCurrentTrial() != null;
+        boolean inTrial = currentSnapshot.isInTrial();
         boolean nearHotspot = trialTracker.isNearWindMoteHotspot(boatPos);
         if (!windMoteController.shouldRelease(
                 currentSnapshot,
@@ -1496,13 +1496,14 @@ public class SailingHelperPlugin extends Plugin
         List<WorldPoint> birdLocations = resolveJubblyBirdLocations();
 
         // Cache per-tick state for SailingSceneOverlay so render() avoids repeated composition lookups.
+        boolean inMarlinLap1Green = trialTracker.isInJubblyMarlinLap1Green();
         cachedToadSupplyClickable = supplyClickable && !jubblyAutoClicker.isToadSupplyOnConfirmedCooldown(totalTicks);
         cachedToadSupplyCenter = supplyCenter;
         List<SailingJubblyJiveAutoClicker.PillarCandidate> overlayEligible = new ArrayList<>();
         for (SailingJubblyJiveAutoClicker.PillarCandidate candidate : candidates)
         {
             if (candidate.isClickable()
-                    && SailingJubblyJiveAutoClicker.isColorEligibleForRank(candidate.getColor(), rank)
+                    && SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(candidate.getColor(), rank, inMarlinLap1Green)
                     && !jubblyAutoClicker.isPillarOnConfirmedCooldown(candidate.getColor(), totalTicks)
                     && candidate.getCenter() != null
                     && !SailingJubblyJiveAutoClicker.isBirdNearCenter(
@@ -1530,7 +1531,8 @@ public class SailingHelperPlugin extends Plugin
                 supplyClickable,
                 candidates,
                 birdLocations,
-                totalTicks
+                totalTicks,
+                inMarlinLap1Green
         );
 
         if (decision == null)
@@ -1581,7 +1583,7 @@ public class SailingHelperPlugin extends Plugin
         }
         SailingTrialTracker.TrialState trial = trialTracker.getCurrentTrial();
         SailingTrialRoutes.TrialRank rank = trial != null ? trial.getRank() : null;
-        if (!SailingJubblyJiveAutoClicker.isColorEligibleForRank(color, rank))
+        if (!SailingJubblyJiveAutoClicker.isColorEligibleForRouteStage(color, rank, trialTracker.isInJubblyMarlinLap1Green()))
         {
             return false;
         }

@@ -167,6 +167,32 @@ public final class SailingJubblyJiveAutoClicker
             Collection<WorldPoint> birdLocations,
             int currentTick)
     {
+        return selectTarget(
+                playerPos,
+                rank,
+                toadCount,
+                toadSupplyBoat,
+                toadSupplyCenter,
+                toadSupplyClickable,
+                pillars,
+                birdLocations,
+                currentTick,
+                false
+        );
+    }
+
+    public TargetDecision selectTarget(
+            WorldPoint playerPos,
+            TrialRank rank,
+            int toadCount,
+            GameObject toadSupplyBoat,
+            ObjectCenter toadSupplyCenter,
+            boolean toadSupplyClickable,
+            Collection<PillarCandidate> pillars,
+            Collection<WorldPoint> birdLocations,
+            int currentTick,
+            boolean inMarlinLap1Green)
+    {
         if (playerPos == null)
         {
             return null;
@@ -212,7 +238,7 @@ public final class SailingJubblyJiveAutoClicker
             }
             ToadFlagColor color = candidate.getColor();
             ObjectCenter center = candidate.getCenter();
-            if (!isColorEligibleForRank(color, rank) || center == null)
+            if (!isColorEligibleForRouteStage(color, rank, inMarlinLap1Green) || center == null)
             {
                 continue;
             }
@@ -298,6 +324,26 @@ public final class SailingJubblyJiveAutoClicker
                     || color == ToadFlagColor.TEAL
                     || color == ToadFlagColor.PINK
                     || color == ToadFlagColor.WHITE;
+        }
+        return true;
+    }
+
+    /**
+     * Route-stage-aware color filter for the Wiki Alternate Marlin route:
+     * skips YELLOW during Lap 1 Green so throws match 4 (Lap 1) / 5 (Lap 2 Pt 1) / 5 (Lap 2 Pt 2) / 4 (Lap 3).
+     */
+    public static boolean isColorEligibleForRouteStage(
+            ToadFlagColor color,
+            TrialRank rank,
+            boolean inMarlinLap1Green)
+    {
+        if (!isColorEligibleForRank(color, rank))
+        {
+            return false;
+        }
+        if (rank == TrialRank.MARLIN && inMarlinLap1Green && color == ToadFlagColor.YELLOW)
+        {
+            return false;
         }
         return true;
     }

@@ -124,26 +124,45 @@ public class SailingSceneOverlay extends Overlay
             return;
         }
 
-        List<WorldPoint> aheadPoints = tracker.getVisibleAheadPoints(MAX_VISIBLE_WAYPOINTS);
-        if (!aheadPoints.isEmpty())
-        {
-            drawRoutePolyline(graphics, aheadPoints);
-            for (int i = 0; i < aheadPoints.size(); i++)
-            {
-                Color color = (i == 0) ? NEXT_WAYPOINT_COLOR : WAYPOINT_COLOR;
-                int alpha = (i == 0) ? 75 : 25;
-                renderTileAtWorldPoint(graphics, aheadPoints.get(i), color, alpha, i == 0 ? "NEXT" : null);
-            }
-        }
-
         SailingTrialRoutes.TrialRoute route = tracker.getActiveRoute();
-        if (route != null
-                && !route.getWindMoteHotspots().isEmpty()
-                && config.windMoteMode() != SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY)
+        if (route != null && !route.getInterpolatedPoints().isEmpty())
         {
-            for (WorldPoint hotspot : route.getWindMoteHotspots())
+            List<WorldPoint> allPoints = route.getInterpolatedPoints();
+            int startIdx = Math.min(tracker.getVisibleAheadStartIndex(), allPoints.size() - 1);
+            int endIdx = Math.min(allPoints.size(), startIdx + MAX_VISIBLE_WAYPOINTS);
+            int lineStart = Math.max(0, startIdx - 1);
+            drawSegmentedRoutePolyline(graphics, route, allPoints, lineStart, endIdx);
+
+            for (int i = startIdx; i < endIdx; i++)
             {
-                renderTileAtWorldPoint(graphics, hotspot, WIND_MOTE_COLOR, 70, "MOTE BOOST");
+                SailingTrialRoutes.RouteSegment segment = route.getSegmentAtInterpolatedIndex(i);
+                boolean isHotspot = route.isWindMoteInterpolatedIndex(i);
+                String callout = route.getCalloutAtInterpolatedIndex(i);
+                if (isHotspot)
+                {
+                    renderTileAtWorldPoint(
+                            graphics,
+                            allPoints.get(i),
+                            WIND_MOTE_COLOR,
+                            70,
+                            callout != null ? callout : "MOTE BOOST"
+                    );
+                }
+                else if (callout != null)
+                {
+                    renderTileAtWorldPoint(graphics, allPoints.get(i), segment.getLineColor(), 65, callout);
+                }
+                else if (i == startIdx)
+                {
+                    renderTileAtWorldPoint(graphics, allPoints.get(i), NEXT_WAYPOINT_COLOR, 75, "NEXT");
+                }
+                else
+                {
+                    Color wpColor = segment == SailingTrialRoutes.RouteSegment.DEFAULT
+                            ? WAYPOINT_COLOR
+                            : withAlpha(segment.getLineColor(), 155);
+                    renderTileAtWorldPoint(graphics, allPoints.get(i), wpColor, 25, null);
+                }
             }
         }
 
@@ -520,20 +539,25 @@ public class SailingSceneOverlay extends Overlay
         }
     }
 
-    private void drawRoutePolyline(Graphics2D graphics, List<WorldPoint> points)
+    private void drawSegmentedRoutePolyline(
+            Graphics2D graphics,
+            SailingTrialRoutes.TrialRoute route,
+            List<WorldPoint> points,
+            int lineStart,
+            int endIdx)
     {
-        if (points.size() < 2)
+        if (endIdx - lineStart < 2)
         {
             return;
         }
         Stroke prev = graphics.getStroke();
-        graphics.setColor(TRIAL_LINE_COLOR);
+        Color prevColor = graphics.getColor();
         graphics.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 
         Point previous = null;
-        for (WorldPoint wp : points)
+        for (int i = lineStart; i < endIdx; i++)
         {
-            Point pt = worldToCanvas(wp);
+            Point pt = worldToCanvas(points.get(i));
             if (pt == null)
             {
                 previous = null;
@@ -541,11 +565,14 @@ public class SailingSceneOverlay extends Overlay
             }
             if (previous != null)
             {
+                SailingTrialRoutes.RouteSegment seg = route.getSegmentAtInterpolatedIndex(i - 1);
+                graphics.setColor(seg != null ? seg.getLineColor() : TRIAL_LINE_COLOR);
                 graphics.drawLine(previous.getX(), previous.getY(), pt.getX(), pt.getY());
             }
             previous = pt;
         }
         graphics.setStroke(prev);
+        graphics.setColor(prevColor);
     }
 
     private Point worldToCanvas(WorldPoint wp)

@@ -71,7 +71,7 @@ public class SailingHelperPluginTest
         SailingHelperConfig defaults = new SailingHelperConfig() {};
         assertTrue(defaults.autoTrimSails());
         assertTrue(defaults.autoReleaseWindMote());
-        assertEquals(SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, defaults.windMoteMode());
+        assertEquals(SailingHelperConfig.WindMoteMode.FETID_POOLS_AND_HOTSPOTS, defaults.windMoteMode());
         assertEquals(SailingFetidPoolDetector.DEFAULT_LOOKAHEAD_TILES, defaults.fetidPoolLookaheadTiles());
         assertTrue(defaults.autoStopNavigatingInDock());
         assertTrue(defaults.autoClickJubblyFlagsAndToads());
@@ -447,7 +447,14 @@ public class SailingHelperPluginTest
         when(client.getWidget(InterfaceID.Orbs.SPECBUTTON)).thenReturn(orbBtn);
 
         injectField(plugin, "client", client);
-        injectField(plugin, "config", new SailingHelperConfig() {});
+        injectField(plugin, "config", new SailingHelperConfig()
+        {
+            @Override
+            public WindMoteMode windMoteMode()
+            {
+                return WindMoteMode.FETID_POOLS_ONLY;
+            }
+        });
         List<NewMenuEntry> dispatched = new ArrayList<>();
         plugin.setInvokeActionForTest((entry, rect) -> dispatched.add(entry));
 
@@ -845,7 +852,18 @@ public class SailingHelperPluginTest
         assertFalse(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2350, 3000, 0)));
         assertEquals(1, dispatched.size());
 
-        // 4. Near Yellow -> MUST click clickbox 59130 (NOT visual 59127)
+        // 4a. On Lap 1 Green (collectedPrimary == 0, lastVisitedIndex in Lap 1), Yellow MUST be skipped
+        plugin.advanceTicksForTest(3);
+        assertFalse(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2295, 2995, 0)));
+        assertTrue(plugin.getCachedEligibleJubblyPillars().stream()
+                .noneMatch(p -> p.getColor() == SailingTrialRoutes.ToadFlagColor.YELLOW));
+        assertEquals(1, dispatched.size());
+
+        // 4b. Once in Lap 2 Orange (collectedPrimary == 1), Yellow MUST click clickbox 59130 (NOT visual 59127)
+        injectTrialState(plugin.getTrialTracker(), new SailingTrialTracker.TrialState(
+                SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
+                SailingTrialRoutes.TrialRank.MARLIN,
+                60, 321, 1, 3, 20, 56, false, true, 5));
         plugin.advanceTicksForTest(3);
         assertTrue(plugin.tryAutoClickJubblyFlagsAndToads(new WorldPoint(2295, 2995, 0)));
         assertEquals(2, dispatched.size());
