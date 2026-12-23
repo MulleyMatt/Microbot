@@ -1,0 +1,564 @@
+package net.runelite.client.plugins.microbot.maggotking;
+
+import lombok.Getter;
+import net.runelite.api.Prayer;
+import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
+
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Pure, unit-testable state tracker for Maggot King combat phases, overhead prayer decisions,
+ * screech pray-off windows, melee slam/punish alignment, alternating Ur-maggot larvae sides,
+ * and the 9-tick corpse respawn countdown.
+ */
+public class MaggotKingCombatTracker
+{
+    public static final int SCREECH_PRAY_OFF_DURATION_TICKS = 4;
+    public static final int SCREECH_DEDUP_TICKS = 5;
+    public static final int MELEE_SLAM_ACTIVE_TICKS = 3;
+    public static final int MELEE_PUNISH_WINDOW_TICKS = 1;
+    public static final int CARRION_ACTIVE_TICKS = 5;
+
+    public enum BossPhase
+    {
+        IDLE,
+        DISTANCE_OPENING,
+        DISTANCE_LARVAE,
+        HYBRID_MELEE,
+        MELEE_ONLY,
+        CORPSE
+    }
+
+    public enum BossStance
+    {
+        DISTANCED,
+        MELEE_WALKED_UP
+    }
+
+    public enum OverheadDecision
+    {
+        PROTECT_MISSILES(Prayer.PROTECT_FROM_MISSILES, Rs2PrayerEnum.PROTECT_RANGE, "MISSILES"),
+        PROTECT_MAGIC(Prayer.PROTECT_FROM_MAGIC, Rs2PrayerEnum.PROTECT_MAGIC, "MAGIC"),
+        PROTECT_MELEE(Prayer.PROTECT_FROM_MELEE, Rs2PrayerEnum.PROTECT_MELEE, "MELEE"),
+        PRAY_OFF(null, null, "PRAY OFF!"),
+        NONE(null, null, "NONE");
+
+        @Getter
+        private final Prayer prayer;
+        @Getter
+        private final Rs2PrayerEnum rs2Prayer;
+        @Getter
+        private final String label;
+
+        OverheadDecision(Prayer prayer, Rs2PrayerEnum rs2Prayer, String label)
+        {
+            this.prayer = prayer;
+            this.rs2Prayer = rs2Prayer;
+            this.label = label;
+        }
+    }
+
+    public enum CombatRole
+    {
+        DISTANCE,
+        MELEE_CRUSH,
+        MELEE_PUNISH,
+        LARVAE_BOW
+    }
+
+    public enum LarvaSide
+    {
+        WEST,
+        EAST
+    }
+
+    @Getter
+    private volatile BossPhase phase = BossPhase.IDLE;
+    @Getter
+    private volatile BossStance stance = BossStance.DISTANCED;
+    @Getter
+    private volatile OverheadDecision overheadDecision = OverheadDecision.NONE;
+    @Getter
+    private volatile OverheadDecision lastAttackOverhead = OverheadDecision.NONE;
+    @Getter
+    private volatile LarvaSide nextLarvaSide = LarvaSide.WEST;
+
+    @Getter
+    private volatile int hpPercent = 100;
+    @Getter
+    private volatile int screechCount = 0;
+    @Getter
+    private volatile boolean fourLarvaeAlerted = false;
+    @Getter
+    private volatile boolean fourLarvaeBurstPending = false;
+    @Getter
+    private volatile boolean bossDying = false;
+    @Getter
+    private volatile boolean screechSpotAnimActive = false;
+    @Getter
+    private volatile boolean headClickboxPresent = false;
+    @Getter
+    private volatile boolean meleePunishAvailable = false;
+
+    @Getter
+    private volatile int lastScreechTick = Integer.MIN_VALUE;
+    @Getter
+    private volatile int prayOffUntilTick = Integer.MIN_VALUE;
+    @Getter
+    private volatile int meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+    @Getter
+    private volatile int meleePunishWindowUntilTick = Integer.MIN_VALUE;
+    @Getter
+    private volatile int carrionActiveUntilTick = Integer.MIN_VALUE;
+    @Getter
+    private volatile int corpseRespawnTick = Integer.MIN_VALUE;
+
+    private volatile int lastAttackTick = Integer.MIN_VALUE;
+    private volatile int lastAnimId = -1;
+    private volatile int lastAnimTick = Integer.MIN_VALUE;
+    @Getter
+    private volatile int estimatedAttackIntervalTicks = 0;
+
+    private final Set<Integer> activeLarvaIndices = ConcurrentHashMap.newKeySet();
+    private final Set<Integer> airborneLarvaIndices = ConcurrentHashMap.newKeySet();
+
+    public void reset()
+    {
+        phase = BossPhase.IDLE;
+        stance = BossStance.DISTANCED;
+        overheadDecision = OverheadDecision.NONE;
+        lastAttackOverhead = OverheadDecision.NONE;
+        nextLarvaSide = LarvaSide.WEST;
+        hpPercent = 100;
+        screechCount = 0;
+        fourLarvaeAlerted = false;
+        fourLarvaeBurstPending = false;
+        bossDying = false;
+        screechSpotAnimActive = false;
+        headClickboxPresent = false;
+        meleePunishAvailable = false;
+        lastScreechTick = Integer.MIN_VALUE;
+        prayOffUntilTick = Integer.MIN_VALUE;
+        meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+        meleePunishWindowUntilTick = Integer.MIN_VALUE;
+        carrionActiveUntilTick = Integer.MIN_VALUE;
+        corpseRespawnTick = Integer.MIN_VALUE;
+        lastAttackTick = Integer.MIN_VALUE;
+        lastAnimId = -1;
+        lastAnimTick = Integer.MIN_VALUE;
+        estimatedAttackIntervalTicks = 0;
+        activeLarvaIndices.clear();
+        airborneLarvaIndices.clear();
+    }
+
+    public void onBossSpawned(int currentTick)
+    {
+        reset();
+        phase = BossPhase.DISTANCE_OPENING;
+        stance = BossStance.DISTANCED;
+        // Per OSRS Wiki: Maggot King always starts every kill with a Ranged attack
+        overheadDecision = OverheadDecision.PROTECT_MISSILES;
+        lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+    }
+
+    public void onBossHealthRatio(int healthRatio, int healthScale)
+    {
+        if (healthRatio <= 0 || healthScale <= 0)
+        {
+            return;
+        }
+        int pct = Math.max(0, Math.min(100, (int) Math.round((healthRatio * 100.0) / healthScale)));
+        this.hpPercent = pct;
+        if (phase == BossPhase.CORPSE)
+        {
+            return;
+        }
+        if (pct <= 20)
+        {
+            phase = BossPhase.MELEE_ONLY;
+            stance = BossStance.MELEE_WALKED_UP;
+            // Below ~20% HP, screeches no longer require prayer-off
+            if (overheadDecision == OverheadDecision.PRAY_OFF)
+            {
+                overheadDecision = OverheadDecision.PROTECT_MELEE;
+                prayOffUntilTick = Integer.MIN_VALUE;
+            }
+        }
+        else if (pct <= 65)
+        {
+            phase = BossPhase.HYBRID_MELEE;
+        }
+        else if (pct <= 83)
+        {
+            phase = BossPhase.DISTANCE_LARVAE;
+        }
+        else
+        {
+            phase = BossPhase.DISTANCE_OPENING;
+        }
+    }
+
+    /**
+     * Handles boss AnimationChanged events with per-(animId, tick) deduplication.
+     *
+     * @return true if a screech pray-off window just started on this event
+     */
+    public boolean onBossAnimation(int animId, int currentTick)
+    {
+        if (animId == lastAnimId && currentTick == lastAnimTick)
+        {
+            return false;
+        }
+        lastAnimId = animId;
+        lastAnimTick = currentTick;
+
+        if (MaggotKingIds.DEATH_ANIM_IDS.contains(animId))
+        {
+            bossDying = true;
+            overheadDecision = OverheadDecision.NONE;
+            prayOffUntilTick = Integer.MIN_VALUE;
+            return false;
+        }
+
+        if (MaggotKingIds.SCREECH_ANIM_IDS.contains(animId))
+        {
+            return triggerScreech(currentTick);
+        }
+
+        if (animId == MaggotKingIds.ANIM_RANGED_ATTACK)
+        {
+            clearScreechPrayOff();
+            stance = BossStance.DISTANCED;
+            recordAttackTiming(currentTick);
+            overheadDecision = OverheadDecision.PROTECT_MISSILES;
+            lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+            return false;
+        }
+
+        if (animId == MaggotKingIds.ANIM_MAGIC_ATTACK)
+        {
+            clearScreechPrayOff();
+            stance = BossStance.DISTANCED;
+            recordAttackTiming(currentTick);
+            overheadDecision = OverheadDecision.PROTECT_MAGIC;
+            lastAttackOverhead = OverheadDecision.PROTECT_MAGIC;
+            return false;
+        }
+
+        if (animId == MaggotKingIds.ANIM_MELEE_ATTACK)
+        {
+            clearScreechPrayOff();
+            stance = BossStance.MELEE_WALKED_UP;
+            recordAttackTiming(currentTick);
+            overheadDecision = OverheadDecision.PROTECT_MELEE;
+            lastAttackOverhead = OverheadDecision.PROTECT_MELEE;
+            meleeSlamActiveUntilTick = currentTick + MELEE_SLAM_ACTIVE_TICKS;
+            meleePunishWindowUntilTick = currentTick + MELEE_PUNISH_WINDOW_TICKS;
+            return false;
+        }
+
+        if (animId == MaggotKingIds.ANIM_WALK_FORWARD_MELEE)
+        {
+            stance = BossStance.MELEE_WALKED_UP;
+            if (!isPrayOffActive(currentTick))
+            {
+                overheadDecision = OverheadDecision.PROTECT_MELEE;
+            }
+            return false;
+        }
+
+        if (animId == MaggotKingIds.ANIM_WALK_BACKWARD_MELEE)
+        {
+            stance = BossStance.DISTANCED;
+            meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+            meleePunishWindowUntilTick = Integer.MIN_VALUE;
+            return false;
+        }
+
+        return false;
+    }
+
+    /**
+     * Handles boss screech spotanims with deduplication and active-aura latch.
+     *
+     * @return true if a new screech pray-off window started
+     */
+    public boolean onBossSpotAnim(int spotAnimId, int currentTick)
+    {
+        if (MaggotKingIds.SCREECH_SPOTANIM_IDS.contains(spotAnimId))
+        {
+            screechSpotAnimActive = true;
+            return triggerScreech(currentTick);
+        }
+        return false;
+    }
+
+    public void setScreechSpotAnimPresent(boolean present)
+    {
+        this.screechSpotAnimActive = present;
+    }
+
+    /**
+     * Handles boss sound effects for instant screech pray-off and redundant Magic/Ranged/Melee detection.
+     *
+     * @return true if a new screech pray-off window started
+     */
+    public boolean onSoundEffect(int soundId, int currentTick)
+    {
+        if (MaggotKingIds.SCREECH_SOUND_IDS.contains(soundId))
+        {
+            return triggerScreech(currentTick);
+        }
+        if (MaggotKingIds.RANGED_SOUND_IDS.contains(soundId) && !isPrayOffActive(currentTick))
+        {
+            overheadDecision = OverheadDecision.PROTECT_MISSILES;
+            lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+            return false;
+        }
+        if (soundId == MaggotKingIds.SFX_MAGIC_02 && !isPrayOffActive(currentTick))
+        {
+            overheadDecision = OverheadDecision.PROTECT_MAGIC;
+            lastAttackOverhead = OverheadDecision.PROTECT_MAGIC;
+            return false;
+        }
+        if (MaggotKingIds.MELEE_SOUND_IDS.contains(soundId) && !isPrayOffActive(currentTick))
+        {
+            stance = BossStance.MELEE_WALKED_UP;
+            overheadDecision = OverheadDecision.PROTECT_MELEE;
+            lastAttackOverhead = OverheadDecision.PROTECT_MELEE;
+            return false;
+        }
+        return false;
+    }
+
+    public void onProjectile(int projectileId, int currentTick)
+    {
+        if (projectileId == MaggotKingIds.SPOT_POISON_PROJECTILE && !isPrayOffActive(currentTick))
+        {
+            overheadDecision = OverheadDecision.PROTECT_MISSILES;
+            lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+        }
+        else if (MaggotKingIds.CARRION_PROJECTILE_IDS.contains(projectileId))
+        {
+            carrionActiveUntilTick = Math.max(carrionActiveUntilTick, currentTick + CARRION_ACTIVE_TICKS);
+        }
+    }
+
+    public void onHeadClickboxPresence(boolean present, int currentTick)
+    {
+        this.headClickboxPresent = present;
+        if (present && !bossDying && phase != BossPhase.CORPSE)
+        {
+            stance = BossStance.MELEE_WALKED_UP;
+            meleePunishAvailable = true;
+            if (!isPrayOffActive(currentTick))
+            {
+                overheadDecision = OverheadDecision.PROTECT_MELEE;
+            }
+        }
+        else
+        {
+            meleePunishAvailable = false;
+        }
+    }
+
+    public void onLarvaSpawned(int npcIndex, int animId)
+    {
+        activeLarvaIndices.add(npcIndex);
+        if (animId == MaggotKingIds.ANIM_LARVA_FLY)
+        {
+            airborneLarvaIndices.add(npcIndex);
+        }
+    }
+
+    public void onLarvaAnimation(int npcIndex, int animId)
+    {
+        activeLarvaIndices.add(npcIndex);
+        if (animId == MaggotKingIds.ANIM_LARVA_FLY)
+        {
+            airborneLarvaIndices.add(npcIndex);
+        }
+        else
+        {
+            airborneLarvaIndices.remove(npcIndex);
+        }
+    }
+
+    public void onLarvaDespawned(int npcIndex)
+    {
+        activeLarvaIndices.remove(npcIndex);
+        airborneLarvaIndices.remove(npcIndex);
+    }
+
+    public boolean hasAirborneLarva()
+    {
+        return !airborneLarvaIndices.isEmpty();
+    }
+
+    public int getActiveLarvaCount()
+    {
+        return activeLarvaIndices.size();
+    }
+
+    public void consumeFourLarvaeBurstAlert()
+    {
+        fourLarvaeBurstPending = false;
+    }
+
+    public void onCorpseSpawned()
+    {
+        phase = BossPhase.CORPSE;
+        bossDying = false;
+        overheadDecision = OverheadDecision.NONE;
+        prayOffUntilTick = Integer.MIN_VALUE;
+        screechSpotAnimActive = false;
+        meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+        meleePunishWindowUntilTick = Integer.MIN_VALUE;
+        headClickboxPresent = false;
+        meleePunishAvailable = false;
+        activeLarvaIndices.clear();
+        airborneLarvaIndices.clear();
+    }
+
+    public void onCorpseInteracted(int currentTick)
+    {
+        if (corpseRespawnTick == Integer.MIN_VALUE || currentTick >= corpseRespawnTick)
+        {
+            corpseRespawnTick = currentTick + MaggotKingIds.CORPSE_RESPAWN_TICKS;
+        }
+    }
+
+    public int getTicksUntilRespawn(int currentTick)
+    {
+        if (corpseRespawnTick == Integer.MIN_VALUE)
+        {
+            return -1;
+        }
+        return Math.max(0, corpseRespawnTick - currentTick);
+    }
+
+    public void onGameTick(int currentTick)
+    {
+        if (phase == BossPhase.IDLE || phase == BossPhase.CORPSE || bossDying)
+        {
+            return;
+        }
+        if (prayOffUntilTick != Integer.MIN_VALUE
+                && currentTick > prayOffUntilTick
+                && !screechSpotAnimActive)
+        {
+            clearScreechPrayOff();
+            if (phase == BossPhase.MELEE_ONLY || stance == BossStance.MELEE_WALKED_UP)
+            {
+                overheadDecision = OverheadDecision.PROTECT_MELEE;
+            }
+            else if (lastAttackOverhead == OverheadDecision.PROTECT_MISSILES)
+            {
+                overheadDecision = OverheadDecision.PROTECT_MAGIC;
+            }
+            else if (lastAttackOverhead == OverheadDecision.PROTECT_MAGIC)
+            {
+                overheadDecision = OverheadDecision.PROTECT_MISSILES;
+            }
+            else
+            {
+                overheadDecision = OverheadDecision.PROTECT_MISSILES;
+            }
+        }
+    }
+
+    public boolean isPrayOffActive(int currentTick)
+    {
+        if (hpPercent <= 20 || phase == BossPhase.MELEE_ONLY || bossDying || phase == BossPhase.CORPSE)
+        {
+            return false;
+        }
+        return screechSpotAnimActive
+                || (prayOffUntilTick != Integer.MIN_VALUE && currentTick <= prayOffUntilTick);
+    }
+
+    public boolean isMeleeSlamThreatActive(int currentTick)
+    {
+        return stance == BossStance.MELEE_WALKED_UP
+                || (meleeSlamActiveUntilTick != Integer.MIN_VALUE && currentTick <= meleeSlamActiveUntilTick);
+    }
+
+    public boolean isMeleePunishWindowActive(int currentTick)
+    {
+        return meleePunishAvailable
+                || (meleePunishWindowUntilTick != Integer.MIN_VALUE && currentTick <= meleePunishWindowUntilTick);
+    }
+
+    public boolean isCarrionWaveActive(int currentTick)
+    {
+        return carrionActiveUntilTick != Integer.MIN_VALUE && currentTick <= carrionActiveUntilTick;
+    }
+
+    public CombatRole resolveTargetCombatRole(int currentTick, boolean hasPunishGear)
+    {
+        if (hasAirborneLarva())
+        {
+            return CombatRole.LARVAE_BOW;
+        }
+        if (isMeleePunishWindowActive(currentTick) && hasPunishGear)
+        {
+            return CombatRole.MELEE_PUNISH;
+        }
+        if (stance == BossStance.MELEE_WALKED_UP || phase == BossPhase.MELEE_ONLY)
+        {
+            return CombatRole.MELEE_CRUSH;
+        }
+        return CombatRole.DISTANCE;
+    }
+
+    private boolean triggerScreech(int currentTick)
+    {
+        if (lastScreechTick != Integer.MIN_VALUE && (currentTick - lastScreechTick) < SCREECH_DEDUP_TICKS)
+        {
+            return false;
+        }
+        lastScreechTick = currentTick;
+        screechCount++;
+
+        if (hpPercent <= 20)
+        {
+            if (!fourLarvaeAlerted)
+            {
+                fourLarvaeAlerted = true;
+                fourLarvaeBurstPending = true;
+            }
+            // During MELEE_ONLY (<= 20% HP), screeches do not require turning prayers off
+            overheadDecision = OverheadDecision.PROTECT_MELEE;
+            return false;
+        }
+
+        if (hpPercent <= 84)
+        {
+            nextLarvaSide = (nextLarvaSide == LarvaSide.WEST) ? LarvaSide.EAST : LarvaSide.WEST;
+        }
+
+        prayOffUntilTick = currentTick + SCREECH_PRAY_OFF_DURATION_TICKS;
+        overheadDecision = OverheadDecision.PRAY_OFF;
+        return true;
+    }
+
+    private void clearScreechPrayOff()
+    {
+        prayOffUntilTick = Integer.MIN_VALUE;
+        screechSpotAnimActive = false;
+    }
+
+    private void recordAttackTiming(int currentTick)
+    {
+        if (lastAttackTick != Integer.MIN_VALUE)
+        {
+            int delta = currentTick - lastAttackTick;
+            if (delta >= 2 && delta <= 9)
+            {
+                estimatedAttackIntervalTicks = delta;
+            }
+        }
+        lastAttackTick = currentTick;
+    }
+}

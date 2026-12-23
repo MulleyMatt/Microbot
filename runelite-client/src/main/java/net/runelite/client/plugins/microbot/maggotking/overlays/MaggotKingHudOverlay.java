@@ -1,0 +1,248 @@
+package net.runelite.client.plugins.microbot.maggotking.overlays;
+
+import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
+import net.runelite.client.plugins.microbot.maggotking.MaggotKingCombatTracker;
+import net.runelite.client.plugins.microbot.maggotking.MaggotKingConfig;
+import net.runelite.client.plugins.microbot.maggotking.MaggotKingPlugin;
+import net.runelite.client.plugins.microbot.maggotking.MaggotKingStep;
+import net.runelite.client.plugins.microbot.maggotking.MaggotKingSupplyCalculator;
+import net.runelite.client.ui.overlay.OverlayPanel;
+import net.runelite.client.ui.overlay.OverlayPosition;
+import net.runelite.client.ui.overlay.components.LineComponent;
+import net.runelite.client.ui.overlay.components.TitleComponent;
+
+import javax.inject.Inject;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics2D;
+import java.util.List;
+
+/**
+ * Compact HUD panel showing the active step (Aranei scout rescue -> Sangvesti Bank Chest
+ * -> Boss fight), live unlock checklist, Stage 1/Stage 2 supply readiness, and combat telemetry.
+ */
+public class MaggotKingHudOverlay extends OverlayPanel
+{
+    private static final Color COLOR_READY = new Color(80, 220, 120);
+    private static final Color COLOR_WARN = new Color(255, 190, 60);
+    private static final Color COLOR_DANGER = new Color(255, 85, 85);
+    private static final Color COLOR_INFO = new Color(120, 200, 255);
+
+    private final MaggotKingPlugin plugin;
+    private final MaggotKingConfig config;
+
+    @Inject
+    public MaggotKingHudOverlay(MaggotKingPlugin plugin, MaggotKingConfig config)
+    {
+        this.plugin = plugin;
+        this.config = config;
+        setPosition(OverlayPosition.TOP_LEFT);
+    }
+
+    @Override
+    public Dimension render(Graphics2D graphics)
+    {
+        if (!config.showHudOverlay())
+        {
+            return null;
+        }
+
+        panelComponent.getChildren().clear();
+        MaggotKingStep step = plugin.getCurrentStep();
+        MaggotKingCombatTracker tracker = plugin.getCombatTracker();
+
+        panelComponent.getChildren().add(TitleComponent.builder()
+                .text("Maggot King Helper")
+                .color(COLOR_INFO)
+                .build());
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Step:")
+                .right(step.getTitle())
+                .rightColor(step == MaggotKingStep.FIGHT_MAGGOT_KING ? COLOR_WARN : COLOR_READY)
+                .build());
+
+        String sub = plugin.getCurrentSubAction();
+        if (sub != null && !sub.isEmpty() && step != MaggotKingStep.FIGHT_MAGGOT_KING)
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left(sub)
+                    .leftColor(Color.LIGHT_GRAY)
+                    .build());
+        }
+
+        // Unlock checklist outside active boss combat
+        if (!plugin.isFightActive())
+        {
+            boolean scoutOk = plugin.isScoutUnlocked();
+            boolean chestOk = plugin.isBankChestBuilt();
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Aranei Scout:")
+                    .right(scoutOk ? "UNLOCKED" : "RESCUE SE")
+                    .rightColor(scoutOk ? COLOR_READY : COLOR_DANGER)
+                    .build());
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Bank Chest:")
+                    .right(chestOk ? "BUILT" : MaggotKingSupplyCalculator.describeConstructionReadiness(
+                            plugin.getRealConstructionLevel(), plugin.isHasCrystalSaw()))
+                    .rightColor(chestOk ? COLOR_READY : COLOR_WARN)
+                    .build());
+            if (config.includePillarShortcutStep())
+            {
+                boolean rubbleOk = plugin.isPillarRubbleCleared();
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("73-Agil Pillar:")
+                        .right(rubbleOk ? "CLEARED" : "RUBBLE")
+                        .rightColor(rubbleOk ? COLOR_READY : Color.LIGHT_GRAY)
+                        .build());
+            }
+
+            // Missing supply preview for active prep stage
+            MaggotKingSupplyCalculator.PrepStage stage = plugin.getEffectivePrepStage();
+            List<MaggotKingSupplyCalculator.SupplyStatus> statuses = plugin.getSupplyStatuses();
+            int missingCount = 0;
+            for (MaggotKingSupplyCalculator.SupplyStatus status : statuses)
+            {
+                if (status.getMissingFromInventory() > 0)
+                {
+                    missingCount++;
+                    if (missingCount <= 4)
+                    {
+                        panelComponent.getChildren().add(LineComponent.builder()
+                                .left(status.getRequirement().getDisplayName())
+                                .right("-" + status.getMissingFromInventory())
+                                .rightColor(COLOR_WARN)
+                                .build());
+                    }
+                }
+            }
+            if (missingCount > 4)
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("More missing:")
+                        .right("+" + (missingCount - 4) + " items")
+                        .rightColor(COLOR_WARN)
+                        .build());
+            }
+            else if (missingCount == 0 && !statuses.isEmpty())
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left(stage == MaggotKingSupplyCalculator.PrepStage.SCOUT_AND_BANK_CHEST ? "Prep Mats:" : "Boss Prep:")
+                        .right("READY")
+                        .rightColor(COLOR_READY)
+                        .build());
+            }
+        }
+        else
+        {
+            int tick = plugin.getTotalTicks();
+            boolean prayOff = tracker.isPrayOffActive(tick);
+            MaggotKingCombatTracker.OverheadDecision oh = prayOff
+                    ? MaggotKingCombatTracker.OverheadDecision.PRAY_OFF
+                    : tracker.getOverheadDecision();
+
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Phase / HP:")
+                    .right(tracker.getPhase().name() + " (" + tracker.getHpPercent() + "%)")
+                    .rightColor(tracker.getHpPercent() <= 20 ? COLOR_WARN : Color.WHITE)
+                    .build());
+
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Overhead:")
+                    .right(oh.getLabel())
+                    .rightColor(prayOff ? COLOR_DANGER : COLOR_READY)
+                    .build());
+
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Stance:")
+                    .right(tracker.getStance() == MaggotKingCombatTracker.BossStance.MELEE_WALKED_UP
+                            ? "MELEE WALK-UP" : "DISTANCED")
+                    .rightColor(tracker.getStance() == MaggotKingCombatTracker.BossStance.MELEE_WALKED_UP
+                            ? COLOR_WARN : COLOR_INFO)
+                    .build());
+
+            boolean hasPunish = config.meleePunishGearNames() != null && !config.meleePunishGearNames().trim().isEmpty();
+            MaggotKingCombatTracker.CombatRole role = tracker.resolveTargetCombatRole(tick, hasPunish);
+            String roleText = role == MaggotKingCombatTracker.CombatRole.LARVAE_BOW ? "BOW LARVAE!"
+                    : role == MaggotKingCombatTracker.CombatRole.MELEE_PUNISH ? "PUNISH CRUSH!"
+                    : role == MaggotKingCombatTracker.CombatRole.MELEE_CRUSH ? "CRUSH MELEE"
+                    : config.distanceStyle().getDisplayName();
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Weapon Role:")
+                    .right(roleText)
+                    .rightColor(role == MaggotKingCombatTracker.CombatRole.LARVAE_BOW ? Color.CYAN
+                            : role == MaggotKingCombatTracker.CombatRole.MELEE_PUNISH ? COLOR_DANGER
+                            : Color.WHITE)
+                    .build());
+
+            if (tracker.getHpPercent() <= 84)
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Next Larva:")
+                        .right(tracker.getNextLarvaSide().name())
+                        .rightColor(Color.CYAN)
+                        .build());
+            }
+            if (tracker.getActiveLarvaCount() > 0)
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Active Larvae:")
+                        .right(String.valueOf(tracker.getActiveLarvaCount()))
+                        .rightColor(tracker.hasAirborneLarva() ? Color.CYAN : COLOR_DANGER)
+                        .build());
+            }
+            if (plugin.getMedalPrayerTimer() > 0)
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Medal Regen:")
+                        .right(plugin.getMedalPrayerTimer() + "t")
+                        .rightColor(COLOR_READY)
+                        .build());
+            }
+            if (plugin.getMicroAssistController().isLastSwitchBlockedTwoHanded())
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Gear Warning:")
+                        .right("NO SPACE FOR 2H")
+                        .rightColor(COLOR_DANGER)
+                        .build());
+            }
+        }
+
+        if (step == MaggotKingStep.LOOT_CORPSE)
+        {
+            int respawn = tracker.getTicksUntilRespawn(plugin.getTotalTicks());
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Loot Pref:")
+                    .right(config.corpseLootPreference().getMenuOption())
+                    .rightColor(COLOR_INFO)
+                    .build());
+            if (respawn >= 0)
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Respawn:")
+                        .right(respawn + "t")
+                        .rightColor(COLOR_WARN)
+                        .build());
+            }
+        }
+
+        HelperHumanizationProfile profile = config.humanizationProfile();
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Humanizer:")
+                .right(profile != null ? profile.toString() : "Balanced")
+                .rightColor(Color.LIGHT_GRAY)
+                .build());
+
+        if (config.showDebugTelemetry() && tracker.getEstimatedAttackIntervalTicks() > 0)
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Atk Interval:")
+                    .right(tracker.getEstimatedAttackIntervalTicks() + "t")
+                    .rightColor(Color.GRAY)
+                    .build());
+        }
+
+        return super.render(graphics);
+    }
+}

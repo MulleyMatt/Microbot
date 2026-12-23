@@ -114,6 +114,16 @@ public final class HelperGearSwitcher
             .add(ItemID.NOXIOUS_HALBERD)
             .add(ItemID.ECLIPSE_ATLATL)
             .add(ItemID.DUAL_MACUAHUITL)
+            .add(ItemID.HEAVY_BALLISTA)
+            .add(ItemID.HEAVY_BALLISTA_ORNAMENT)
+            .add(ItemID.BARROWS_DHAROK_WEAPON)
+            .add(ItemID.BARROWS_DHAROK_WEAPON_100)
+            .add(ItemID.BARROWS_DHAROK_WEAPON_75)
+            .add(ItemID.BARROWS_DHAROK_WEAPON_50)
+            .add(ItemID.BARROWS_DHAROK_WEAPON_25)
+            .add(ItemID.VENATOR_BOW)
+            .add(ItemID.VENATOR_BOW_ORNAMENT)
+            .add(ItemID.WILD_CAVE_WEBWEAVER_CHARGED)
             .add(ItemID.BOW_OF_FAERDHINEN)
             .add(ItemID.BOW_OF_FAERDHINEN_INFINITE)
             .add(ItemID.BOW_OF_FAERDHINEN_INFINITE_ITHELL)
@@ -132,7 +142,9 @@ public final class HelperGearSwitcher
             ItemID.EMBERLIGHT,
             ItemID.NOXIOUS_HALBERD,
             ItemID.SCYTHE_OF_VITUR,
-            ItemID.DUAL_MACUAHUITL
+            ItemID.DUAL_MACUAHUITL,
+            ItemID.OBLIGATOR,
+            ItemID.CRIMSON_KISTEN
     );
 
     private static final Set<Integer> MAGIC_WEAPON_IDS = ImmutableSet.of(
@@ -150,7 +162,12 @@ public final class HelperGearSwitcher
             ItemID.TOXIC_BLOWPIPE_LOADED,
             ItemID.TOXIC_BLOWPIPE_ORNAMENT,
             ItemID.TOXIC_BLOWPIPE_LOADED_ORNAMENT,
-            ItemID.ZARYTE_XBOW
+            ItemID.ZARYTE_XBOW,
+            ItemID.HEAVY_BALLISTA,
+            ItemID.HEAVY_BALLISTA_ORNAMENT,
+            ItemID.VENATOR_BOW,
+            ItemID.VENATOR_BOW_ORNAMENT,
+            ItemID.WILD_CAVE_WEBWEAVER_CHARGED
     );
 
     @Value
@@ -778,7 +795,11 @@ public final class HelperGearSwitcher
                 || lower.contains("bludgeon")
                 || lower.contains("soulreaper")
                 || lower.contains("macuahuitl")
-                || lower.contains("atlatl");
+                || lower.contains("atlatl")
+                || lower.contains("ballista")
+                || lower.contains("venator bow")
+                || lower.contains("webweaver bow")
+                || lower.contains("greataxe");
     }
 
     public static boolean isWeaponItem(int itemId, String itemName)
@@ -842,7 +863,10 @@ public final class HelperGearSwitcher
                 "spear",
                 "keris",
                 "flail",
-                "cudgel")
+                "cudgel",
+                "obligator",
+                "kisten",
+                "ballista")
                 || (lower.contains("axe") && !lower.contains("thrownaxe"));
     }
 
