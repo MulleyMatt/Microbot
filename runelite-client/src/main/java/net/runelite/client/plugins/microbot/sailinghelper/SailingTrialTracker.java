@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 public class SailingTrialTracker
 {
     public static final int WAYPOINT_VISIT_RADIUS = 10;
-    public static final int WIND_MOTE_HOTSPOT_RADIUS = 8;
+    public static final int WIND_MOTE_HOTSPOT_RADIUS = 4;
     private static final int RECOVERY_LOOKAHEAD = 18;
     private static final int RECOVERY_RADIUS = 8;
     private static final int RECOVERY_OFF_ROUTE_MARGIN = 4;

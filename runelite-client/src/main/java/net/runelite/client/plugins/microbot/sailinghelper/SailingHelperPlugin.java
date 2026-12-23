@@ -622,7 +622,10 @@ public class SailingHelperPlugin extends Plugin
         else if (msg.contains("you trim the sails"))
         {
             needsSailTrim = false;
-            windMoteController.onSpeedBoostConfirmed(totalTicks, SailingWindMoteController.SPEED_BOOST_PROTECT_TICKS);
+            if (!msg.contains("storing"))
+            {
+                windMoteController.onSpeedBoostConfirmed(totalTicks, SailingWindMoteController.SPEED_BOOST_PROTECT_TICKS);
+            }
         }
         else if (msg.contains("the wind dies down")
                 || msg.contains("your sails are already trimmed"))
@@ -880,7 +883,7 @@ public class SailingHelperPlugin extends Plugin
             case FETID_POOLS_AND_HOTSPOTS:
                 return inTrial && (approachingFetidPool || nearTrialHotspot);
             case TRIAL_HOTSPOTS_ONLY:
-                return nearTrialHotspot;
+                return inTrial && nearTrialHotspot;
             case TRIAL_HOTSPOTS_AND_FULL:
                 return nearTrialHotspot
                         || (snapshot.getMaxWindCharges() > 0 && snapshot.getWindCharges() >= snapshot.getMaxWindCharges());
@@ -934,9 +937,11 @@ public class SailingHelperPlugin extends Plugin
         return SailingFetidPoolDetector.findUpcomingFetidPool(
                 boatPos,
                 resolveBoatOrientation(),
+                resolveBoatTargetOrientation(),
                 lastBoatPosition,
                 getLiveFetidPoolZones(),
-                lookahead
+                lookahead,
+                SailingFetidPoolDetector.DEFAULT_CORRIDOR_HALF_WIDTH
         );
     }
 
@@ -1912,6 +1917,26 @@ public class SailingHelperPlugin extends Plugin
             if (boat != null)
             {
                 return boat.getOrientation();
+            }
+        }
+        return -1;
+    }
+
+    int resolveBoatTargetOrientation()
+    {
+        if (client == null || client.getLocalPlayer() == null)
+        {
+            return -1;
+        }
+        Player player = client.getLocalPlayer();
+        WorldView wv = player.getWorldView();
+        WorldView top = client.getTopLevelWorldView();
+        if (wv != null && !wv.isTopLevel() && top != null)
+        {
+            WorldEntity boat = top.worldEntities().byIndex(wv.getId());
+            if (boat != null)
+            {
+                return boat.getTargetOrientation();
             }
         }
         return -1;

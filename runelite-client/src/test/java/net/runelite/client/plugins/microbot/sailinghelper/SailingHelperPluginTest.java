@@ -348,9 +348,11 @@ public class SailingHelperPluginTest
         assertTrue(SailingHelperPlugin.shouldAutoReleaseWindMote(
                 snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_AND_FULL, false, 10, 0));
         assertFalse(SailingHelperPlugin.shouldAutoReleaseWindMote(
-                snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, false, 10, 0));
+                snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, false, false, true, 10, 0));
+        assertFalse(SailingHelperPlugin.shouldAutoReleaseWindMote(
+                snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, false, false, 10, 0));
         assertTrue(SailingHelperPlugin.shouldAutoReleaseWindMote(
-                snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, 10, 0));
+                snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, false, true, 10, 0));
         assertFalse(SailingHelperPlugin.shouldAutoReleaseWindMote(
                 snap, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, true, false, true, 10, 0));
         assertTrue(SailingHelperPlugin.shouldAutoReleaseWindMote(
@@ -416,6 +418,7 @@ public class SailingHelperPluginTest
         WorldView boatWv = mockBoatWorldView(7);
         WorldEntity boatEntity = mock(WorldEntity.class);
         when(boatEntity.getOrientation()).thenReturn(1024); // North
+        when(boatEntity.getTargetOrientation()).thenReturn(1024); // North
         IndexedObjectSet<WorldEntity> worldEntities = mock(IndexedObjectSet.class);
         when(worldEntities.byIndex(7)).thenReturn(boatEntity);
         doReturn(worldEntities).when(topWv).worldEntities();
@@ -477,10 +480,10 @@ public class SailingHelperPluginTest
                 .sailingLevel(58)
                 .constructionLevel(47)
                 .build());
-        assertFalse(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3004, 0)));
+        assertFalse(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3006, 0)));
         assertTrue(dispatched.isEmpty());
 
-        // Inside trial: approaching Fetid Pool dispatches via Minimap Wind Mote Orb first
+        // Inside trial, turning target orientation East away from pool while heading is still North: must NOT fire
         plugin.setSnapshotForTest(SailingSnapshot.builder()
                 .boardedBoat(true)
                 .movingForward(true)
@@ -490,7 +493,22 @@ public class SailingHelperPluginTest
                 .sailingLevel(58)
                 .constructionLevel(47)
                 .build());
-        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3004, 0)));
+        when(boatEntity.getTargetOrientation()).thenReturn(1536);
+        assertFalse(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3006, 0)));
+        assertTrue(dispatched.isEmpty());
+
+        // Storing a Wind Mote on sail trim clears needsSailTrim WITHOUT locking out Wind Mote release for 5 ticks
+        plugin.onChatMessage(new ChatMessage(null, ChatMessageType.GAMEMESSAGE, "", "You feel a gust of wind.", "", 0));
+        assertTrue(plugin.isNeedsSailTrim());
+        plugin.onChatMessage(new ChatMessage(
+                null, ChatMessageType.SPAM, "",
+                "You trim the sails, catching the wind and storing a wind mote in your helm.", "", 0));
+        assertFalse(plugin.isNeedsSailTrim());
+        assertFalse(plugin.isSpeedBoostActive());
+
+        // Target orientation back North directly ahead of pool: dispatches via Minimap Wind Mote Orb immediately
+        when(boatEntity.getTargetOrientation()).thenReturn(1024);
+        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3006, 0)));
         assertEquals(1, dispatched.size());
         assertEquals(MenuAction.CC_OP, dispatched.get(0).getType());
         assertEquals(-1, dispatched.get(0).getParam0());
@@ -499,7 +517,7 @@ public class SailingHelperPluginTest
 
         // Unconfirmed after 2 ticks (still 2 charges) -> retry rotates to Boat Wind Catcher GameObject
         plugin.advanceTicksForTest(2);
-        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3005, 0)));
+        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3007, 0)));
         assertEquals(2, dispatched.size());
         assertEquals(MenuAction.GAME_OBJECT_FIRST_OPTION, dispatched.get(1).getType());
         assertEquals(7, dispatched.get(1).getWorldViewId());
@@ -516,12 +534,12 @@ public class SailingHelperPluginTest
                 .sailingLevel(58)
                 .constructionLevel(47)
                 .build());
-        assertFalse(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3006, 0)));
+        assertFalse(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3007, 0)));
         assertEquals(2, dispatched.size());
 
         // After 5 ticks of boost protection, next pool can trigger Orb again (offset reset to 0)
         plugin.advanceTicksForTest(5);
-        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3006, 0)));
+        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3007, 0)));
         assertEquals(3, dispatched.size());
         assertEquals(InterfaceID.Orbs.SPECBUTTON, dispatched.get(2).getParam1());
     }

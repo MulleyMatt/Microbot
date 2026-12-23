@@ -202,7 +202,7 @@ public interface SailingHelperConfig extends Config
         return WindMoteMode.FETID_POOLS_AND_HOTSPOTS;
     }
 
-    @Range(min = 3, max = 14)
+    @Range(min = 1, max = 8)
     @ConfigItem(
             keyName = "fetidPoolLookaheadTiles",
             name = "Fetid Pool Lookahead (tiles)",

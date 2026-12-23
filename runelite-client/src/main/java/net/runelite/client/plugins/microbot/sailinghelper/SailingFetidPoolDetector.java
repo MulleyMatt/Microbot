@@ -18,9 +18,9 @@ import java.util.List;
  */
 public final class SailingFetidPoolDetector
 {
-    public static final int DEFAULT_LOOKAHEAD_TILES = 8;
-    public static final double DEFAULT_CORRIDOR_HALF_WIDTH = 1.75;
-    public static final double RAY_START_TILES = 1.0;
+    public static final int DEFAULT_LOOKAHEAD_TILES = 3;
+    public static final double DEFAULT_CORRIDOR_HALF_WIDTH = 0.40;
+    public static final double RAY_START_TILES = 0.5;
     public static final double RAY_STEP_TILES = 0.5;
 
     private SailingFetidPoolDetector()
@@ -160,6 +160,37 @@ public final class SailingFetidPoolDetector
             }
         }
         return null;
+    }
+
+    /**
+     * Prefers the boat's intended target orientation when available so turning away from a pool
+     * suppresses false triggers caused by 1-2 ticks of physical heading lag.
+     */
+    public static int resolveEffectiveOrientation(int boatOrientation, int boatTargetOrientation)
+    {
+        return boatTargetOrientation >= 0 ? boatTargetOrientation : boatOrientation;
+    }
+
+    /**
+     * Returns the nearest Fetid Pool intersecting the boat's intended forward corridor, or {@code null} if none.
+     */
+    public static FetidPoolZone findUpcomingFetidPool(
+            WorldPoint boatPos,
+            int boatOrientation,
+            int boatTargetOrientation,
+            WorldPoint prevBoatPos,
+            List<FetidPoolZone> pools,
+            double lookaheadTiles,
+            double corridorHalfWidth)
+    {
+        return findUpcomingFetidPool(
+                boatPos,
+                resolveEffectiveOrientation(boatOrientation, boatTargetOrientation),
+                prevBoatPos,
+                pools,
+                lookaheadTiles,
+                corridorHalfWidth
+        );
     }
 
     /**

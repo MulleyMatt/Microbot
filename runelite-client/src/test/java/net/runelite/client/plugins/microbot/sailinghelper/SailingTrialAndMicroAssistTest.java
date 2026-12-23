@@ -233,11 +233,13 @@ public class SailingTrialAndMicroAssistTest
         idxField.setInt(tracker, firstInterpIdx + 40);
         assertFalse(tracker.isNearWindMoteHotspot(firstHotspot));
 
-        // Outside the tightened 8-tile radius -> does NOT match
+        // Within the tightened 4-tile circular radius -> matches
         idxField.setInt(tracker, firstInterpIdx);
-        assertFalse(tracker.isNearWindMoteHotspot(new WorldPoint(firstHotspot.getX() + 10, firstHotspot.getY(), 0)));
-        // Diagonal corner (7, 7) is 9.9 tiles Euclidean (> 8) -> does NOT match
-        assertFalse(tracker.isNearWindMoteHotspot(new WorldPoint(firstHotspot.getX() + 7, firstHotspot.getY() + 7, 0)));
+        assertTrue(tracker.isNearWindMoteHotspot(new WorldPoint(firstHotspot.getX() + 3, firstHotspot.getY(), 0)));
+        // Outside the tightened 4-tile radius -> does NOT match
+        assertFalse(tracker.isNearWindMoteHotspot(new WorldPoint(firstHotspot.getX() + 5, firstHotspot.getY(), 0)));
+        // Diagonal corner (3, 3) is 4.24 tiles Euclidean (> 4) -> does NOT match
+        assertFalse(tracker.isNearWindMoteHotspot(new WorldPoint(firstHotspot.getX() + 3, firstHotspot.getY() + 3, 0)));
         // Wrong plane -> does NOT match
         assertFalse(tracker.isNearWindMoteHotspot(new WorldPoint(firstHotspot.getX(), firstHotspot.getY(), 1)));
     }

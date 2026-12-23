@@ -97,7 +97,7 @@ public final class SailingWindMoteController
             case FETID_POOLS_AND_HOTSPOTS:
                 return inTrial && (approachingFetidPool || nearTrialHotspot);
             case TRIAL_HOTSPOTS_ONLY:
-                return nearTrialHotspot;
+                return inTrial && nearTrialHotspot;
             case TRIAL_HOTSPOTS_AND_FULL:
                 return nearTrialHotspot
                         || (snapshot.getMaxWindCharges() > 0 && snapshot.getWindCharges() >= snapshot.getMaxWindCharges());

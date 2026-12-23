@@ -64,33 +64,44 @@ public class SailingFetidPoolDetectorTest
                 new SailingFetidPoolDetector.FetidPoolZone(2399, 2401, 3009, 3011, 0);
         List<SailingFetidPoolDetector.FetidPoolZone> pools = Collections.singletonList(northPool);
 
-        // Heading North (1024) from y=3003 -> edge y=3008.5 is 5.5 tiles ahead (within 8)
+        // Heading North (1024) from y=3006 -> edge y=3008.5 is 2.5 tiles ahead (within default lookahead 3)
         assertEquals(northPool, SailingFetidPoolDetector.findUpcomingFetidPool(
-                new WorldPoint(2400, 3003, 0), 1024, null, pools, 8));
+                new WorldPoint(2400, 3006, 0), 1024, null, pools, 3));
 
-        // Too far away: y=2998 -> edge y=3008.5 is 10.5 tiles ahead (> 8)
-        assertNull(SailingFetidPoolDetector.findUpcomingFetidPool(
-                new WorldPoint(2400, 2998, 0), 1024, null, pools, 8));
-
-        // Grazing outer edge: x=2403 -> distance from x=2403 to maxX+0.5=2401.5 is 1.5 <= 1.75
+        // Direct outer tile alignment x=2401 matches
         assertEquals(northPool, SailingFetidPoolDetector.findUpcomingFetidPool(
-                new WorldPoint(2403, 3003, 0), 1024, null, pools, 8));
+                new WorldPoint(2401, 3006, 0), 1024, null, pools, 3));
 
-        // Dodged 3 tiles clear to the side: x=2405 -> distance 3.5 > 1.75
+        // Too far away: y=3005 -> edge y=3008.5 is 3.5 tiles ahead (> 3)
         assertNull(SailingFetidPoolDetector.findUpcomingFetidPool(
-                new WorldPoint(2405, 3003, 0), 1024, null, pools, 8));
+                new WorldPoint(2400, 3005, 0), 1024, null, pools, 3));
 
-        // Pool behind boat (heading South = 0 from y=3003)
+        // Adjacent clear-water lane (x=2402, dist 0.50 > 0.40) and wide pass (x=2403, dist 1.50 > 0.40) must NOT trigger
         assertNull(SailingFetidPoolDetector.findUpcomingFetidPool(
-                new WorldPoint(2400, 3003, 0), 0, null, pools, 8));
+                new WorldPoint(2402, 3006, 0), 1024, null, pools, 3));
+        assertNull(SailingFetidPoolDetector.findUpcomingFetidPool(
+                new WorldPoint(2403, 3006, 0), 1024, null, pools, 3));
 
-        // Inside pool heading North (still intersecting ray start 1.0..1.5)
+        // Target orientation dodge: turning East (1536) away while lagging orientation is still North (1024)
+        assertNull(SailingFetidPoolDetector.findUpcomingFetidPool(
+                new WorldPoint(2400, 3006, 0), 1024, 1536, null, pools, 3,
+                SailingFetidPoolDetector.DEFAULT_CORRIDOR_HALF_WIDTH));
+        // Turning North (1024) into pool while lagging orientation is still East (1536)
         assertEquals(northPool, SailingFetidPoolDetector.findUpcomingFetidPool(
-                new WorldPoint(2400, 3010, 0), 1024, null, pools, 8));
+                new WorldPoint(2400, 3006, 0), 1536, 1024, null, pools, 3,
+                SailingFetidPoolDetector.DEFAULT_CORRIDOR_HALF_WIDTH));
+
+        // Pool behind boat (heading South = 0 from y=3006)
+        assertNull(SailingFetidPoolDetector.findUpcomingFetidPool(
+                new WorldPoint(2400, 3006, 0), 0, null, pools, 3));
+
+        // Inside pool heading North (still intersecting ray start 0.5)
+        assertEquals(northPool, SailingFetidPoolDetector.findUpcomingFetidPool(
+                new WorldPoint(2400, 3010, 0), 1024, null, pools, 3));
 
         // Diagonal NE approach (1280)
         assertEquals(northPool, SailingFetidPoolDetector.findUpcomingFetidPool(
-                new WorldPoint(2395, 3005, 0), 1280, null, pools, 8));
+                new WorldPoint(2397, 3007, 0), 1280, null, pools, 5));
 
         // Nearest pool wins when two pools are ahead
         SailingFetidPoolDetector.FetidPoolZone farPool =
@@ -111,6 +122,10 @@ public class SailingFetidPoolDetectorTest
                 .sailingLevel(58)
                 .constructionLevel(47)
                 .build();
+
+        // TRIAL_HOTSPOTS_ONLY must require inTrial == true
+        assertFalse(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, false, false, true, 10));
+        assertTrue(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, false, true, 10));
 
         // FETID_POOLS_ONLY never auto-dumps at full charges outside pools or outside trials
         assertFalse(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, true, false, true, 10));
