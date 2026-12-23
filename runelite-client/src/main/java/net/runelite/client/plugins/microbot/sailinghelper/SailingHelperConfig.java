@@ -36,8 +36,10 @@ public interface SailingHelperConfig extends Config
     @RequiredArgsConstructor
     enum WindMoteMode
     {
-        TRIAL_HOTSPOTS_AND_FULL("Trial Hotspots + When Full"),
-        TRIAL_HOTSPOTS_ONLY("Trial Hotspots Only"),
+        FETID_POOLS_ONLY("Jubbly Fetid Pools Only"),
+        FETID_POOLS_AND_HOTSPOTS("Fetid Pools + Route Hotspots"),
+        TRIAL_HOTSPOTS_ONLY("Route Hotspots Only"),
+        TRIAL_HOTSPOTS_AND_FULL("Route Hotspots + When Full"),
         ALWAYS_WHEN_MOVING("Always When Moving");
 
         private final String displayName;
@@ -179,7 +181,7 @@ public interface SailingHelperConfig extends Config
     @ConfigItem(
             keyName = "autoReleaseWindMote",
             name = "Auto-Release Wind Mote",
-            description = "Automatically release stored Wind Motes on your Wind Catcher for burst speed",
+            description = "Automatically release stored Wind Motes right before green Fetid Pools in Jubbly Jive (or per Wind Mote Timing)",
             section = assistsSection,
             position = 1
     )
@@ -191,13 +193,26 @@ public interface SailingHelperConfig extends Config
     @ConfigItem(
             keyName = "windMoteMode",
             name = "Wind Mote Timing",
-            description = "When to auto-release stored Wind Motes while moving forward",
+            description = "When to auto-release stored Wind Motes while moving forward (default: only before green Fetid Pools in Jubbly Jive)",
             section = assistsSection,
             position = 2
     )
     default WindMoteMode windMoteMode()
     {
-        return WindMoteMode.TRIAL_HOTSPOTS_AND_FULL;
+        return WindMoteMode.FETID_POOLS_ONLY;
+    }
+
+    @Range(min = 3, max = 14)
+    @ConfigItem(
+            keyName = "fetidPoolLookaheadTiles",
+            name = "Fetid Pool Lookahead (tiles)",
+            description = "How many tiles ahead of your boat center to trigger Release-mote before entering a green Fetid Pool",
+            section = assistsSection,
+            position = 3
+    )
+    default int fetidPoolLookaheadTiles()
+    {
+        return SailingFetidPoolDetector.DEFAULT_LOOKAHEAD_TILES;
     }
 
     @ConfigItem(
@@ -205,7 +220,7 @@ public interface SailingHelperConfig extends Config
             name = "Auto Stop-Navigating at Dock",
             description = "Automatically click Stop-navigating on the helm when sailing into a port's dock buoys after being at sea",
             section = assistsSection,
-            position = 3
+            position = 4
     )
     default boolean autoStopNavigatingInDock()
     {
@@ -217,7 +232,7 @@ public interface SailingHelperConfig extends Config
             name = "Left-Click Menu Swaps",
             description = "Swap Customise (Junior Jim), Recover (Soraya), Start-trial (Ralph/Gurtob), Trim, and Release-mote to left-click",
             section = assistsSection,
-            position = 4
+            position = 5
     )
     default boolean enableMenuSwaps()
     {

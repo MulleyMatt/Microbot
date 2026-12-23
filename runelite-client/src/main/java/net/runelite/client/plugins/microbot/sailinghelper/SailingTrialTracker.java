@@ -21,7 +21,9 @@ import java.util.regex.Pattern;
 public class SailingTrialTracker
 {
     public static final int WAYPOINT_VISIT_RADIUS = 14;
-    public static final int WIND_MOTE_HOTSPOT_RADIUS = 14;
+    public static final int WIND_MOTE_HOTSPOT_RADIUS = 8;
+    private static final int HOTSPOT_PROGRESS_LOOKBEHIND = 12;
+    private static final int HOTSPOT_PROGRESS_LOOKAHEAD = 6;
 
     private static final int SPRITE_RUM_PARTIAL = 7022;
     private static final int SPRITE_TOADS_PARTIAL = 7024;
@@ -153,9 +155,20 @@ public class SailingTrialTracker
         {
             return false;
         }
-        for (WorldPoint hotspot : route.getWindMoteHotspots())
+        List<WorldPoint> hotspots = route.getWindMoteHotspots();
+        List<Integer> interpIndices = route.getWindMoteInterpolatedIndices();
+        for (int i = 0; i < hotspots.size(); i++)
         {
-            if (boatLocation.distanceTo(hotspot) <= WIND_MOTE_HOTSPOT_RADIUS)
+            if (lastVisitedIndex >= 0 && i < interpIndices.size())
+            {
+                int interpIdx = interpIndices.get(i);
+                if (lastVisitedIndex < interpIdx - HOTSPOT_PROGRESS_LOOKBEHIND
+                        || lastVisitedIndex > interpIdx + HOTSPOT_PROGRESS_LOOKAHEAD)
+                {
+                    continue;
+                }
+            }
+            if (boatLocation.distanceTo(hotspots.get(i)) <= WIND_MOTE_HOTSPOT_RADIUS)
             {
                 return true;
             }
@@ -239,17 +252,21 @@ public class SailingTrialTracker
 
         Widget titleWidget = client.getWidget(InterfaceID.SailingBtHud.BT_TITLE);
         String locationText = "";
-        if (titleWidget != null && titleWidget.getDynamicChildren() != null && titleWidget.getDynamicChildren().length > 9)
+        if (titleWidget != null)
         {
-            Widget child9 = titleWidget.getChild(9);
-            if (child9 != null && child9.getText() != null)
+            Widget[] titleChildren = titleWidget.getDynamicChildren();
+            if (titleChildren == null || titleChildren.length <= 9)
             {
-                locationText = Text.removeTags(child9.getText()).trim();
+                titleChildren = titleWidget.getChildren();
             }
-        }
-        if (locationText.isEmpty() && titleWidget != null && titleWidget.getText() != null)
-        {
-            locationText = Text.removeTags(titleWidget.getText()).trim();
+            if (titleChildren != null && titleChildren.length > 9 && titleChildren[9] != null && titleChildren[9].getText() != null)
+            {
+                locationText = Text.removeTags(titleChildren[9].getText()).trim();
+            }
+            if (locationText.isEmpty() && titleWidget.getText() != null)
+            {
+                locationText = Text.removeTags(titleWidget.getText()).trim();
+            }
         }
 
         SailingTrialRoutes.TrialLocation location = parseLocation(locationText);

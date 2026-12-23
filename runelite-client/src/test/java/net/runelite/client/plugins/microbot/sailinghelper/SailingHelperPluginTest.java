@@ -5,12 +5,14 @@ import net.runelite.api.Client;
 import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
 import net.runelite.api.GroundObject;
+import net.runelite.api.IndexedObjectSet;
 import net.runelite.api.MenuAction;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.Player;
 import net.runelite.api.Point;
 import net.runelite.api.Scene;
 import net.runelite.api.Tile;
+import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ChatMessage;
@@ -21,6 +23,7 @@ import net.runelite.api.events.WorldViewUnloaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.ObjectID1;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.game.ItemManager;
@@ -45,6 +48,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -63,6 +67,8 @@ public class SailingHelperPluginTest
         SailingHelperConfig defaults = new SailingHelperConfig() {};
         assertTrue(defaults.autoTrimSails());
         assertTrue(defaults.autoReleaseWindMote());
+        assertEquals(SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, defaults.windMoteMode());
+        assertEquals(SailingFetidPoolDetector.DEFAULT_LOOKAHEAD_TILES, defaults.fetidPoolLookaheadTiles());
         assertTrue(defaults.autoStopNavigatingInDock());
         assertTrue(defaults.enableMenuSwaps());
         assertEquals(SailingHelperConfig.SupplyFilterScope.CURRENT_MILESTONE, defaults.supplyFilterScope());
@@ -295,8 +301,17 @@ public class SailingHelperPluginTest
                 .constructionLevel(47)
                 .build();
 
+        SailingHelperConfig hotspotAndFullConfig = new SailingHelperConfig()
+        {
+            @Override
+            public WindMoteMode windMoteMode()
+            {
+                return WindMoteMode.TRIAL_HOTSPOTS_AND_FULL;
+            }
+        };
+
         injectField(plugin, "client", client);
-        injectField(plugin, "config", new SailingHelperConfig() {});
+        injectField(plugin, "config", hotspotAndFullConfig);
         plugin.setSnapshotForTest(snap);
 
         List<NewMenuEntry> dispatched = new ArrayList<>();
@@ -331,6 +346,10 @@ public class SailingHelperPluginTest
                 snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, false, 10, 0));
         assertTrue(SailingHelperPlugin.shouldAutoReleaseWindMote(
                 snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, 10, 0));
+        assertFalse(SailingHelperPlugin.shouldAutoReleaseWindMote(
+                snap, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, true, false, true, 10, 0));
+        assertTrue(SailingHelperPlugin.shouldAutoReleaseWindMote(
+                snap, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, true, true, false, 10, 0));
         // Debounce blocks rapid repeat
         assertFalse(SailingHelperPlugin.shouldAutoReleaseWindMote(
                 snap, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_AND_FULL, true, 12, 10));
@@ -351,8 +370,17 @@ public class SailingHelperPluginTest
         when(rows.getDynamicChildren()).thenReturn(new Widget[]{moteBtn});
         when(client.getWidget(InterfaceID.SailingSidepanel.FACILITIES_ROWS)).thenReturn(rows);
 
+        SailingHelperConfig hotspotAndFullConfig = new SailingHelperConfig()
+        {
+            @Override
+            public WindMoteMode windMoteMode()
+            {
+                return WindMoteMode.TRIAL_HOTSPOTS_AND_FULL;
+            }
+        };
+
         injectField(plugin, "client", client);
-        injectField(plugin, "config", new SailingHelperConfig() {});
+        injectField(plugin, "config", hotspotAndFullConfig);
         plugin.setSnapshotForTest(snap);
 
         List<NewMenuEntry> dispatched = new ArrayList<>();
@@ -364,6 +392,243 @@ public class SailingHelperPluginTest
         assertEquals("Release-mote", dispatched.get(0).getOption());
         // Debounced immediately after dispatch
         assertFalse(plugin.tryAutoReleaseWindMote(null));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testAutoReleaseBeforeFetidPoolUsesOrbRotatesToObjectAndSuppressesWhileBoosted() throws Exception
+    {
+        SailingHelperPlugin plugin = new SailingHelperPlugin();
+        Client client = mock(Client.class);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getVarbitValue(VarbitID.SETTINGS_SAILING_WIND_ON_ORB_DISABLED)).thenReturn(0);
+
+        WorldView topWv = mock(WorldView.class);
+        when(topWv.isTopLevel()).thenReturn(true);
+        when(topWv.getId()).thenReturn(WorldView.TOPLEVEL);
+        when(topWv.getPlane()).thenReturn(0);
+
+        WorldView boatWv = mockBoatWorldView(7);
+        WorldEntity boatEntity = mock(WorldEntity.class);
+        when(boatEntity.getOrientation()).thenReturn(1024); // North
+        IndexedObjectSet<WorldEntity> worldEntities = mock(IndexedObjectSet.class);
+        when(worldEntities.byIndex(7)).thenReturn(boatEntity);
+        doReturn(worldEntities).when(topWv).worldEntities();
+        when(client.getTopLevelWorldView()).thenReturn(topWv);
+
+        Player localPlayer = mock(Player.class);
+        when(localPlayer.getWorldView()).thenReturn(boatWv);
+        when(client.getLocalPlayer()).thenReturn(localPlayer);
+
+        // Wind catcher on boat deck (fallback surface #1)
+        GameObject catcherObj = mockBoatGameObject(
+                ObjectID1.SAILING_WIND_CATCHER_ACTIVATED,
+                boatWv,
+                new Point(4, 6)
+        );
+        placeObjectInWorldViewScene(boatWv, catcherObj);
+        ObjectComposition catcherComp = mock(ObjectComposition.class);
+        when(catcherComp.getName()).thenReturn("Wind catcher");
+        when(catcherComp.getActions()).thenReturn(new String[]{"Release-mote", "Deactivate", null, null, null});
+        when(client.getObjectDefinition(ObjectID1.SAILING_WIND_CATCHER_ACTIVATED)).thenReturn(catcherComp);
+
+        // Minimap Wind Mote orb (primary surface #0)
+        Widget orbBtn = mock(Widget.class);
+        when(orbBtn.isHidden()).thenReturn(false);
+        when(orbBtn.getId()).thenReturn(InterfaceID.Orbs.SPECBUTTON);
+        when(orbBtn.getName()).thenReturn("<col=00ffff>Wind mote</col>");
+        when(orbBtn.getActions()).thenReturn(new String[]{"Release-mote"});
+        when(orbBtn.getBounds()).thenReturn(new Rectangle(560, 140, 26, 26));
+        when(client.getWidget(InterfaceID.Orbs.SPECBUTTON)).thenReturn(orbBtn);
+
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", new SailingHelperConfig() {});
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.setInvokeActionForTest((entry, rect) -> dispatched.add(entry));
+
+        // Spawn 3x3 Fetid Pool directly North of boat (center 2400, 3010 -> covers 2399..2401, 3009..3011)
+        GameObject fetidPool = mock(GameObject.class);
+        when(fetidPool.getId()).thenReturn(ObjectID1.SAILING_FETID_POOL_3X3A);
+        when(fetidPool.getWorldView()).thenReturn(topWv);
+        when(fetidPool.getWorldLocation()).thenReturn(new WorldPoint(2400, 3010, 0));
+        GameObjectSpawned poolSpawn = new GameObjectSpawned();
+        poolSpawn.setGameObject(fetidPool);
+        plugin.onGameObjectSpawned(poolSpawn);
+
+        // Outside trial: must NOT release even with full charges and pool directly ahead
+        plugin.setSnapshotForTest(SailingSnapshot.builder()
+                .boardedBoat(true)
+                .movingForward(true)
+                .inTrial(false)
+                .windCharges(2)
+                .maxWindCharges(2)
+                .sailingLevel(58)
+                .constructionLevel(47)
+                .build());
+        assertFalse(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3004, 0)));
+        assertTrue(dispatched.isEmpty());
+
+        // Inside trial: approaching Fetid Pool dispatches via Minimap Wind Mote Orb first
+        plugin.setSnapshotForTest(SailingSnapshot.builder()
+                .boardedBoat(true)
+                .movingForward(true)
+                .inTrial(true)
+                .windCharges(2)
+                .maxWindCharges(2)
+                .sailingLevel(58)
+                .constructionLevel(47)
+                .build());
+        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3004, 0)));
+        assertEquals(1, dispatched.size());
+        assertEquals(MenuAction.CC_OP, dispatched.get(0).getType());
+        assertEquals(-1, dispatched.get(0).getParam0());
+        assertEquals(InterfaceID.Orbs.SPECBUTTON, dispatched.get(0).getParam1());
+        assertEquals("Release-mote", dispatched.get(0).getOption());
+
+        // Unconfirmed after 2 ticks (still 2 charges) -> retry rotates to Boat Wind Catcher GameObject
+        plugin.advanceTicksForTest(2);
+        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3005, 0)));
+        assertEquals(2, dispatched.size());
+        assertEquals(MenuAction.GAME_OBJECT_FIRST_OPTION, dispatched.get(1).getType());
+        assertEquals(7, dispatched.get(1).getWorldViewId());
+        assertEquals(ObjectID1.SAILING_WIND_CATCHER_ACTIVATED, dispatched.get(1).getIdentifier());
+
+        // Charge drops 2 -> 1 confirms boost; overlapping Fetid Pool is suppressed for 5 ticks
+        plugin.advanceTicksForTest(1);
+        plugin.setSnapshotForTest(SailingSnapshot.builder()
+                .boardedBoat(true)
+                .movingForward(true)
+                .inTrial(true)
+                .windCharges(1)
+                .maxWindCharges(2)
+                .sailingLevel(58)
+                .constructionLevel(47)
+                .build());
+        assertFalse(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3006, 0)));
+        assertEquals(2, dispatched.size());
+
+        // After 5 ticks of boost protection, next pool can trigger Orb again (offset reset to 0)
+        plugin.advanceTicksForTest(5);
+        assertTrue(plugin.tryAutoReleaseWindMote(new WorldPoint(2400, 3006, 0)));
+        assertEquals(3, dispatched.size());
+        assertEquals(InterfaceID.Orbs.SPECBUTTON, dispatched.get(2).getParam1());
+    }
+
+    @Test
+    public void testNeverClicksCombatSpecOrbOrSidepanelDeactivate() throws Exception
+    {
+        SailingHelperPlugin plugin = new SailingHelperPlugin();
+        Client client = mock(Client.class);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getVarbitValue(VarbitID.SETTINGS_SAILING_WIND_ON_ORB_DISABLED)).thenReturn(0);
+
+        // Combat Special Attack Orb
+        Widget specBtn = mock(Widget.class);
+        when(specBtn.isHidden()).thenReturn(false);
+        when(specBtn.getId()).thenReturn(InterfaceID.Orbs.SPECBUTTON);
+        when(specBtn.getName()).thenReturn("<col=00ff00>Special Attack</col>");
+        when(specBtn.getActions()).thenReturn(new String[]{"Use"});
+        when(client.getWidget(InterfaceID.Orbs.SPECBUTTON)).thenReturn(specBtn);
+        Widget specText = mock(Widget.class);
+        when(specText.isHidden()).thenReturn(false);
+        when(specText.getText()).thenReturn("100");
+        when(client.getWidget(InterfaceID.Orbs.SPECENERGY_TEXT)).thenReturn(specText);
+
+        // Sidepanel row with sprite 7075 but ONLY "Deactivate" action
+        Widget rows = mock(Widget.class);
+        Widget deactivateBtn = mock(Widget.class);
+        when(rows.isHidden()).thenReturn(false);
+        when(deactivateBtn.isHidden()).thenReturn(false);
+        when(deactivateBtn.getSpriteId()).thenReturn(SailingHelperPlugin.WIND_MOTE_ACTIVE_SPRITE_ID);
+        when(deactivateBtn.getActions()).thenReturn(new String[]{"Deactivate"});
+        when(rows.getDynamicChildren()).thenReturn(new Widget[]{deactivateBtn});
+        when(client.getWidget(InterfaceID.SailingSidepanel.FACILITIES_ROWS)).thenReturn(rows);
+
+        assertFalse(SailingBoatStateReader.isWindMoteOrbWidget(specBtn, null));
+
+        // Orb showing "Deactivate wind catcher" must also be rejected
+        Widget deactivateOrb = mock(Widget.class);
+        when(deactivateOrb.isHidden()).thenReturn(false);
+        when(deactivateOrb.getName()).thenReturn("<col=00ffff>Wind catcher</col>");
+        when(deactivateOrb.getActions()).thenReturn(new String[]{"Deactivate wind catcher"});
+        assertFalse(SailingBoatStateReader.isWindMoteOrbWidget(deactivateOrb, null));
+
+        // Reader must ignore combat Spec Orb text "100"
+        when(client.getVarbitValue(VarbitID.SAILING_BOARDED_BOAT)).thenReturn(1);
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_WIND_CHARGES)).thenReturn(0);
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_MOVE_MODE)).thenReturn(SailingBoatStateReader.MOVE_MODE_SLOW_FORWARD);
+        SailingBoatStateReader.QuestProgress emptyQuests =
+                new SailingBoatStateReader.QuestProgress(false, false, false, false, false, false, false);
+        SailingSnapshot readSnap = SailingBoatStateReader.readSnapshot(client, emptyQuests, false, false);
+        assertEquals(0, readSnap.getWindCharges());
+        assertTrue(readSnap.isMovingForward());
+
+        SailingHelperConfig alwaysConfig = new SailingHelperConfig()
+        {
+            @Override
+            public WindMoteMode windMoteMode()
+            {
+                return WindMoteMode.ALWAYS_WHEN_MOVING;
+            }
+        };
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", alwaysConfig);
+        plugin.setSnapshotForTest(SailingSnapshot.builder()
+                .boardedBoat(true)
+                .movingForward(true)
+                .inTrial(true)
+                .windCharges(1)
+                .maxWindCharges(2)
+                .sailingLevel(58)
+                .constructionLevel(47)
+                .build());
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.setInvokeActionForTest((entry, rect) -> dispatched.add(entry));
+
+        assertFalse(plugin.tryAutoReleaseWindMote(null));
+        assertTrue(dispatched.isEmpty());
+    }
+
+    @Test
+    public void testStateReaderReadsWindChargesFromOrbAndMoveModes()
+    {
+        Client client = mock(Client.class);
+        when(client.getVarbitValue(VarbitID.SAILING_BOARDED_BOAT)).thenReturn(1);
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_WIND_CHARGES)).thenReturn(0);
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_MAX_WIND_CHARGES)).thenReturn(0);
+        when(client.getVarbitValue(VarbitID.SETTINGS_SAILING_WIND_ON_ORB_DISABLED)).thenReturn(0);
+        when(client.getVarbitValue(VarbitID.SAILING_BOAT_SPEEDBOOST_DURATION)).thenReturn(3);
+
+        Widget orbBtn = mock(Widget.class);
+        when(orbBtn.isHidden()).thenReturn(false);
+        when(orbBtn.getName()).thenReturn("<col=00ffff>Wind mote</col>");
+        when(orbBtn.getActions()).thenReturn(new String[]{"Release-mote"});
+        Widget orbText = mock(Widget.class);
+        when(orbText.isHidden()).thenReturn(false);
+        when(orbText.getText()).thenReturn("2");
+        when(client.getWidget(InterfaceID.Orbs.SPECBUTTON)).thenReturn(orbBtn);
+        when(client.getWidget(InterfaceID.Orbs.SPECENERGY_TEXT)).thenReturn(orbText);
+
+        SailingBoatStateReader.QuestProgress emptyQuests =
+                new SailingBoatStateReader.QuestProgress(false, false, false, false, false, false, false);
+
+        // Move mode 1 (slow forward) and 2 (full forward) count as movingForward
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_MOVE_MODE)).thenReturn(1);
+        SailingSnapshot slow = SailingBoatStateReader.readSnapshot(client, emptyQuests, false, false);
+        assertEquals(2, slow.getWindCharges());
+        assertEquals(2, slow.getMaxWindCharges());
+        assertEquals(3, slow.getSpeedBoostTicksRemaining());
+        assertTrue(slow.isHasWindCatcher());
+        assertTrue(slow.isMovingForward());
+
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_MOVE_MODE)).thenReturn(2);
+        assertTrue(SailingBoatStateReader.readSnapshot(client, emptyQuests, false, false).isMovingForward());
+
+        // Move mode 0 (stopped) and 3 (backward) are NOT movingForward
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_MOVE_MODE)).thenReturn(0);
+        assertFalse(SailingBoatStateReader.readSnapshot(client, emptyQuests, false, false).isMovingForward());
+        when(client.getVarbitValue(VarbitID.SAILING_SIDEPANEL_BOAT_MOVE_MODE)).thenReturn(3);
+        assertFalse(SailingBoatStateReader.readSnapshot(client, emptyQuests, false, false).isMovingForward());
     }
 
     @Test

@@ -15,6 +15,7 @@ import net.runelite.client.plugins.microbot.api.boat.data.PortLocation;
 import net.runelite.client.plugins.microbot.helpercommon.HelperOverlayUtils;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingChartingCatalog;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingCourierAdvisor;
+import net.runelite.client.plugins.microbot.sailinghelper.SailingFetidPoolDetector;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingHelperConfig;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingHelperPlugin;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingRouteStep;
@@ -132,12 +133,23 @@ public class SailingSceneOverlay extends Overlay
         }
 
         SailingTrialRoutes.TrialRoute route = tracker.getActiveRoute();
-        if (route != null && !route.getWindMoteHotspots().isEmpty())
+        if (route != null
+                && !route.getWindMoteHotspots().isEmpty()
+                && config.windMoteMode() != SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY)
         {
             for (WorldPoint hotspot : route.getWindMoteHotspots())
             {
                 renderTileAtWorldPoint(graphics, hotspot, WIND_MOTE_COLOR, 70, "MOTE BOOST");
             }
+        }
+
+        SailingFetidPoolDetector.FetidPoolZone imminentPool = plugin.getImminentFetidPool();
+        if (imminentPool != null)
+        {
+            boolean boosted = plugin.isSpeedBoostActive();
+            Color poolColor = boosted ? Color.CYAN : WIND_MOTE_COLOR;
+            String poolLabel = boosted ? "BOOSTED" : "AUTO MOTE";
+            renderFetidPoolZone(graphics, imminentPool, poolColor, poolLabel);
         }
 
         if (trial.getLocation() == SailingTrialRoutes.TrialLocation.TEMPOR_TANTRUM)
@@ -428,6 +440,30 @@ public class SailingSceneOverlay extends Overlay
             }
         }
         return null;
+    }
+
+    private void renderFetidPoolZone(
+            Graphics2D graphics,
+            SailingFetidPoolDetector.FetidPoolZone zone,
+            Color color,
+            String label)
+    {
+        if (zone == null)
+        {
+            return;
+        }
+        for (int x = zone.getMinX(); x <= zone.getMaxX(); x++)
+        {
+            for (int y = zone.getMinY(); y <= zone.getMaxY(); y++)
+            {
+                renderTileAtWorldPoint(graphics, new WorldPoint(x, y, zone.getPlane()), color, 45, null);
+            }
+        }
+        if (label != null)
+        {
+            WorldPoint center = zone.getCenterPoint();
+            renderTileAtWorldPoint(graphics, center, color, 0, label);
+        }
     }
 
     private void renderTileAtWorldPoint(Graphics2D graphics, WorldPoint wp, Color color, int fillAlpha, String label)

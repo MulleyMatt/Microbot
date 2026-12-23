@@ -47,6 +47,8 @@ import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.ObjectID1;
+import net.runelite.api.gameval.SpriteID;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
@@ -97,7 +99,7 @@ import java.util.function.BiConsumer;
 )
 public class SailingHelperPlugin extends Plugin
 {
-    public static final int WIND_MOTE_ACTIVE_SPRITE_ID = 7075;
+    public static final int WIND_MOTE_ACTIVE_SPRITE_ID = SpriteID.IconSailingFacilities24x24._7;
     private static final int TRIM_EXPIRY_TICKS = 22;
     private static final int TRIM_DEBOUNCE_TICKS = 2;
     private static final int WIND_MOTE_DEBOUNCE_TICKS = 5;
@@ -351,6 +353,15 @@ public class SailingHelperPlugin extends Plugin
     private final SailingDockZoneDetector.DockStopStateMachine dockStopStateMachine =
             new SailingDockZoneDetector.DockStopStateMachine();
 
+    private final List<TileObject> fetidPoolObjects = new ArrayList<>();
+    @Getter
+    private List<SailingFetidPoolDetector.FetidPoolZone> cachedFetidPoolZones = Collections.emptyList();
+    private boolean fetidPoolsDirty = false;
+    @Getter
+    private SailingFetidPoolDetector.FetidPoolZone imminentFetidPool;
+    private WorldPoint lastBoatPosition;
+    private final SailingWindMoteController windMoteController = new SailingWindMoteController();
+
     @Getter
     private Instant sessionStartTime;
 
@@ -368,7 +379,6 @@ public class SailingHelperPlugin extends Plugin
     private int totalTicks = 0;
     private int trimRequestedTick = -100;
     private int lastTrimDispatchTick = -100;
-    private int lastWindMoteDispatchTick = -100;
     private long lastAlertMillis = 0L;
 
     // Package-private test seams
@@ -410,6 +420,17 @@ public class SailingHelperPlugin extends Plugin
         return dockStopStateMachine;
     }
 
+    SailingWindMoteController getWindMoteControllerForTest()
+    {
+        return windMoteController;
+    }
+
+    public boolean isSpeedBoostActive()
+    {
+        int serverTicks = currentSnapshot != null ? currentSnapshot.getSpeedBoostTicksRemaining() : 0;
+        return windMoteController.isSpeedBoostActive(totalTicks, serverTicks);
+    }
+
     @Provides
     SailingHelperConfig provideConfig(ConfigManager configManager)
     {
@@ -434,7 +455,7 @@ public class SailingHelperPlugin extends Plugin
             clientThread.invokeLater(() ->
             {
                 refreshStateOnClientThread(true);
-                scanTopLevelDockMarkers();
+                scanTopLevelSceneObjects();
                 if (bankInterface != null && bankInterface.isBankOpen())
                 {
                     bankInterface.init();
@@ -486,7 +507,6 @@ public class SailingHelperPlugin extends Plugin
         needsSailTrim = false;
         trimRequestedTick = -100;
         lastTrimDispatchTick = -100;
-        lastWindMoteDispatchTick = -100;
         lastStep = null;
         questDirty = true;
         cachedQuestProgress = null;
@@ -501,6 +521,8 @@ public class SailingHelperPlugin extends Plugin
         cachedInventoryItemIds = Collections.emptySet();
         trialTracker.reset();
         dockStopStateMachine.reset();
+        windMoteController.reset();
+        lastBoatPosition = null;
         clearAllSceneCaches();
     }
 
@@ -531,6 +553,10 @@ public class SailingHelperPlugin extends Plugin
         dockAnchorObjects.clear();
         cachedDockZones = Collections.emptyList();
         dockZonesDirty = false;
+        fetidPoolObjects.clear();
+        cachedFetidPoolZones = Collections.emptyList();
+        fetidPoolsDirty = false;
+        imminentFetidPool = null;
     }
 
     @Subscribe
@@ -539,6 +565,7 @@ public class SailingHelperPlugin extends Plugin
         if (event.getGameState() == GameState.LOADING)
         {
             // Keep boat sub-WorldView facilities and sail trim state across overworld chunk loads.
+            lastBoatPosition = null;
             clearOverworldSceneCaches();
         }
         else if (event.getGameState() == GameState.LOGIN_SCREEN)
@@ -572,11 +599,20 @@ public class SailingHelperPlugin extends Plugin
                 triggerDebouncedSound();
             }
         }
-        else if (msg.contains("you trim the sails")
-                || msg.contains("the wind dies down")
+        else if (msg.contains("you trim the sails"))
+        {
+            needsSailTrim = false;
+            windMoteController.onSpeedBoostConfirmed(totalTicks, SailingWindMoteController.SPEED_BOOST_PROTECT_TICKS);
+        }
+        else if (msg.contains("the wind dies down")
                 || msg.contains("your sails are already trimmed"))
         {
             needsSailTrim = false;
+        }
+        else if (msg.contains("you release the wind mote")
+                || msg.contains("protects the boat from the fetid"))
+        {
+            windMoteController.onSpeedBoostConfirmed(totalTicks, SailingWindMoteController.SPEED_BOOST_PROTECT_TICKS);
         }
     }
 
@@ -620,10 +656,17 @@ public class SailingHelperPlugin extends Plugin
         if (!currentSnapshot.isBoardedBoat())
         {
             needsSailTrim = false;
+            windMoteController.reset();
+            imminentFetidPool = null;
+            lastBoatPosition = null;
         }
 
         WorldPoint boatPos = resolvePlayerWorldPoint();
         trialTracker.update(client, boatPos, currentSnapshot.isInTrial());
+        windMoteController.observeCharges(currentSnapshot.getWindCharges(), totalTicks);
+        imminentFetidPool = currentSnapshot.isBoardedBoat()
+                ? findUpcomingFetidPool(boatPos)
+                : null;
 
         if (currentAdvice != null && lastStep != null && lastStep != currentAdvice.getStep())
         {
@@ -641,6 +684,7 @@ public class SailingHelperPlugin extends Plugin
                 tryAutoReleaseWindMote(boatPos);
             }
         }
+        lastBoatPosition = currentSnapshot.isBoardedBoat() ? boatPos : null;
     }
 
     private void refreshStateOnClientThread(boolean refreshQuests)
@@ -773,6 +817,18 @@ public class SailingHelperPlugin extends Plugin
             int currentTick,
             int lastReleaseTick)
     {
+        return shouldAutoReleaseWindMote(snapshot, mode, false, false, nearTrialHotspot, currentTick, lastReleaseTick);
+    }
+
+    public static boolean shouldAutoReleaseWindMote(
+            SailingSnapshot snapshot,
+            SailingHelperConfig.WindMoteMode mode,
+            boolean inTrial,
+            boolean approachingFetidPool,
+            boolean nearTrialHotspot,
+            int currentTick,
+            int lastReleaseTick)
+    {
         if (snapshot == null || mode == null)
         {
             return false;
@@ -787,6 +843,10 @@ public class SailingHelperPlugin extends Plugin
         }
         switch (mode)
         {
+            case FETID_POOLS_ONLY:
+                return inTrial && approachingFetidPool;
+            case FETID_POOLS_AND_HOTSPOTS:
+                return inTrial && (approachingFetidPool || nearTrialHotspot);
             case TRIAL_HOTSPOTS_ONLY:
                 return nearTrialHotspot;
             case TRIAL_HOTSPOTS_AND_FULL:
@@ -801,23 +861,144 @@ public class SailingHelperPlugin extends Plugin
 
     boolean tryAutoReleaseWindMote(WorldPoint boatPos)
     {
-        if (client == null || config == null || !config.autoReleaseWindMote() || isBlockingUiOpen())
+        if (client == null || config == null || currentSnapshot == null)
         {
             return false;
         }
+        windMoteController.observeCharges(currentSnapshot.getWindCharges(), totalTicks);
+        imminentFetidPool = currentSnapshot.isBoardedBoat()
+                ? findUpcomingFetidPool(boatPos)
+                : null;
+        if (!config.autoReleaseWindMote() || isBlockingUiOpen())
+        {
+            return false;
+        }
+        boolean inTrial = currentSnapshot.isInTrial() || trialTracker.getCurrentTrial() != null;
         boolean nearHotspot = trialTracker.isNearWindMoteHotspot(boatPos);
-        if (!shouldAutoReleaseWindMote(currentSnapshot, config.windMoteMode(), nearHotspot, totalTicks, lastWindMoteDispatchTick))
+        if (!windMoteController.shouldRelease(
+                currentSnapshot,
+                config.windMoteMode(),
+                inTrial,
+                imminentFetidPool != null,
+                nearHotspot,
+                totalTicks))
         {
             return false;
         }
 
-        GameObject catcher = resolveLocalBoatWindCatcher();
-        if (invokeWindMoteFacilityWidget() || (catcher != null && invokeGameObjectAction(catcher, "release-mote")))
+        if (dispatchWindMoteRelease(windMoteController.getDispatchPreferenceOffset()))
         {
-            lastWindMoteDispatchTick = totalTicks;
+            windMoteController.markDispatched(totalTicks, currentSnapshot.getWindCharges());
             return true;
         }
         return false;
+    }
+
+    private SailingFetidPoolDetector.FetidPoolZone findUpcomingFetidPool(WorldPoint boatPos)
+    {
+        int lookahead = config != null
+                ? config.fetidPoolLookaheadTiles()
+                : SailingFetidPoolDetector.DEFAULT_LOOKAHEAD_TILES;
+        return SailingFetidPoolDetector.findUpcomingFetidPool(
+                boatPos,
+                resolveBoatOrientation(),
+                lastBoatPosition,
+                getLiveFetidPoolZones(),
+                lookahead
+        );
+    }
+
+    private boolean dispatchWindMoteRelease(int preferenceOffset)
+    {
+        for (int k = 0; k < 3; k++)
+        {
+            int slot = (preferenceOffset + k) % 3;
+            boolean dispatched;
+            switch (slot)
+            {
+                case 0:
+                    dispatched = invokeWindMoteOrb();
+                    break;
+                case 1:
+                    dispatched = invokeWindCatcherGameObject();
+                    break;
+                case 2:
+                default:
+                    dispatched = invokeWindMoteFacilityWidget();
+                    break;
+            }
+            if (dispatched)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean invokeWindMoteOrb()
+    {
+        if (client == null || safeVarbit(VarbitID.SETTINGS_SAILING_WIND_ON_ORB_DISABLED) != 0)
+        {
+            return false;
+        }
+        if (tryInvokeWindOrbPair(InterfaceID.Orbs.SPECBUTTON, InterfaceID.Orbs.SPECENERGY_ICON))
+        {
+            return true;
+        }
+        return tryInvokeWindOrbPair(InterfaceID.OrbsNomap.SPECBUTTON, InterfaceID.OrbsNomap.SPECENERGY_ICON);
+    }
+
+    private boolean tryInvokeWindOrbPair(int buttonId, int iconId)
+    {
+        Widget orb = client.getWidget(buttonId);
+        Widget icon = client.getWidget(iconId);
+        int matchedIndex = SailingBoatStateReader.findWindMoteOrbActionIndex(orb, icon);
+        if (matchedIndex < 0)
+        {
+            return false;
+        }
+        String[] actions = orb.getActions();
+        if (actions == null || matchedIndex >= actions.length || actions[matchedIndex] == null)
+        {
+            return false;
+        }
+        String matchedOption = Text.removeTags(actions[matchedIndex]).trim();
+        if (matchedOption.isEmpty())
+        {
+            return false;
+        }
+        NewMenuEntry entry = new NewMenuEntry()
+                .option(matchedOption)
+                .target("")
+                .identifier(matchedIndex + 1)
+                .type(MenuAction.CC_OP)
+                .param0(-1)
+                .param1(orb.getId() > 0 ? orb.getId() : buttonId)
+                .itemId(-1);
+        invokeAction.accept(entry, resolveSafeBounds(orb));
+        return true;
+    }
+
+    private boolean invokeWindCatcherGameObject()
+    {
+        GameObject catcher = resolveLocalBoatWindCatcher();
+        return catcher != null && invokeGameObjectAction(catcher, "release");
+    }
+
+    private int safeVarbit(int varbitId)
+    {
+        if (client == null)
+        {
+            return 0;
+        }
+        try
+        {
+            return client.getVarbitValue(varbitId);
+        }
+        catch (RuntimeException ex)
+        {
+            return 0;
+        }
     }
 
     /**
@@ -925,36 +1106,28 @@ public class SailingHelperPlugin extends Plugin
                 continue;
             }
             String[] actions = child.getActions();
-            boolean isMoteSprite = child.getSpriteId() == WIND_MOTE_ACTIVE_SPRITE_ID;
-            if (actions != null)
+            if (actions == null)
             {
-                for (int a = 0; a < actions.length; a++)
+                continue;
+            }
+            for (int a = 0; a < actions.length; a++)
+            {
+                String act = actions[a];
+                if (act == null)
                 {
-                    String act = actions[a];
-                    if (act != null && Text.removeTags(act).toLowerCase(Locale.ROOT).contains("release"))
-                    {
-                        Rectangle bounds = resolveSafeBounds(child);
-                        int param0 = child.getIndex() >= 0 ? child.getIndex() : i;
-                        NewMenuEntry entry = new NewMenuEntry()
-                                .option(Text.removeTags(act))
-                                .target("")
-                                .identifier(a + 1)
-                                .type(MenuAction.CC_OP)
-                                .param0(param0)
-                                .param1(child.getId())
-                                .itemId(-1);
-                        invokeAction.accept(entry, bounds);
-                        return true;
-                    }
+                    continue;
                 }
-                if (isMoteSprite && actions.length > 0 && actions[0] != null)
+                String clean = Text.removeTags(act).trim();
+                String lower = clean.toLowerCase(Locale.ROOT);
+                if (!lower.contains("deactivate") && !lower.contains("disable")
+                        && (lower.contains("release") || lower.contains("mote")))
                 {
                     Rectangle bounds = resolveSafeBounds(child);
                     int param0 = child.getIndex() >= 0 ? child.getIndex() : i;
                     NewMenuEntry entry = new NewMenuEntry()
-                            .option(Text.removeTags(actions[0]))
+                            .option(clean)
                             .target("")
-                            .identifier(1)
+                            .identifier(a + 1)
                             .type(MenuAction.CC_OP)
                             .param0(param0)
                             .param1(child.getId())
@@ -1074,9 +1247,13 @@ public class SailingHelperPlugin extends Plugin
         {
             for (String act : actions)
             {
-                if (act != null && Text.removeTags(act).toLowerCase(Locale.ROOT).contains("release-mote"))
+                if (act != null)
                 {
-                    return true;
+                    String lower = Text.removeTags(act).toLowerCase(Locale.ROOT);
+                    if (lower.contains("release-mote") || lower.contains("release mote"))
+                    {
+                        return true;
+                    }
                 }
             }
         }
@@ -1375,6 +1552,26 @@ public class SailingHelperPlugin extends Plugin
         return local != null ? WorldPoint.fromLocalInstance(client, local) : null;
     }
 
+    int resolveBoatOrientation()
+    {
+        if (client == null || client.getLocalPlayer() == null)
+        {
+            return -1;
+        }
+        Player player = client.getLocalPlayer();
+        WorldView wv = player.getWorldView();
+        WorldView top = client.getTopLevelWorldView();
+        if (wv != null && !wv.isTopLevel() && top != null)
+        {
+            WorldEntity boat = top.worldEntities().byIndex(wv.getId());
+            if (boat != null)
+            {
+                return boat.getOrientation();
+            }
+        }
+        return -1;
+    }
+
     // --- Scene & NPC tracking ---
 
     @Subscribe
@@ -1415,6 +1612,7 @@ public class SailingHelperPlugin extends Plugin
             }
         }
         trackDockMarker(obj);
+        trackFetidPool(obj);
         if (id == ObjectID1.SAILING_BT_TEMPOR_TANTRUM_NORTH_LOC_PARENT)
         {
             rumNorthBoat = obj;
@@ -1490,6 +1688,7 @@ public class SailingHelperPlugin extends Plugin
             kegObject = null;
         }
         untrackDockMarker(obj);
+        untrackFetidPool(obj);
         if (rumNorthBoat == obj)
         {
             rumNorthBoat = null;
@@ -1556,6 +1755,11 @@ public class SailingHelperPlugin extends Plugin
         {
             dockZonesDirty = true;
         }
+        if (fetidPoolObjects.removeIf(o -> o.getWorldView() == wv))
+        {
+            fetidPoolsDirty = true;
+            imminentFetidPool = null;
+        }
         if (rumNorthBoat != null && rumNorthBoat.getWorldView() == wv)
         {
             rumNorthBoat = null;
@@ -1585,13 +1789,17 @@ public class SailingHelperPlugin extends Plugin
     @Subscribe
     public void onGroundObjectSpawned(GroundObjectSpawned event)
     {
-        trackDockMarker(event.getGroundObject());
+        GroundObject obj = event.getGroundObject();
+        trackDockMarker(obj);
+        trackFetidPool(obj);
     }
 
     @Subscribe
     public void onGroundObjectDespawned(GroundObjectDespawned event)
     {
-        untrackDockMarker(event.getGroundObject());
+        GroundObject obj = event.getGroundObject();
+        untrackDockMarker(obj);
+        untrackFetidPool(obj);
     }
 
     private void trackDockMarker(TileObject obj)
@@ -1637,7 +1845,33 @@ public class SailingHelperPlugin extends Plugin
         }
     }
 
-    private void scanTopLevelDockMarkers()
+    private void trackFetidPool(TileObject obj)
+    {
+        if (obj == null)
+        {
+            return;
+        }
+        if (obj.getWorldView() != null && !obj.getWorldView().isTopLevel())
+        {
+            return;
+        }
+        if (SailingFetidPoolDetector.isFetidPoolId(obj.getId()) && !fetidPoolObjects.contains(obj))
+        {
+            fetidPoolObjects.add(obj);
+            fetidPoolsDirty = true;
+        }
+    }
+
+    private void untrackFetidPool(TileObject obj)
+    {
+        if (obj != null && fetidPoolObjects.remove(obj))
+        {
+            fetidPoolsDirty = true;
+            imminentFetidPool = null;
+        }
+    }
+
+    private void scanTopLevelSceneObjects()
     {
         if (client == null || client.getGameState() != GameState.LOGGED_IN)
         {
@@ -1669,6 +1903,7 @@ public class SailingHelperPlugin extends Plugin
                 if (ground != null)
                 {
                     trackDockMarker(ground);
+                    trackFetidPool(ground);
                 }
                 GameObject[] gameObjects = tile.getGameObjects();
                 if (gameObjects != null)
@@ -1678,11 +1913,31 @@ public class SailingHelperPlugin extends Plugin
                         if (go != null)
                         {
                             trackDockMarker(go);
+                            trackFetidPool(go);
                         }
                     }
                 }
             }
         }
+    }
+
+    public List<SailingFetidPoolDetector.FetidPoolZone> getLiveFetidPoolZones()
+    {
+        if (fetidPoolsDirty)
+        {
+            List<SailingFetidPoolDetector.FetidPoolZone> zones = new ArrayList<>(fetidPoolObjects.size());
+            for (TileObject pool : fetidPoolObjects)
+            {
+                SailingFetidPoolDetector.FetidPoolZone zone = SailingFetidPoolDetector.toPoolZone(client, pool);
+                if (zone != null)
+                {
+                    zones.add(zone);
+                }
+            }
+            cachedFetidPoolZones = Collections.unmodifiableList(zones);
+            fetidPoolsDirty = false;
+        }
+        return cachedFetidPoolZones;
     }
 
     private List<SailingDockZoneDetector.DockZone> getLiveDockZones()

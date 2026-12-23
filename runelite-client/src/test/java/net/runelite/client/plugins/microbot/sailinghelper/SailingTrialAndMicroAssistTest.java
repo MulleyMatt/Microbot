@@ -54,6 +54,42 @@ public class SailingTrialAndMicroAssistTest
     }
 
     @Test
+    public void testHotspotMatchingRespectsLapProgress() throws Exception
+    {
+        SailingTrialRoutes.TrialRoute jubblyMarlin = SailingTrialRoutes.find(
+                SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
+                SailingTrialRoutes.TrialRank.MARLIN
+        );
+        assertNotNull(jubblyMarlin);
+        WorldPoint firstHotspot = jubblyMarlin.getWindMoteHotspots().get(0);
+        int firstInterpIdx = jubblyMarlin.getWindMoteInterpolatedIndices().get(0);
+
+        SailingTrialTracker tracker = new SailingTrialTracker();
+        SailingTrialTracker.TrialState state = new SailingTrialTracker.TrialState(
+                SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
+                SailingTrialRoutes.TrialRank.MARLIN,
+                30, 321, 0, 3, 10, 56, false, true, 12
+        );
+        java.lang.reflect.Field trialField = SailingTrialTracker.class.getDeclaredField("currentTrial");
+        trialField.setAccessible(true);
+        trialField.set(tracker, state);
+        java.lang.reflect.Field idxField = SailingTrialTracker.class.getDeclaredField("lastVisitedIndex");
+        idxField.setAccessible(true);
+
+        // On lap 1 at the first hotspot index -> matches
+        idxField.setInt(tracker, firstInterpIdx);
+        assertTrue(tracker.isNearWindMoteHotspot(firstHotspot));
+
+        // On a much later lap passing nearby coordinates -> does NOT misfire
+        idxField.setInt(tracker, firstInterpIdx + 40);
+        assertFalse(tracker.isNearWindMoteHotspot(firstHotspot));
+
+        // Outside the tightened 8-tile radius -> does NOT match
+        idxField.setInt(tracker, firstInterpIdx);
+        assertFalse(tracker.isNearWindMoteHotspot(new WorldPoint(firstHotspot.getX() + 10, firstHotspot.getY(), 0)));
+    }
+
+    @Test
     public void testCourierRetrievalDetectionAndBoardClassification()
     {
         // Board = Port Sarim, Cargo = Pandemonium -> Retrieval (2x XP)

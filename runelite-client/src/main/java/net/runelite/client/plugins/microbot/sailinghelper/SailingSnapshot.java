@@ -36,6 +36,7 @@ public class SailingSnapshot
     int crewCountOnboard;
     int windCharges;
     int maxWindCharges;
+    int speedBoostTicksRemaining;
     boolean windCatcherEnabled;
     boolean hasWindCatcher;
     boolean hasWhirlpoolKeg;
