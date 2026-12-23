@@ -214,7 +214,12 @@ public class SailingSceneOverlay extends Overlay
                 Color color = inRange ? IN_RANGE_AUTO_COLOR : TARGET_HIGHLIGHT;
                 if (dist <= JUBBLY_OVERLAY_DISPLAY_RANGE)
                 {
-                    drawRangeRing(graphics, supplyBoat, SailingJubblyJiveAutoClicker.TOAD_COLLECT_RANGE_TILES, color);
+                    drawRangeRing(
+                            graphics,
+                            supplyBoat,
+                            SailingJubblyJiveAutoClicker.TOAD_COLLECT_RANGE_TILES,
+                            withAlpha(color, inRange ? 215 : 160)
+                    );
                 }
                 renderGameObjectHighlight(graphics, supplyBoat, color, "AUTO COLLECT");
             }
@@ -264,13 +269,67 @@ public class SailingSceneOverlay extends Overlay
             }
             if (pillars != null)
             {
-                String label = "THROW " + nextColor.name() + " (#" + (tracker.getToadsThrown() + 1) + ")";
+                boolean hasToads = trial.getToadCount() > 0;
+                String label = "THROW " + nextColor.getDisplayName().toUpperCase() + " (#" + (tracker.getToadsThrown() + 1) + ")";
                 for (GameObject pillar : pillars)
                 {
-                    renderGameObjectHighlight(graphics, pillar, NEXT_WAYPOINT_COLOR, label);
+                    SailingJubblyJiveAutoClicker.ObjectCenter center = resolvePillarCenterForOverlay(nextColor, pillar);
+                    double dist = SailingJubblyJiveAutoClicker.distanceToCenter(playerMainPos, center);
+                    boolean inRange = isInManualThrowRange(dist, hasToads);
+                    if (shouldShowManualThrowRing(dist, hasToads))
+                    {
+                        drawRangeRing(
+                                graphics,
+                                pillar,
+                                SailingJubblyJiveAutoClicker.PILLAR_THROW_RANGE_TILES,
+                                resolveManualThrowRingColor(inRange)
+                        );
+                    }
+                    renderGameObjectHighlight(graphics, pillar, resolveManualThrowHighlightColor(inRange), label);
                 }
             }
         }
+    }
+
+    public static boolean shouldShowManualThrowRing(double distanceTiles, boolean hasToads)
+    {
+        return hasToads && distanceTiles >= 0.0 && distanceTiles <= JUBBLY_OVERLAY_DISPLAY_RANGE;
+    }
+
+    public static boolean isInManualThrowRange(double distanceTiles, boolean hasToads)
+    {
+        return hasToads && distanceTiles >= 0.0 && distanceTiles <= SailingJubblyJiveAutoClicker.PILLAR_THROW_RANGE_TILES;
+    }
+
+    public static Color resolveManualThrowHighlightColor(boolean inRange)
+    {
+        return inRange ? IN_RANGE_AUTO_COLOR : NEXT_WAYPOINT_COLOR;
+    }
+
+    public static Color resolveManualThrowRingColor(boolean inRange)
+    {
+        return inRange ? withAlpha(IN_RANGE_AUTO_COLOR, 220) : withAlpha(NEXT_WAYPOINT_COLOR, 165);
+    }
+
+    private SailingJubblyJiveAutoClicker.ObjectCenter resolvePillarCenterForOverlay(
+            SailingTrialRoutes.ToadFlagColor color,
+            GameObject pillar)
+    {
+        if (pillar == null)
+        {
+            return null;
+        }
+        for (SailingJubblyJiveAutoClicker.PillarCandidate candidate : plugin.getCachedEligibleJubblyPillars())
+        {
+            if (candidate != null
+                    && candidate.getColor() == color
+                    && candidate.getClickboxObject() == pillar
+                    && candidate.getCenter() != null)
+            {
+                return candidate.getCenter();
+            }
+        }
+        return SailingJubblyJiveAutoClicker.resolveObjectCenter(client, pillar);
     }
 
     private void drawRangeRing(Graphics2D graphics, GameObject obj, double radiusTiles, Color color)
@@ -284,7 +343,7 @@ public class SailingSceneOverlay extends Overlay
         double radiusLocal = radiusTiles * Perspective.LOCAL_TILE_SIZE;
         Stroke prevStroke = graphics.getStroke();
         Color prevColor = graphics.getColor();
-        graphics.setColor(withAlpha(color, 155));
+        graphics.setColor(color);
         graphics.setStroke(new BasicStroke(
                 1.75f,
                 BasicStroke.CAP_ROUND,

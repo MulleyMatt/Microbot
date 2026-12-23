@@ -14,7 +14,10 @@ import net.runelite.client.plugins.microbot.sailinghelper.SailingJubblyJiveAutoC
 import net.runelite.client.plugins.microbot.sailinghelper.SailingTrialRoutes.ToadFlagColor;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingTrialRoutes.TrialLocation;
 import net.runelite.client.plugins.microbot.sailinghelper.SailingTrialRoutes.TrialRank;
+import net.runelite.client.plugins.microbot.sailinghelper.overlays.SailingSceneOverlay;
 import org.junit.Test;
+
+import java.awt.Color;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -288,6 +291,41 @@ public class SailingJubblyJiveAutoClickerTest
         when(instObj.getSceneMaxLocation()).thenReturn(new Point(10, 10));
         when(instObj.getWorldLocation()).thenThrow(new RuntimeException("unloaded"));
         assertNull(SailingJubblyJiveAutoClicker.resolveObjectCenter(client, instObj));
+    }
+
+    @Test
+    public void testManualThrowRangeRingThresholdsAndColors()
+    {
+        assertTrue(SailingSceneOverlay.isInManualThrowRange(14.0, true));
+        assertTrue(SailingSceneOverlay.isInManualThrowRange(13.5, true));
+        assertFalse(SailingSceneOverlay.isInManualThrowRange(14.01, true));
+        assertFalse(SailingSceneOverlay.isInManualThrowRange(5.0, false));
+        assertFalse(SailingSceneOverlay.isInManualThrowRange(Double.POSITIVE_INFINITY, true));
+        assertFalse(SailingSceneOverlay.isInManualThrowRange(Double.NaN, true));
+        assertFalse(SailingSceneOverlay.isInManualThrowRange(-1.0, true));
+
+        assertTrue(SailingSceneOverlay.shouldShowManualThrowRing(28.0, true));
+        assertTrue(SailingSceneOverlay.shouldShowManualThrowRing(14.0, true));
+        assertFalse(SailingSceneOverlay.shouldShowManualThrowRing(28.01, true));
+        assertFalse(SailingSceneOverlay.shouldShowManualThrowRing(10.0, false));
+        assertFalse(SailingSceneOverlay.shouldShowManualThrowRing(Double.POSITIVE_INFINITY, true));
+
+        Color inRangeHighlight = SailingSceneOverlay.resolveManualThrowHighlightColor(true);
+        Color outOfRangeHighlight = SailingSceneOverlay.resolveManualThrowHighlightColor(false);
+        assertTrue(inRangeHighlight.getGreen() > inRangeHighlight.getRed()
+                && inRangeHighlight.getGreen() > inRangeHighlight.getBlue());
+        assertTrue(outOfRangeHighlight.getRed() > 200
+                && outOfRangeHighlight.getGreen() > 200
+                && outOfRangeHighlight.getBlue() < 100);
+
+        Color inRangeRing = SailingSceneOverlay.resolveManualThrowRingColor(true);
+        Color outOfRangeRing = SailingSceneOverlay.resolveManualThrowRingColor(false);
+        assertTrue(inRangeRing.getGreen() > inRangeRing.getRed()
+                && inRangeRing.getGreen() > inRangeRing.getBlue());
+        assertTrue(outOfRangeRing.getRed() > 200
+                && outOfRangeRing.getGreen() > 200
+                && outOfRangeRing.getBlue() < 100);
+        assertTrue(inRangeRing.getAlpha() > outOfRangeRing.getAlpha());
     }
 
     private static ObjectComposition mockComp(int id, String... actions)
