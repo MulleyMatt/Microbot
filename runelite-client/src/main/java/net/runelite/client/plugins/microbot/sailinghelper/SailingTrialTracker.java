@@ -63,8 +63,23 @@ public class SailingTrialTracker
     private int toadsThrown = 0;
     @Getter
     private int trialResetGeneration = 0;
+    @Getter
+    private boolean jubblyLap2SupplyShortcut = false;
 
     private int nullTrialTicks = 0;
+
+    public void setJubblyLap2SupplyShortcut(boolean enabled)
+    {
+        if (this.jubblyLap2SupplyShortcut != enabled)
+        {
+            this.jubblyLap2SupplyShortcut = enabled;
+            SailingTrialRoutes.TrialRoute route = getActiveRoute();
+            if (route != null && !route.getInterpolatedPoints().isEmpty() && lastVisitedIndex >= route.getInterpolatedPoints().size())
+            {
+                lastVisitedIndex = route.getInterpolatedPoints().size() - 1;
+            }
+        }
+    }
 
     public void reset()
     {
@@ -121,7 +136,13 @@ public class SailingTrialTracker
         {
             return null;
         }
-        return SailingTrialRoutes.find(currentTrial.getLocation(), currentTrial.getRank());
+        return SailingTrialRoutes.find(currentTrial.getLocation(), currentTrial.getRank(), jubblyLap2SupplyShortcut);
+    }
+
+    public boolean isInFinalSprintBoostZone()
+    {
+        SailingTrialRoutes.TrialRoute route = getActiveRoute();
+        return route != null && lastVisitedIndex >= 0 && route.isInFinalSprintBoostZone(lastVisitedIndex);
     }
 
     public int getVisibleAheadStartIndex()

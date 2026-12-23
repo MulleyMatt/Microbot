@@ -164,6 +164,18 @@ public interface SailingHelperConfig extends Config
         return false;
     }
 
+    @ConfigItem(
+            keyName = "jubblyLap2SupplyShortcut",
+            name = "Jubbly Marlin Lap 2 Shortcut",
+            description = "Use the Wiki Alternate direct boost shortcut across the pools from (2274, 3005) to the Supply Boat when arriving with 2 Wind Motes",
+            section = routeSection,
+            position = 5
+    )
+    default boolean jubblyLap2SupplyShortcut()
+    {
+        return false;
+    }
+
     // --- Opt-In Micro-Assists ---
 
     @ConfigItem(
@@ -333,6 +345,18 @@ public interface SailingHelperConfig extends Config
             position = 6
     )
     default boolean showInventoryHighlights()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            keyName = "compactTrialHud",
+            name = "Compact Trial HUD",
+            description = "Show a compact racing-only HUD during Barracuda Trials and hide the full 1-62 checklist and supply list until the trial ends",
+            section = overlaysSection,
+            position = 7
+    )
+    default boolean compactTrialHud()
     {
         return true;
     }

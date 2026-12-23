@@ -74,6 +74,22 @@ public final class SailingWindMoteController
             boolean nearTrialHotspot,
             int currentTick)
     {
+        return shouldRelease(snapshot, mode, inTrial, approachingFetidPool, nearTrialHotspot, false, currentTick);
+    }
+
+    /**
+     * Determines whether a Wind Mote release should be dispatched on {@code currentTick},
+     * optionally dumping remaining charges throughout the Lap 3 final sprint zone.
+     */
+    public boolean shouldRelease(
+            SailingSnapshot snapshot,
+            SailingHelperConfig.WindMoteMode mode,
+            boolean inTrial,
+            boolean approachingFetidPool,
+            boolean nearTrialHotspot,
+            boolean inFinalSprintBoostZone,
+            int currentTick)
+    {
         if (snapshot == null || mode == null)
         {
             return false;
@@ -95,11 +111,12 @@ public final class SailingWindMoteController
             case FETID_POOLS_ONLY:
                 return inTrial && approachingFetidPool;
             case FETID_POOLS_AND_HOTSPOTS:
-                return inTrial && (approachingFetidPool || nearTrialHotspot);
+                return inTrial && (approachingFetidPool || nearTrialHotspot || inFinalSprintBoostZone);
             case TRIAL_HOTSPOTS_ONLY:
-                return inTrial && nearTrialHotspot;
+                return inTrial && (nearTrialHotspot || inFinalSprintBoostZone);
             case TRIAL_HOTSPOTS_AND_FULL:
                 return nearTrialHotspot
+                        || (inTrial && inFinalSprintBoostZone)
                         || (snapshot.getMaxWindCharges() > 0 && snapshot.getWindCharges() >= snapshot.getMaxWindCharges());
             case ALWAYS_WHEN_MOVING:
                 return currentTick - lastAttemptTick >= WIND_MOTE_ALWAYS_COOLDOWN_TICKS;

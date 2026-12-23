@@ -38,8 +38,10 @@ import net.runelite.client.plugins.microbot.sailinghelper.overlays.SailingSceneO
 import net.runelite.client.plugins.microbot.sailinghelper.overlays.SailingWidgetOverlay;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.ui.overlay.OverlayPosition;
 import org.junit.Test;
 
+import java.awt.Color;
 import java.awt.Rectangle;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -76,6 +78,8 @@ public class SailingHelperPluginTest
         assertTrue(defaults.autoStopNavigatingInDock());
         assertTrue(defaults.autoClickJubblyFlagsAndToads());
         assertTrue(defaults.enableMenuSwaps());
+        assertFalse(defaults.jubblyLap2SupplyShortcut());
+        assertTrue(defaults.compactTrialHud());
         assertEquals(SailingHelperConfig.SupplyFilterScope.CURRENT_MILESTONE, defaults.supplyFilterScope());
     }
 
@@ -968,6 +972,47 @@ public class SailingHelperPluginTest
         // Null-safe when client.getWorldView returns null during unload
         when(client.getWorldView(WorldView.TOPLEVEL)).thenReturn(null);
         assertNull(plugin.resolvePlayerMainWorldPoint());
+    }
+
+    @Test
+    public void testHudPositionCompactModeAndFetidPoolOverlayLabels()
+    {
+        SailingHudOverlay hud = new SailingHudOverlay(
+                mock(Client.class),
+                mock(SailingHelperPlugin.class),
+                new SailingHelperConfig() {}
+        );
+        assertEquals(OverlayPosition.TOP_RIGHT, hud.getPosition());
+
+        SailingTrialTracker.TrialState trial = new SailingTrialTracker.TrialState(
+                SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
+                SailingTrialRoutes.TrialRank.MARLIN,
+                60, 321, 1, 3, 20, 56, false, true, 5
+        );
+        assertFalse(SailingHudOverlay.shouldUseCompactTrialHud(null, true));
+        assertFalse(SailingHudOverlay.shouldUseCompactTrialHud(trial, false));
+        assertTrue(SailingHudOverlay.shouldUseCompactTrialHud(trial, true));
+
+        assertEquals("BOOSTED", SailingSceneOverlay.resolveFetidPoolOverlayLabel(
+                true, true, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY));
+        assertEquals(Color.CYAN, SailingSceneOverlay.resolveFetidPoolOverlayColor(
+                true, true, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY));
+
+        assertEquals("AUTO MOTE", SailingSceneOverlay.resolveFetidPoolOverlayLabel(
+                false, true, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY));
+        assertEquals("AUTO MOTE", SailingSceneOverlay.resolveFetidPoolOverlayLabel(
+                false, true, SailingHelperConfig.WindMoteMode.FETID_POOLS_AND_HOTSPOTS));
+        Color autoColor = SailingSceneOverlay.resolveFetidPoolOverlayColor(
+                false, true, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY);
+        assertTrue(autoColor.getBlue() > 200 && autoColor.getRed() > 200);
+
+        assertEquals("DODGE POOL", SailingSceneOverlay.resolveFetidPoolOverlayLabel(
+                false, true, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY));
+        assertEquals("DODGE POOL", SailingSceneOverlay.resolveFetidPoolOverlayLabel(
+                false, false, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY));
+        Color dodgeColor = SailingSceneOverlay.resolveFetidPoolOverlayColor(
+                false, true, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY);
+        assertTrue(dodgeColor.getRed() > dodgeColor.getGreen() && dodgeColor.getGreen() > dodgeColor.getBlue());
     }
 
     private static GameObject mockTopLevelGameObject(int id, WorldView topWv, WorldPoint wp)

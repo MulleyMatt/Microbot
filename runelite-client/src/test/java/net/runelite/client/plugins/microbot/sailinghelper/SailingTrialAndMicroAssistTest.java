@@ -96,7 +96,7 @@ public class SailingTrialAndMicroAssistTest
     }
 
     @Test
-    public void testJubblyMarlinAlternateCoversAll56CratesAndSharpTurns()
+    public void testJubblyMarlinAlternateCoversAll56CratesAndSharpTurns() throws Exception
     {
         SailingTrialRoutes.TrialRoute route = SailingTrialRoutes.find(
                 SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
@@ -176,6 +176,63 @@ public class SailingTrialAndMicroAssistTest
         assertEquals(245, route.getNextParCheckpoint(route.getParCheckpoints().get(1).getInterpolatedIndex() + 1).getParTimeSeconds());
         assertEquals(310, route.getNextParCheckpoint(route.getParCheckpoints().get(2).getInterpolatedIndex() + 1).getParTimeSeconds());
         assertEquals(310, route.getNextParCheckpoint(pts.size() + 5).getParTimeSeconds());
+
+        // Final sprint boost zone activates at (2383, 2950) through finish on standard route
+        int sprintIdx = findIndexByPoint(pts, new WorldPoint(2383, 2950, 0));
+        assertTrue(sprintIdx > 0);
+        assertFalse(route.isInFinalSprintBoostZone(sprintIdx - 1));
+        assertTrue(route.isInFinalSprintBoostZone(sprintIdx));
+        assertTrue(route.isInFinalSprintBoostZone(pts.size() - 1));
+
+        // Optional Lap 2 Supply boost shortcut route variant
+        SailingTrialRoutes.TrialRoute shortcutRoute = SailingTrialRoutes.find(
+                SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
+                SailingTrialRoutes.TrialRank.MARLIN,
+                true
+        );
+        assertNotNull(shortcutRoute);
+        List<WorldPoint> shortcutPts = shortcutRoute.getInterpolatedPoints();
+        assertTrue(shortcutPts.size() < pts.size());
+        assertEquals(7, shortcutRoute.getWindMoteHotspots().size());
+        assertTrue(shortcutRoute.getWindMoteHotspots().contains(new WorldPoint(2264, 3007, 0)));
+        assertEquals(4, shortcutRoute.getParCheckpoints().size());
+        assertTrue(findIndexByPoint(shortcutPts, new WorldPoint(2264, 3007, 0)) > 0);
+        assertTrue(findIndexByPoint(shortcutPts, new WorldPoint(2259, 3004, 0)) > 0);
+        assertTrue(findIndexByPoint(shortcutPts, new WorldPoint(2252, 3005, 0)) > 0);
+        for (int[] crate : crates)
+        {
+            double bestDist = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < shortcutPts.size() - 1; i++)
+            {
+                bestDist = Math.min(bestDist, distancePointToSegment(crate[0], crate[1], shortcutPts.get(i), shortcutPts.get(i + 1)));
+            }
+            assertTrue("Shortcut crate (" + crate[0] + "," + crate[1] + ") too far: " + bestDist, bestDist <= 2.5);
+        }
+        int shortcutSprintIdx = findIndexByPoint(shortcutPts, new WorldPoint(2383, 2950, 0));
+        assertTrue(shortcutSprintIdx > 0);
+        assertFalse(shortcutRoute.isInFinalSprintBoostZone(shortcutSprintIdx - 1));
+        assertTrue(shortcutRoute.isInFinalSprintBoostZone(shortcutSprintIdx));
+        assertTrue(shortcutRoute.isInFinalSprintBoostZone(shortcutPts.size() - 1));
+
+        // Tracker switches routes and clamps lastVisitedIndex when moving to shorter shortcut route
+        SailingTrialTracker tracker = new SailingTrialTracker();
+        java.lang.reflect.Field trialField = SailingTrialTracker.class.getDeclaredField("currentTrial");
+        trialField.setAccessible(true);
+        trialField.set(tracker, new SailingTrialTracker.TrialState(
+                SailingTrialRoutes.TrialLocation.JUBBLY_JIVE,
+                SailingTrialRoutes.TrialRank.MARLIN,
+                180, 321, 1, 3, 40, 56, false, true, 5
+        ));
+        java.lang.reflect.Field idxField = SailingTrialTracker.class.getDeclaredField("lastVisitedIndex");
+        idxField.setAccessible(true);
+        idxField.setInt(tracker, pts.size() - 1);
+        assertEquals(route, tracker.getActiveRoute());
+        tracker.setJubblyLap2SupplyShortcut(true);
+        assertEquals(shortcutRoute, tracker.getActiveRoute());
+        assertEquals(shortcutPts.size() - 1, tracker.getLastVisitedIndex());
+        assertTrue(tracker.isInFinalSprintBoostZone());
+        tracker.setJubblyLap2SupplyShortcut(false);
+        assertEquals(route, tracker.getActiveRoute());
     }
 
     private static int findIndexByPoint(List<WorldPoint> points, WorldPoint target)

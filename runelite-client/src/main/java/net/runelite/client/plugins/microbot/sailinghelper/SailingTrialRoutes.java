@@ -1,5 +1,6 @@
 package net.runelite.client.plugins.microbot.sailinghelper;
 
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Value;
 import net.runelite.api.coords.WorldPoint;
@@ -77,6 +78,7 @@ public final class SailingTrialRoutes
     }
 
     @Value
+    @AllArgsConstructor
     public static class RouteWaypoint
     {
         WorldPoint point;
@@ -85,26 +87,43 @@ public final class SailingTrialRoutes
         boolean windMoteHotspot;
         String parLabel;
         int parTimeSeconds;
+        boolean finalSprintBoostStart;
+
+        public RouteWaypoint(
+                WorldPoint point,
+                RouteSegment segment,
+                String callout,
+                boolean windMoteHotspot,
+                String parLabel,
+                int parTimeSeconds)
+        {
+            this(point, segment, callout, windMoteHotspot, parLabel, parTimeSeconds, false);
+        }
     }
 
     private static RouteWaypoint wp(int x, int y, RouteSegment seg)
     {
-        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, null, false, null, 0);
+        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, null, false, null, 0, false);
     }
 
     private static RouteWaypoint wp(int x, int y, RouteSegment seg, String callout)
     {
-        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, callout, false, null, 0);
+        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, callout, false, null, 0, false);
     }
 
     private static RouteWaypoint boost(int x, int y, RouteSegment seg, String callout)
     {
-        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, callout, true, null, 0);
+        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, callout, true, null, 0, false);
+    }
+
+    private static RouteWaypoint boostSprintStart(int x, int y, RouteSegment seg, String callout)
+    {
+        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, callout, true, null, 0, true);
     }
 
     private static RouteWaypoint par(int x, int y, RouteSegment seg, String callout, String parLabel, int parSeconds)
     {
-        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, callout, false, parLabel, parSeconds);
+        return new RouteWaypoint(new WorldPoint(x, y, 0), seg, callout, false, parLabel, parSeconds, false);
     }
 
     @Getter
@@ -264,6 +283,7 @@ public final class SailingTrialRoutes
         private final Set<Integer> windMoteInterpolatedIndexSet;
         private final List<WorldPoint> windMoteHotspots;
         private final List<ParCheckpoint> parCheckpoints;
+        private final int finalSprintBoostStartInterpolatedIndex;
 
         public TrialRoute(
                 TrialLocation location,
@@ -309,6 +329,7 @@ public final class SailingTrialRoutes
             this.windMoteInterpolatedIndexSet = Collections.unmodifiableSet(new HashSet<>(interpMoteIndices));
             this.windMoteHotspots = Collections.unmodifiableList(moteHotspots);
             this.parCheckpoints = Collections.emptyList();
+            this.finalSprintBoostStartInterpolatedIndex = -1;
         }
 
         public TrialRoute(
@@ -369,6 +390,7 @@ public final class SailingTrialRoutes
             List<Integer> interpMoteIndices = new ArrayList<>();
             List<WorldPoint> moteHotspots = new ArrayList<>();
             List<ParCheckpoint> checkpoints = new ArrayList<>();
+            int sprintStartIdx = -1;
 
             for (int rawIdx = 0; rawIdx < safeWaypoints.size(); rawIdx++)
             {
@@ -386,6 +408,10 @@ public final class SailingTrialRoutes
                         interpMoteIndices.add(mapped);
                     }
                 }
+                if (sprintStartIdx < 0 && waypoint.isFinalSprintBoostStart() && mapped != null)
+                {
+                    sprintStartIdx = mapped;
+                }
                 if (waypoint.getParLabel() != null && mapped != null)
                 {
                     checkpoints.add(new ParCheckpoint(mapped, waypoint.getParLabel(), waypoint.getParTimeSeconds()));
@@ -397,6 +423,13 @@ public final class SailingTrialRoutes
             this.windMoteInterpolatedIndexSet = Collections.unmodifiableSet(new HashSet<>(interpMoteIndices));
             this.windMoteHotspots = Collections.unmodifiableList(moteHotspots);
             this.parCheckpoints = Collections.unmodifiableList(checkpoints);
+            this.finalSprintBoostStartInterpolatedIndex = sprintStartIdx;
+        }
+
+        public boolean isInFinalSprintBoostZone(int currentInterpolatedIndex)
+        {
+            return finalSprintBoostStartInterpolatedIndex >= 0
+                    && currentInterpolatedIndex >= finalSprintBoostStartInterpolatedIndex;
         }
 
         public RouteSegment getSegmentAtInterpolatedIndex(int index)
@@ -723,7 +756,7 @@ public final class SailingTrialRoutes
             wp(2316, 3042, RouteSegment.JUBBLY_LAP_1_GREEN, "HARD LEFT"),
             wp(2307, 3034, RouteSegment.JUBBLY_LAP_1_GREEN, "HARD RIGHT"),
             wp(2302, 3034, RouteSegment.JUBBLY_LAP_1_GREEN, "TRIM"),
-            boost(2289, 3035, RouteSegment.JUBBLY_LAP_1_GREEN, "BOOST"),
+            boost(2286, 3034, RouteSegment.JUBBLY_LAP_1_GREEN, "BOOST"),
             wp(2281, 3031, RouteSegment.JUBBLY_LAP_1_GREEN),
             wp(2270, 3027, RouteSegment.JUBBLY_LAP_1_GREEN),
             wp(2256, 3024, RouteSegment.JUBBLY_LAP_1_GREEN),
@@ -750,12 +783,12 @@ public final class SailingTrialRoutes
             wp(2428, 2938, RouteSegment.JUBBLY_LAP_1_GREEN),
             wp(2434, 2949, RouteSegment.JUBBLY_LAP_1_GREEN),
             wp(2431, 2951, RouteSegment.JUBBLY_LAP_1_GREEN),
-            wp(2419, 2960, RouteSegment.JUBBLY_LAP_1_GREEN),
+            wp(2417, 2958, RouteSegment.JUBBLY_LAP_1_GREEN),
             boost(2411, 2966, RouteSegment.JUBBLY_LAP_1_GREEN, "BOOST (RAPID)"),
             wp(2407, 2967, RouteSegment.JUBBLY_LAP_1_GREEN),
             boost(2401, 2978, RouteSegment.JUBBLY_LAP_1_GREEN, "BOOST (RAPID)"),
             wp(2397, 2980, RouteSegment.JUBBLY_LAP_1_GREEN),
-            wp(2397, 2996, RouteSegment.JUBBLY_LAP_1_GREEN),
+            wp(2395, 2996, RouteSegment.JUBBLY_LAP_1_GREEN),
             wp(2396, 3010, RouteSegment.JUBBLY_LAP_1_GREEN),
             wp(2406, 3023, RouteSegment.JUBBLY_LAP_1_GREEN),
             wp(2412, 3026, RouteSegment.JUBBLY_LAP_1_GREEN),
@@ -772,7 +805,7 @@ public final class SailingTrialRoutes
             wp(2433, 2977, RouteSegment.JUBBLY_LAP_2_ORANGE),
             wp(2427, 2976, RouteSegment.JUBBLY_LAP_2_ORANGE),
             wp(2423, 2975, RouteSegment.JUBBLY_LAP_2_ORANGE),
-            wp(2421, 2966, RouteSegment.JUBBLY_LAP_2_ORANGE),
+            wp(2418, 2965, RouteSegment.JUBBLY_LAP_2_ORANGE),
             wp(2419, 2959, RouteSegment.JUBBLY_LAP_2_ORANGE),
             wp(2409, 2948, RouteSegment.JUBBLY_LAP_2_ORANGE),
             wp(2401, 2951, RouteSegment.JUBBLY_LAP_2_ORANGE),
@@ -808,8 +841,8 @@ public final class SailingTrialRoutes
             wp(2269, 2990, RouteSegment.JUBBLY_LAP_2_YELLOW),
             boost(2293, 2979, RouteSegment.JUBBLY_LAP_2_YELLOW, "BOOST"),
             wp(2298, 2982, RouteSegment.JUBBLY_LAP_2_YELLOW),
-            wp(2299, 2990, RouteSegment.JUBBLY_LAP_2_YELLOW),
-            wp(2299, 2999, RouteSegment.JUBBLY_LAP_2_YELLOW),
+            wp(2301, 2990, RouteSegment.JUBBLY_LAP_2_YELLOW),
+            wp(2300, 2999, RouteSegment.JUBBLY_LAP_2_YELLOW),
             wp(2299, 3008, RouteSegment.JUBBLY_LAP_2_YELLOW),
             wp(2305, 3018, RouteSegment.JUBBLY_LAP_2_YELLOW),
             wp(2312, 3020, RouteSegment.JUBBLY_LAP_2_YELLOW),
@@ -848,7 +881,7 @@ public final class SailingTrialRoutes
             wp(2391, 2939, RouteSegment.JUBBLY_LAP_3_RED),
             wp(2386, 2939, RouteSegment.JUBBLY_LAP_3_RED, "HARD RIGHT"),
             wp(2380, 2943, RouteSegment.JUBBLY_LAP_3_RED),
-            boost(2383, 2950, RouteSegment.JUBBLY_LAP_3_RED, "BOOST WHENEVER"),
+            boostSprintStart(2383, 2950, RouteSegment.JUBBLY_LAP_3_RED, "BOOST WHENEVER"),
             wp(2387, 2956, RouteSegment.JUBBLY_LAP_3_RED),
             wp(2387, 2963, RouteSegment.JUBBLY_LAP_3_RED),
             wp(2382, 2970, RouteSegment.JUBBLY_LAP_3_RED),
@@ -888,6 +921,37 @@ public final class SailingTrialRoutes
             ToadFlagColor.ORANGE,
             ToadFlagColor.PINK,
             ToadFlagColor.WHITE
+    );
+
+    private static List<RouteWaypoint> buildJubblyMarlinShortcutWaypoints(List<RouteWaypoint> base)
+    {
+        List<RouteWaypoint> result = new ArrayList<>();
+        WorldPoint loopStart = new WorldPoint(2266, 3015, 0);
+        WorldPoint loopEnd = new WorldPoint(2237, 3009, 0);
+        for (int i = 0; i < base.size(); i++)
+        {
+            RouteWaypoint current = base.get(i);
+            if (current.getSegment() == RouteSegment.JUBBLY_LAP_2_ORANGE
+                    && loopStart.equals(current.getPoint())
+                    && i + 3 < base.size()
+                    && loopEnd.equals(base.get(i + 3).getPoint()))
+            {
+                result.add(boost(2264, 3007, RouteSegment.JUBBLY_LAP_2_ORANGE, "BOOST SHORTCUT"));
+                result.add(wp(2259, 3004, RouteSegment.JUBBLY_LAP_2_ORANGE, "GRAB TOADS"));
+                result.add(par(2252, 3005, RouteSegment.JUBBLY_LAP_2_ORANGE, "LAP 2 SUPPLY (3:15)", "Lap 2 Supply", 195));
+                i += 3;
+                continue;
+            }
+            result.add(current);
+        }
+        return result;
+    }
+
+    private static final TrialRoute JUBBLY_MARLIN_SHORTCUT_ROUTE = new TrialRoute(
+            TrialLocation.JUBBLY_JIVE,
+            TrialRank.MARLIN,
+            buildJubblyMarlinShortcutWaypoints(JUBBLY_MARLIN_WAYPOINTS),
+            JUBBLY_MARLIN_TOADS
     );
 
     public static final List<TrialRoute> ALL_ROUTES = Collections.unmodifiableList(Arrays.asList(
@@ -930,6 +994,17 @@ public final class SailingTrialRoutes
             }
         }
         return null;
+    }
+
+    public static TrialRoute find(TrialLocation location, TrialRank rank, boolean useJubblyLap2SupplyShortcut)
+    {
+        if (useJubblyLap2SupplyShortcut
+                && location == TrialLocation.JUBBLY_JIVE
+                && rank == TrialRank.MARLIN)
+        {
+            return JUBBLY_MARLIN_SHORTCUT_ROUTE;
+        }
+        return find(location, rank);
     }
 
     /**

@@ -162,6 +162,33 @@ public class SailingFetidPoolDetectorTest
         assertNotNull(oneCharge);
     }
 
+    @Test
+    public void testFinalSprintBoostZoneDumping()
+    {
+        SailingWindMoteController controller = new SailingWindMoteController();
+        SailingSnapshot fullCharges = SailingSnapshot.builder()
+                .boardedBoat(true)
+                .movingForward(true)
+                .windCharges(2)
+                .maxWindCharges(2)
+                .sailingLevel(58)
+                .constructionLevel(47)
+                .build();
+
+        assertTrue(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, false, false, true, 10));
+        assertTrue(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.FETID_POOLS_AND_HOTSPOTS, true, false, false, true, 10));
+        assertTrue(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_AND_FULL, true, false, false, true, 10));
+        assertFalse(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY, true, false, false, true, 10));
+        assertFalse(controller.shouldRelease(fullCharges, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, false, false, false, true, 10));
+
+        // Consecutive dumping is suppressed until the first speed boost expires
+        controller.markDispatched(10, 2);
+        controller.observeCharges(1, 11);
+        SailingSnapshot oneCharge = fullCharges.toBuilder().windCharges(1).build();
+        assertFalse(controller.shouldRelease(oneCharge, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, false, false, true, 15));
+        assertTrue(controller.shouldRelease(oneCharge, SailingHelperConfig.WindMoteMode.TRIAL_HOTSPOTS_ONLY, true, false, false, true, 16));
+    }
+
     private static void assertVector(double expectedX, double expectedY, double[] actual)
     {
         assertNotNull(actual);

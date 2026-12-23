@@ -55,6 +55,7 @@ public class SailingSceneOverlay extends Overlay
     private static final Color NEXT_WAYPOINT_COLOR = new Color(255, 240, 40, 220);
     private static final Color WAYPOINT_COLOR = new Color(0, 200, 255, 145);
     private static final Color WIND_MOTE_COLOR = new Color(235, 85, 255, 210);
+    private static final Color FETID_POOL_DODGE_COLOR = new Color(255, 130, 50, 200);
     private static final Color TARGET_HIGHLIGHT = new Color(0, 255, 180, 220);
     private static final Color PORT_HIGHLIGHT = new Color(255, 205, 65, 220);
     private static final Color WRECK_ACTIVE_COLOR = new Color(60, 235, 120, 200);
@@ -170,8 +171,10 @@ public class SailingSceneOverlay extends Overlay
         if (imminentPool != null)
         {
             boolean boosted = plugin.isSpeedBoostActive();
-            Color poolColor = boosted ? Color.CYAN : WIND_MOTE_COLOR;
-            String poolLabel = boosted ? "BOOSTED" : "AUTO MOTE";
+            boolean autoRelease = config.autoReleaseWindMote();
+            SailingHelperConfig.WindMoteMode moteMode = config.windMoteMode();
+            Color poolColor = resolveFetidPoolOverlayColor(boosted, autoRelease, moteMode);
+            String poolLabel = resolveFetidPoolOverlayLabel(boosted, autoRelease, moteMode);
             renderFetidPoolZone(graphics, imminentPool, poolColor, poolLabel);
         }
 
@@ -391,6 +394,39 @@ public class SailingSceneOverlay extends Overlay
 
         graphics.setStroke(prevStroke);
         graphics.setColor(prevColor);
+    }
+
+    public static boolean isAutoMoteEnabledForFetidPools(
+            boolean autoReleaseEnabled,
+            SailingHelperConfig.WindMoteMode mode)
+    {
+        return autoReleaseEnabled
+                && (mode == SailingHelperConfig.WindMoteMode.FETID_POOLS_ONLY
+                || mode == SailingHelperConfig.WindMoteMode.FETID_POOLS_AND_HOTSPOTS);
+    }
+
+    public static String resolveFetidPoolOverlayLabel(
+            boolean boosted,
+            boolean autoReleaseEnabled,
+            SailingHelperConfig.WindMoteMode mode)
+    {
+        if (boosted)
+        {
+            return "BOOSTED";
+        }
+        return isAutoMoteEnabledForFetidPools(autoReleaseEnabled, mode) ? "AUTO MOTE" : "DODGE POOL";
+    }
+
+    public static Color resolveFetidPoolOverlayColor(
+            boolean boosted,
+            boolean autoReleaseEnabled,
+            SailingHelperConfig.WindMoteMode mode)
+    {
+        if (boosted)
+        {
+            return Color.CYAN;
+        }
+        return isAutoMoteEnabledForFetidPools(autoReleaseEnabled, mode) ? WIND_MOTE_COLOR : FETID_POOL_DODGE_COLOR;
     }
 
     private static Color withAlpha(Color color, int alpha)

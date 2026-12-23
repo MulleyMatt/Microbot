@@ -689,6 +689,7 @@ public class SailingHelperPlugin extends Plugin
         }
 
         WorldPoint boatPos = resolvePlayerWorldPoint();
+        trialTracker.setJubblyLap2SupplyShortcut(config != null && config.jubblyLap2SupplyShortcut());
         trialTracker.update(client, boatPos, currentSnapshot.isInTrial());
         windMoteController.observeCharges(currentSnapshot.getWindCharges(), totalTicks);
         imminentFetidPool = currentSnapshot.isBoardedBoat()
@@ -910,12 +911,14 @@ public class SailingHelperPlugin extends Plugin
         }
         boolean inTrial = currentSnapshot.isInTrial();
         boolean nearHotspot = trialTracker.isNearWindMoteHotspot(boatPos);
+        boolean inFinalSprint = trialTracker.isInFinalSprintBoostZone();
         if (!windMoteController.shouldRelease(
                 currentSnapshot,
                 config.windMoteMode(),
                 inTrial,
                 imminentFetidPool != null,
                 nearHotspot,
+                inFinalSprint,
                 totalTicks))
         {
             return false;

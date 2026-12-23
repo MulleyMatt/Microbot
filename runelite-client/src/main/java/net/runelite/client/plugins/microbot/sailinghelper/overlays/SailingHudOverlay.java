@@ -49,9 +49,14 @@ public class SailingHudOverlay extends OverlayPanel
         this.client = client;
         this.plugin = plugin;
         this.config = config;
-        setPosition(OverlayPosition.TOP_LEFT);
+        setPosition(OverlayPosition.TOP_RIGHT);
         setPriority(OverlayPriority.HIGH);
         panelComponent.setPreferredSize(new Dimension(285, 0));
+    }
+
+    public static boolean shouldUseCompactTrialHud(SailingTrialTracker.TrialState trial, boolean compactEnabled)
+    {
+        return trial != null && compactEnabled;
     }
 
     @Override
@@ -72,6 +77,15 @@ public class SailingHudOverlay extends OverlayPanel
         }
 
         SailingRouteStep step = advice.getStep();
+        SailingTrialTracker.TrialState trial = plugin.getTrialTracker().getCurrentTrial();
+        if (shouldUseCompactTrialHud(trial, config.compactTrialHud()))
+        {
+            panelComponent.setPreferredSize(new Dimension(245, 0));
+            renderCompactTrialHud(snap, trial);
+            return super.render(graphics);
+        }
+
+        panelComponent.setPreferredSize(new Dimension(285, 0));
 
         panelComponent.getChildren().add(TitleComponent.builder()
                 .text("Sailing 1-62 Helper (Phase " + step.getPhaseNumber() + "/5)")
@@ -124,7 +138,6 @@ public class SailingHudOverlay extends OverlayPanel
         }
 
         // Live Barracuda Trial or Courier Status
-        SailingTrialTracker.TrialState trial = plugin.getTrialTracker().getCurrentTrial();
         if (trial != null)
         {
             panelComponent.getChildren().add(LineComponent.builder()
@@ -145,28 +158,7 @@ public class SailingHudOverlay extends OverlayPanel
 
             if (trial.getLocation() == SailingTrialRoutes.TrialLocation.JUBBLY_JIVE)
             {
-                SailingTrialRoutes.RouteSegment segment = plugin.getTrialTracker().getCurrentRouteSegment();
-                SailingTrialRoutes.ParCheckpoint par = plugin.getTrialTracker().getNextParCheckpoint();
-                if (segment != null && segment != SailingTrialRoutes.RouteSegment.DEFAULT)
-                {
-                    Color lc = segment.getLineColor();
-                    Color segColor = new Color(lc.getRed(), lc.getGreen(), lc.getBlue());
-                    String parText = par != null
-                            ? "Par " + par.getLabel() + " " + formatSeconds(par.getParTimeSeconds())
-                            : "";
-                    Color parColor = PENDING_COLOR;
-                    if (par != null)
-                    {
-                        int delta = trial.getCurrentTimeSeconds() - par.getParTimeSeconds();
-                        parColor = delta <= 0 ? DONE_COLOR : (delta <= 10 ? STEP_COLOR : WARNING_COLOR);
-                    }
-                    panelComponent.getChildren().add(LineComponent.builder()
-                            .left(segment.getDisplayName())
-                            .right(parText)
-                            .leftColor(segColor)
-                            .rightColor(parColor)
-                            .build());
-                }
+                addJubblySegmentAndParLine(trial);
 
                 boolean autoEnabled = config.autoClickJubblyFlagsAndToads();
                 String statusText = resolveJubblyAutoStatus(autoEnabled, trial.getToadCount(), plugin.getLastInRangeJubblyTarget());
@@ -240,6 +232,105 @@ public class SailingHudOverlay extends OverlayPanel
         }
 
         return super.render(graphics);
+    }
+
+    private void renderCompactTrialHud(SailingSnapshot snap, SailingTrialTracker.TrialState trial)
+    {
+        panelComponent.getChildren().add(TitleComponent.builder()
+                .text(trial.getLocation().getTitle() + " (" + trial.getRank().name() + ")")
+                .color(HEADER_COLOR)
+                .build());
+
+        if (plugin.isNeedsSailTrim() && !config.autoTrimSails())
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("WIND GUST: Click Sails to Trim!")
+                    .leftColor(Color.CYAN)
+                    .build());
+        }
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Obj " + trial.getCollectedPrimary() + "/" + trial.getTotalPrimary()
+                        + " | Crates " + trial.getCollectedCrates() + "/" + trial.getTotalCrates())
+                .right(snap.getMaxWindCharges() > 0
+                        ? "Motes " + snap.getWindCharges() + "/" + snap.getMaxWindCharges()
+                        : (trial.isHasRum() ? "Has Rum" : (trial.isHasToads() ? "Toads " + trial.getToadCount() : "")))
+                .leftColor(PENDING_COLOR)
+                .rightColor(Color.MAGENTA)
+                .build());
+
+        if (trial.getLocation() == SailingTrialRoutes.TrialLocation.JUBBLY_JIVE)
+        {
+            addJubblySegmentAndParLine(trial);
+
+            boolean autoEnabled = config.autoClickJubblyFlagsAndToads();
+            String statusText;
+            Color statusColor;
+            if (plugin.getTrialTracker().isInFinalSprintBoostZone())
+            {
+                statusText = "SPRINT BOOST";
+                statusColor = Color.MAGENTA;
+            }
+            else if (autoEnabled)
+            {
+                statusText = resolveJubblyAutoStatus(true, trial.getToadCount(), plugin.getLastInRangeJubblyTarget());
+                statusColor = plugin.getLastInRangeJubblyTarget() != null ? STEP_COLOR : PENDING_COLOR;
+            }
+            else
+            {
+                SailingTrialRoutes.ToadFlagColor nextColor = plugin.getTrialTracker().getNextToadFlagColor();
+                if (nextColor != null)
+                {
+                    statusText = "Next: " + nextColor.getDisplayName();
+                    statusColor = STEP_COLOR;
+                }
+                else
+                {
+                    statusText = "Need Toads";
+                    statusColor = MUTED_COLOR;
+                }
+            }
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Toads: " + trial.getToadCount() + (autoEnabled ? " (Auto)" : " (Manual)"))
+                    .right(statusText)
+                    .leftColor(autoEnabled ? DONE_COLOR : MUTED_COLOR)
+                    .rightColor(statusColor)
+                    .build());
+        }
+
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("Time " + formatSeconds(trial.getCurrentTimeSeconds()) + "/" + formatSeconds(trial.getGoalTimeSeconds()))
+                .right(formatXpPerHour())
+                .leftColor(Color.WHITE)
+                .rightColor(DONE_COLOR)
+                .build());
+    }
+
+    private void addJubblySegmentAndParLine(SailingTrialTracker.TrialState trial)
+    {
+        SailingTrialRoutes.RouteSegment segment = plugin.getTrialTracker().getCurrentRouteSegment();
+        SailingTrialRoutes.ParCheckpoint par = plugin.getTrialTracker().getNextParCheckpoint();
+        if (segment == null || segment == SailingTrialRoutes.RouteSegment.DEFAULT)
+        {
+            return;
+        }
+        Color lc = segment.getLineColor();
+        Color segColor = new Color(lc.getRed(), lc.getGreen(), lc.getBlue());
+        String parText = par != null
+                ? "Par " + par.getLabel() + " " + formatSeconds(par.getParTimeSeconds())
+                : "";
+        Color parColor = PENDING_COLOR;
+        if (par != null)
+        {
+            int delta = trial.getCurrentTimeSeconds() - par.getParTimeSeconds();
+            parColor = delta <= 0 ? DONE_COLOR : (delta <= 10 ? STEP_COLOR : WARNING_COLOR);
+        }
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left(segment.getDisplayName())
+                .right(parText)
+                .leftColor(segColor)
+                .rightColor(parColor)
+                .build());
     }
 
     private String formatXpPerHour()
