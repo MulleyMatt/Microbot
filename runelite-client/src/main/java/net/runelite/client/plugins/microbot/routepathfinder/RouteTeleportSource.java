@@ -13,6 +13,7 @@ public enum RouteTeleportSource
     OTHER_SPELLBOOK("Other Book"),
     POH("POH"),
     ACCOUNT_UNLOCKED("Unlocked"),
+    SHORTCUT("Shortcut"),
     NETWORK("Network");
 
     private final String label;

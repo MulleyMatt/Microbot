@@ -112,7 +112,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Whisperer Helper",
+        name = "Whisperer Helper",
         description = "Interactive Desert Treasure II, Post-Quest & Awakened Whisperer helper: projectile queue & auto-prayer switching, tentacle L-dodge solver, 1-tick Shadow Realm memory for Corrupted Seeds & Screech pillars, Lost Souls & Venator endpoints, 10-tile bind skip, opt-in offensive prayer, auto-thralls & Shift-Walk swap, and 1-click Bank & GE filters",
         tags = {"user", "helper", "whisperer", "the whisperer", "dt2", "desert treasure", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false

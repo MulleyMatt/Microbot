@@ -15,6 +15,7 @@ import net.runelite.client.plugins.microbot.shortestpath.TransportVarPlayer;
 import net.runelite.client.plugins.microbot.shortestpath.TransportVarbit;
 import net.runelite.client.plugins.microbot.shortestpath.WorldPointUtil;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -180,6 +181,8 @@ public final class RouteTransportEvaluator
         {
             WorldPoint origin = entry.getKey();
             Set<Transport> admittedAtOrigin = origin == null ? null : new HashSet<>();
+            Set<WorldPoint> admittedDests = origin == null ? null : new HashSet<>();
+            List<Transport> rejectedAtOrigin = origin == null ? null : new ArrayList<>();
 
             for (Transport transport : entry.getValue())
             {
@@ -191,7 +194,14 @@ public final class RouteTransportEvaluator
                 if (!isTypeEnabled(transport, config, snapshot.isMembersWorld(),
                         fairyRingsAllowed, gnomeGlidersAllowed, spiritTreesAllowed, quetzalsAllowed))
                 {
-                    engineConfig.addBlockedTransportEdgeIfNeeded(transport);
+                    if (rejectedAtOrigin != null)
+                    {
+                        rejectedAtOrigin.add(transport);
+                    }
+                    else
+                    {
+                        engineConfig.addBlockedTransportEdgeIfNeeded(transport);
+                    }
                     continue;
                 }
 
@@ -200,7 +210,14 @@ public final class RouteTransportEvaluator
 
                 if (source == null)
                 {
-                    engineConfig.addBlockedTransportEdgeIfNeeded(transport);
+                    if (rejectedAtOrigin != null)
+                    {
+                        rejectedAtOrigin.add(transport);
+                    }
+                    else
+                    {
+                        engineConfig.addBlockedTransportEdgeIfNeeded(transport);
+                    }
                     continue;
                 }
 
@@ -219,13 +236,24 @@ public final class RouteTransportEvaluator
                 else
                 {
                     admittedAtOrigin.add(transport);
+                    admittedDests.add(transport.getDestination());
                 }
             }
 
-            if (origin != null && !admittedAtOrigin.isEmpty())
+            if (origin != null)
             {
-                engineConfig.getTransports().put(origin, admittedAtOrigin);
-                engineConfig.getTransportsPacked().put(WorldPointUtil.packWorldPoint(origin), admittedAtOrigin);
+                for (Transport rejected : rejectedAtOrigin)
+                {
+                    if (!admittedDests.contains(rejected.getDestination()))
+                    {
+                        engineConfig.addBlockedTransportEdgeIfNeeded(rejected);
+                    }
+                }
+                if (!admittedAtOrigin.isEmpty())
+                {
+                    engineConfig.getTransports().put(origin, admittedAtOrigin);
+                    engineConfig.getTransportsPacked().put(WorldPointUtil.packWorldPoint(origin), admittedAtOrigin);
+                }
             }
         }
 
@@ -498,11 +526,16 @@ public final class RouteTransportEvaluator
             return RouteTeleportSource.NETWORK;
         }
 
+        RouteTeleportSource defaultSource = (type == TransportType.AGILITY_SHORTCUT
+                || type == TransportType.GRAPPLE_SHORTCUT)
+                ? RouteTeleportSource.SHORTCUT
+                : RouteTeleportSource.NETWORK;
+
         if (!transport.getItemRequirements().isEmpty())
         {
             if (meetsItemRequirements(transport.getItemRequirements(), snapshot, false))
             {
-                return RouteTeleportSource.NETWORK;
+                return defaultSource;
             }
             if (includeBank && meetsItemRequirements(transport.getItemRequirements(), snapshot, true))
             {
@@ -515,7 +548,7 @@ public final class RouteTransportEvaluator
             return null;
         }
 
-        return RouteTeleportSource.NETWORK;
+        return defaultSource;
     }
 
     private static boolean meetsLevels(int[] required, AccountTransportSnapshot snapshot)
@@ -653,6 +686,7 @@ public final class RouteTransportEvaluator
                 return 50;
             case ACCOUNT_UNLOCKED:
                 return perm ? 60 : 65;
+            case SHORTCUT:
             case NETWORK:
             default:
                 return 70;

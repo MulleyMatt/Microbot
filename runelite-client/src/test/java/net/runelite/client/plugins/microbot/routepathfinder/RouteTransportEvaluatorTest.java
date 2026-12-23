@@ -8,6 +8,7 @@ import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.plugins.microbot.shortestpath.Transport;
 import net.runelite.client.plugins.microbot.shortestpath.TransportType;
+import net.runelite.client.plugins.microbot.shortestpath.WorldPointUtil;
 import net.runelite.client.plugins.microbot.util.magic.Runes;
 import net.runelite.client.plugins.microbot.util.poh.data.JewelleryBoxType;
 import net.runelite.client.plugins.microbot.util.poh.data.NexusPortal;
@@ -288,6 +289,150 @@ public class RouteTransportEvaluatorTest
         assertFalse(RoutePohCatalog.parseEnumList("VARROCK,NOT_A_REAL_ENUM", NexusPortal.class).isEmpty());
         assertEquals(new WorldPoint(2000, 5700, 0), RoutePohCatalog.parseWorldPoint("2000, 5700, 0"));
         assertEquals(Collections.emptyList(), RoutePohCatalog.parseEnumList("", PohPortal.class));
+    }
+
+    @Test
+    public void testAgilityShortcutsLevelDiaryQuestAndGrappleFreeAlternatives()
+    {
+        WorldPoint conchBottom = new WorldPoint(3180, 2431, 0);
+        WorldPoint conchTop = new WorldPoint(3180, 2435, 0);
+
+        RoutePathfinderConfig defaultCfg = new RoutePathfinderConfig() {};
+        RoutePathfinderConfig noShortcutsCfg = new RoutePathfinderConfig()
+        {
+            @Override
+            public boolean useAgilityShortcuts()
+            {
+                return false;
+            }
+        };
+
+        // 49 Agility cannot use the 50 Agility Great Conch cliff.
+        AccountTransportSnapshot agi49 = snapshotWithAgility(49, Collections.emptyMap(), Collections.emptyMap());
+        RouteTransportEvaluator.EvaluatedGraph g49 = RouteTransportEvaluator.evaluate(staticData, agi49, defaultCfg);
+        assertNull("Great Conch 50 Agi cliff must be rejected at 49 Agility",
+                findOriginTransport(g49, conchBottom, conchTop, 57928));
+
+        // 50 Agility admits Great Conch cliff as SHORTCUT with formatted label.
+        AccountTransportSnapshot agi50 = snapshotWithAgility(50, Collections.emptyMap(), Collections.emptyMap());
+        RouteTransportEvaluator.EvaluatedGraph g50 = RouteTransportEvaluator.evaluate(staticData, agi50, defaultCfg);
+        Transport conchClimb = findOriginTransport(g50, conchBottom, conchTop, 57928);
+        assertNotNull("Great Conch 50 Agi cliff must be admitted at 50 Agility", conchClimb);
+        assertEquals(RouteTeleportSource.SHORTCUT, g50.getTransportSources().get(conchClimb));
+        assertEquals("Climb Rocks (50 Agi)", ActiveRoute.formatStepLabel(conchClimb));
+
+        // Disabled toggle rejects even when Agility level is sufficient.
+        RouteTransportEvaluator.EvaluatedGraph gOff = RouteTransportEvaluator.evaluate(staticData, agi50, noShortcutsCfg);
+        assertNull("Disabling agility shortcuts must reject Great Conch cliff",
+                findOriginTransport(gOff, conchBottom, conchTop, 57928));
+
+        // Varbit / diary-gated shortcuts.
+        AccountTransportSnapshot noVarbits = snapshotWithAgility(99, Collections.emptyMap(), Collections.emptyMap());
+        RouteTransportEvaluator.EvaluatedGraph gNoVb = RouteTransportEvaluator.evaluate(staticData, noVarbits, defaultCfg);
+        assertNull("Goblin Village wall requires Falador Easy (4462=1)",
+                findOriginTransport(gNoVb, new WorldPoint(2926, 3522, 0), new WorldPoint(2928, 3520, 0), 16468));
+        assertNull("Heroes' Guild crevice requires Falador Hard (4464=1)",
+                findOriginTransport(gNoVb, new WorldPoint(2899, 9902, 0), new WorldPoint(2915, 9894, 0), 9739));
+        assertNull("Fenkenstrain bridge requires both built bridges (4441=2;5023=2)",
+                findOriginTransport(gNoVb, new WorldPoint(3504, 3559, 0), new WorldPoint(3504, 3562, 0), 57717));
+        assertNull("Wyrmscraig cliff requires varbit 15720=1",
+                findOriginTransport(gNoVb, new WorldPoint(2550, 2209, 0), new WorldPoint(2554, 2209, 0), 62266));
+
+        Map<Integer, Integer> varbits = new HashMap<>();
+        varbits.put(4462, 1);
+        varbits.put(4464, 1);
+        varbits.put(4441, 2);
+        varbits.put(5023, 2);
+        varbits.put(15720, 1);
+        AccountTransportSnapshot withVarbits = snapshotWithAgility(99, varbits, Collections.emptyMap());
+        RouteTransportEvaluator.EvaluatedGraph gVb = RouteTransportEvaluator.evaluate(staticData, withVarbits, defaultCfg);
+        assertNotNull(findOriginTransport(gVb, new WorldPoint(2926, 3522, 0), new WorldPoint(2928, 3520, 0), 16468));
+        assertNotNull(findOriginTransport(gVb, new WorldPoint(2899, 9902, 0), new WorldPoint(2915, 9894, 0), 9739));
+        assertNotNull(findOriginTransport(gVb, new WorldPoint(3504, 3559, 0), new WorldPoint(3504, 3562, 0), 57717));
+        assertNotNull(findOriginTransport(gVb, new WorldPoint(2550, 2209, 0), new WorldPoint(2554, 2209, 0), 62266));
+
+        // Quest-gated shortcuts.
+        assertNull("Stalker Den cave requires Shadows of Custodia",
+                findOriginTransport(gNoVb, new WorldPoint(1324, 3363, 0), new WorldPoint(1324, 9768, 0), 57279));
+        assertNull("Darkmeyer wall rocks require Sins of the Father",
+                findOriginTransport(gNoVb, new WorldPoint(3565, 3379, 0), new WorldPoint(3562, 3379, 0), 57666));
+        assertNull("Mos Le'Harmless stepping stone requires Cabin Fever",
+                findOriginTransport(gNoVb, new WorldPoint(3810, 3048, 0), new WorldPoint(3811, 3056, 0), 62410));
+        assertNull("Kharazi Jungle vine requires Legends' Quest IN_PROGRESS",
+                findOriginTransport(gNoVb, new WorldPoint(2899, 2937, 0), new WorldPoint(2899, 2942, 0), 26877));
+
+        Map<Quest, QuestState> quests = new EnumMap<>(Quest.class);
+        quests.put(Quest.SHADOWS_OF_CUSTODIA, QuestState.FINISHED);
+        quests.put(Quest.SINS_OF_THE_FATHER, QuestState.FINISHED);
+        quests.put(Quest.CABIN_FEVER, QuestState.FINISHED);
+        quests.put(Quest.LEGENDS_QUEST, QuestState.IN_PROGRESS);
+        AccountTransportSnapshot withQuests = snapshotWithAgility(99, Collections.emptyMap(), quests);
+        RouteTransportEvaluator.EvaluatedGraph gQ = RouteTransportEvaluator.evaluate(staticData, withQuests, defaultCfg);
+        assertNotNull(findOriginTransport(gQ, new WorldPoint(1324, 3363, 0), new WorldPoint(1324, 9768, 0), 57279));
+        assertNotNull(findOriginTransport(gQ, new WorldPoint(3565, 3379, 0), new WorldPoint(3562, 3379, 0), 57666));
+        assertNotNull(findOriginTransport(gQ, new WorldPoint(3810, 3048, 0), new WorldPoint(3811, 3056, 0), 62410));
+        assertNotNull(findOriginTransport(gQ, new WorldPoint(2899, 2937, 0), new WorldPoint(2899, 2942, 0), 26877));
+
+        // Grapple-free alternatives must be admitted and NOT blocked by disabled GRAPPLE_SHORTCUT rows
+        // sharing the same (origin, destination) pair.
+        assertFalse("Grapple shortcuts default off", defaultCfg.useGrappleShortcuts());
+        Object[][] grappleFreePairs = {
+                {new WorldPoint(2866, 3428, 0), new WorldPoint(2869, 3428, 0), 62423}, // Catherby 68 rocks
+                {new WorldPoint(2556, 3072, 0), new WorldPoint(2556, 3073, 1), 62417}, // Yanille 69 wall
+                {new WorldPoint(2841, 3427, 0), new WorldPoint(2841, 3433, 0), 62421}, // Catherby 72 swim
+                {new WorldPoint(2874, 3136, 0), new WorldPoint(2874, 3142, 0), 62420}, // Karamja 78 swim
+        };
+        for (Object[] pair : grappleFreePairs)
+        {
+            WorldPoint origin = (WorldPoint) pair[0];
+            WorldPoint dest = (WorldPoint) pair[1];
+            int objId = (Integer) pair[2];
+            Transport t = findOriginTransport(gNoVb, origin, dest, objId);
+            assertNotNull("Grapple-free shortcut " + objId + " should be admitted", t);
+            assertEquals(RouteTeleportSource.SHORTCUT, gNoVb.getTransportSources().get(t));
+            assertFalse("Disabled grapple shortcut must not block walking edge when grapple-free alternative is admitted for " + objId,
+                    gNoVb.getEngineConfig().isBlockedTransportEdge(
+                            WorldPointUtil.packWorldPoint(origin), WorldPointUtil.packWorldPoint(dest)));
+        }
+    }
+
+    private static AccountTransportSnapshot snapshotWithAgility(
+            int agilityLevel,
+            Map<Integer, Integer> varbits,
+            Map<Quest, QuestState> quests)
+    {
+        int[] effective = new int[Transport.REQUIREMENT_LEVEL_COUNT];
+        effective[Skill.AGILITY.ordinal()] = agilityLevel;
+        int[] real = new int[Skill.values().length];
+        real[Skill.AGILITY.ordinal()] = agilityLevel;
+        return AccountTransportSnapshot.builder()
+                .membersWorld(true)
+                .effectiveLevels(effective)
+                .realSkillLevels(real)
+                .varbits(varbits)
+                .questStates(quests)
+                .build();
+    }
+
+    private static Transport findOriginTransport(
+            RouteTransportEvaluator.EvaluatedGraph graph,
+            WorldPoint origin,
+            WorldPoint destination,
+            int objectId)
+    {
+        Set<Transport> atOrigin = graph.getEngineConfig().getTransports().get(origin);
+        if (atOrigin == null)
+        {
+            return null;
+        }
+        for (Transport t : atOrigin)
+        {
+            if (t.getObjectId() == objectId && destination.equals(t.getDestination()))
+            {
+                return t;
+            }
+        }
+        return null;
     }
 
     private static Transport findOriginlessTeleport(RouteTransportEvaluator.EvaluatedGraph graph, String displayInfo)

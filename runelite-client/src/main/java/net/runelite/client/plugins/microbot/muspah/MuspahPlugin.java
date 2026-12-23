@@ -74,7 +74,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Phantom Muspah Helper",
+        name = "Phantom Muspah Helper",
         description = "Zulrah-style interactive overlay helper for Phantom Muspah (prayer helper, prayer tab marker, carapace form HUD, Bowfa/Sapphire bolt tags, melee kiting border, shockwave safe tiles, and hazard highlights)",
         tags = {"user", "helper", "muspah", "phantom", "boss", "pvm", "overlay", "zulrah", "microbot"},
         enabledByDefault = false

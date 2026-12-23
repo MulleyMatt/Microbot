@@ -91,7 +91,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Leviathan Helper",
+        name = "Leviathan Helper",
         description = "Interactive Desert Treasure II, Post-Quest & Awakened Leviathan helper: orb prayer queue & auto-flicking, melee bite ring, boulder & Smoke Blast hiding tiles, stunned backside zone, Abyssal Pathfinder aura, Awakened Tornado, opt-in offensive prayer & Shift-Walk swap, and 1-click Bank & GE filters",
         tags = {"user", "helper", "leviathan", "dt2", "desert treasure", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false

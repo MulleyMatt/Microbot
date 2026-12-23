@@ -80,7 +80,7 @@ import java.util.Map;
 import java.util.Set;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "WGS Boss Helper",
+        name = "WGS Boss Helper",
         description = "Interactive helper for all 3 While Guthix Sleeps boss fights: Surok Magis (Weaken/Bind/Telegrab+Alch/Elemental Surges & Teleorb), Balance Elemental (head colour auto-prayer, 4-attack counter & tribrid prayer reader), and Tormented Demons (auto-prayer, fire bomb dodge & shield drop window)",
         tags = {"user", "helper", "wgs", "while guthix sleeps", "surok", "balance elemental", "tormented demon", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false

@@ -73,7 +73,7 @@ import java.util.Set;
 import java.util.Stack;
 
 @PluginDescriptor(
-	name = PluginDescriptor.Default + "MTA Lumbridge Diary Helper",
+	name = "MTA Lumbridge Diary Helper",
 	description = "Step-by-step zero-automation helper for Mage Training Arena (Bones to Peaches) and Lumbridge & Draynor Hard Diary",
 	tags = {"user", "mta", "magic", "training", "arena", "bones", "peaches", "lumbridge", "diary", "helper", "microbot"},
 	enabledByDefault = false

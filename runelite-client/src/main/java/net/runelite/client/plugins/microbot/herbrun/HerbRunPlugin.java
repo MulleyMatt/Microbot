@@ -44,7 +44,7 @@ import java.util.Optional;
 import java.util.Set;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Herb Run Helper",
+        name = "Herb Run Helper",
         description = "Herb Run Helper with dual strategies (Pure Ranarr & Pro Split), GE buyer helper, and optimal route guidance",
         tags = {"farming", "herb", "run", "helper", "microbot"},
         enabledByDefault = false

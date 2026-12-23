@@ -83,7 +83,7 @@ import java.util.Map;
 import java.util.Set;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Spindel Helper",
+        name = "Spindel Helper",
         description = "Wilderness Spindel fight helper: 8-Ranged / 8-Magic auto-prayer rotation, expanding Web hazard & safe tiles, Spiderling highlights, anti-PK instant Royal Seed Pod teleport, and Bank/GE supply filters",
         tags = {"user", "helper", "spindel", "venenatis", "wilderness", "boss", "pvm", "antipk", "overlay", "microbot"},
         enabledByDefault = false

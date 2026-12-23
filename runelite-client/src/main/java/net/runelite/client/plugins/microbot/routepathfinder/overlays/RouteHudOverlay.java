@@ -166,6 +166,7 @@ public class RouteHudOverlay extends OverlayPanel
             case CARRIED:
             case SPELLBOOK:
             case POH:
+            case SHORTCUT:
                 return COLOR_READY;
             case BANK:
             case OTHER_SPELLBOOK:

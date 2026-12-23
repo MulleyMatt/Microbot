@@ -92,7 +92,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Ardy Knight Helper",
+        name = "Ardy Knight Helper",
         description = "Hover-activated Ardy Knight pickpocketing helper with auto Shadow Veil, randomized Coin pouch opening, auto-eat, auto Dodgy necklace equip, and Bank/GE supply filters",
         tags = {"user", "thieving", "ardy", "knight", "pickpocket", "helper", "microbot"},
         enabledByDefault = false

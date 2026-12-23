@@ -1,6 +1,7 @@
 package net.runelite.client.plugins.microbot.routepathfinder;
 
 import lombok.Getter;
+import net.runelite.api.Skill;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.microbot.shortestpath.Transport;
 import net.runelite.client.plugins.microbot.shortestpath.TransportType;
@@ -261,23 +262,38 @@ public final class ActiveRoute
         }
         String action = transport.getAction() == null ? "" : transport.getAction().trim();
         String name = transport.getName() == null ? "" : transport.getName().trim();
+        String baseLabel;
         if (!action.isEmpty() && !name.isEmpty())
         {
-            return action + " " + name;
+            baseLabel = action + " " + name;
         }
-        if (!action.isEmpty())
+        else if (!action.isEmpty())
         {
-            return action;
+            baseLabel = action;
         }
-        if (!name.isEmpty())
+        else if (!name.isEmpty())
         {
-            return name;
+            baseLabel = name;
         }
-        if (type == null)
+        else if (type == null)
         {
-            return "Transport";
+            baseLabel = "Transport";
         }
-        String lower = type.name().toLowerCase(Locale.ROOT).replace('_', ' ');
-        return Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
+        else
+        {
+            String lower = type.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+            baseLabel = Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
+        }
+
+        if (type == TransportType.AGILITY_SHORTCUT || type == TransportType.GRAPPLE_SHORTCUT)
+        {
+            int[] levels = transport.getSkillLevels();
+            int agiIdx = Skill.AGILITY.ordinal();
+            if (levels != null && agiIdx < levels.length && levels[agiIdx] > 1)
+            {
+                return baseLabel + " (" + levels[agiIdx] + " Agi)";
+            }
+        }
+        return baseLabel;
     }
 }

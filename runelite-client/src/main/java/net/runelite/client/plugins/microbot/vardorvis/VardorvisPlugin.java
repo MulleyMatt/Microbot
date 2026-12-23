@@ -105,7 +105,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Vardorvis Helper",
+        name = "Vardorvis Helper",
         description = "Interactive Desert Treasure II & Post-Quest Vardorvis helper: Swinging Axe true tiles & projected paths, Darting Spikes & dynamic safe dodge tiles, Head Gaze prayer flicks, Strangle blood spore QTE highlights, opt-in full-fight automation, auto-prayer, auto-drink prayer potions, auto-eat food, auto-thralls, and 1-click Bank & GE filters",
         tags = {"user", "helper", "vardorvis", "dt2", "desert treasure", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false

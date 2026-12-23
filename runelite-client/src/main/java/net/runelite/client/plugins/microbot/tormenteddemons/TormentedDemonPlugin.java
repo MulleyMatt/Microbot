@@ -106,7 +106,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Tormented Demons Helper",
+        name = "Tormented Demons Helper",
         description = "Interactive money-making PvM helper for Tormented Demons (auto-prayer + offensive prayer, auto gear switching, auto-thralls, shift-click walk-through, punish/spec/switch gear highlights, fire bomb dodge solver, profit tracker, and 1-click Bank & GE filters)",
         tags = {"user", "helper", "tormented", "demons", "td", "synapse", "burning claws", "pvm", "slayer", "overlay", "microbot"},
         enabledByDefault = false

@@ -42,7 +42,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Wildy Slayer Helper",
+        name = "Wildy Slayer Helper",
         description = "Wilderness Slayer helper: automatic Royal Seed Pod teleport at or below level 30 Wilderness when an attackable player is nearby, with PKer highlights and alerts",
         tags = {"user", "helper", "wilderness", "slayer", "wildyslayer", "antipk", "seedpod", "pvm", "overlay", "microbot"},
         enabledByDefault = false

@@ -49,7 +49,7 @@ import java.time.Instant;
 import java.util.Set;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Barbarian Fishing Helper",
+        name = "Barbarian Fishing Helper",
         description = "Interactive Barbarian fishing helper with spot marking, left-click Drop swap, AFK red screen flash, and inventory full blue screen flash",
         tags = {"user", "fishing", "barbarian", "helper", "afk", "flash", "drop", "microbot"},
         enabledByDefault = false

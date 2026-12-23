@@ -1,9 +1,13 @@
 package net.runelite.client.plugins.microbot.routepathfinder;
 
+import net.runelite.api.Quest;
+import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.plugins.microbot.routepathfinder.ActiveRoute.RouteStep;
 import net.runelite.client.plugins.microbot.shortestpath.Transport;
+import net.runelite.client.plugins.microbot.shortestpath.TransportType;
 import net.runelite.client.plugins.microbot.shortestpath.pathfinder.CollisionMap;
 import net.runelite.client.plugins.microbot.shortestpath.pathfinder.PathTerminationReason;
 import net.runelite.client.plugins.microbot.shortestpath.pathfinder.Pathfinder;
@@ -12,6 +16,7 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -131,5 +136,75 @@ public class RoutePathfindingIntegrationTest
         assertFalse(route.isOffRoute(new WorldPoint(3205, 3200, 0), 12));
         assertTrue(route.isOffRoute(new WorldPoint(3300, 3300, 0), 12));
         assertTrue(route.isOffRoute(new WorldPoint(3200, 3200, 1), 12));
+    }
+
+    @Test
+    public void testGreatConchUsesTownAgilityShortcutInsteadOfTeleportDetour()
+    {
+        WorldPoint town = new WorldPoint(3178, 2429, 0);
+        WorldPoint plateau = new WorldPoint(3195, 2447, 0);
+
+        Map<Quest, QuestState> quests = new EnumMap<>(Quest.class);
+        quests.put(Quest.FAIRYTALE_II__CURE_A_QUEEN, QuestState.IN_PROGRESS);
+        quests.put(Quest.LOST_CITY, QuestState.FINISHED);
+        quests.put(Quest.TROUBLED_TORTUGANS, QuestState.FINISHED);
+
+        int[] levels50 = new int[Transport.REQUIREMENT_LEVEL_COUNT];
+        levels50[Skill.AGILITY.ordinal()] = 50;
+        int[] real50 = new int[Skill.values().length];
+        real50[Skill.AGILITY.ordinal()] = 50;
+
+        AccountTransportSnapshot snap50 = AccountTransportSnapshot.builder()
+                .membersWorld(true)
+                .effectiveLevels(levels50)
+                .realSkillLevels(real50)
+                .questStates(quests)
+                .varbits(Map.of(VarbitID.LUMBRIDGE_DIARY_ELITE_COMPLETE, 1))
+                .bankMirrorAvailable(true)
+                .bankItems(Map.of(11866, 1)) // Slayer ring (8) in bank
+                .build();
+
+        RoutePathfinderConfig cfg = new RoutePathfinderConfig() {};
+        RouteTransportEvaluator.EvaluatedGraph g50 = RouteTransportEvaluator.evaluate(staticData, snap50, cfg);
+        Pathfinder pf50 = new Pathfinder(g50.getEngineConfig(), town, Set.of(plateau));
+        pf50.run();
+
+        assertEquals(PathTerminationReason.TARGET_REACHED, pf50.getTerminationReason());
+        List<RouteStep> steps50 = ActiveRoute.extractSteps(pf50.getPathEdges(), g50.getTransportSources());
+        assertTrue("Route should use the Great Conch 50 Agility cliff shortcut, got: " + steps50.stream()
+                        .map(RouteStep::getLabel).collect(java.util.stream.Collectors.toList()),
+                steps50.stream().anyMatch(s -> s.getType() == TransportType.AGILITY_SHORTCUT
+                        && s.getSource() == RouteTeleportSource.SHORTCUT
+                        && "Climb Rocks (50 Agi)".equals(s.getLabel())));
+        assertFalse("Route must not detour via Slayer ring: Fremennik",
+                steps50.stream().anyMatch(s -> s.getLabel().contains("Slayer ring: Fremennik")));
+        assertFalse("Route must not detour via fairy ring CJQ",
+                steps50.stream().anyMatch(s -> s.getLabel().contains("CJQ")));
+        assertTrue("Shortcut route should be under 40 tiles, got " + pf50.getPath().size(),
+                pf50.getPath().size() < 40);
+
+        // At 49 Agility the 50 Agility cliff shortcut must NOT be used.
+        int[] levels49 = new int[Transport.REQUIREMENT_LEVEL_COUNT];
+        levels49[Skill.AGILITY.ordinal()] = 49;
+        int[] real49 = new int[Skill.values().length];
+        real49[Skill.AGILITY.ordinal()] = 49;
+
+        AccountTransportSnapshot snap49 = AccountTransportSnapshot.builder()
+                .membersWorld(true)
+                .effectiveLevels(levels49)
+                .realSkillLevels(real49)
+                .questStates(quests)
+                .varbits(Map.of(VarbitID.LUMBRIDGE_DIARY_ELITE_COMPLETE, 1))
+                .bankMirrorAvailable(true)
+                .bankItems(Map.of(11866, 1))
+                .build();
+
+        RouteTransportEvaluator.EvaluatedGraph g49 = RouteTransportEvaluator.evaluate(staticData, snap49, cfg);
+        Pathfinder pf49 = new Pathfinder(g49.getEngineConfig(), town, Set.of(plateau));
+        pf49.run();
+
+        List<RouteStep> steps49 = ActiveRoute.extractSteps(pf49.getPathEdges(), g49.getTransportSources());
+        assertFalse("49 Agility route must not use Climb Rocks (50 Agi)",
+                steps49.stream().anyMatch(s -> "Climb Rocks (50 Agi)".equals(s.getLabel())));
     }
 }

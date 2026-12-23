@@ -96,7 +96,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Blood Moon Rises Helper",
+        name = "Blood Moon Rises Helper",
         description = "Interactive combat and hazard helper for all 11 encounters in The Blood Moon Rises: Lowerniel Drakan (all 4 fights), Wyrd, Another Night at the Theatre, Sotfa Forest, Drakan's Siege, Castle Drakan, Daeyalt Refinery, and early quest fights with opt-in auto-prayers",
         tags = {"user", "helper", "blood moon rises", "myq6", "drakan", "lowerniel", "wyrd", "vampyrium", "myreque", "quest", "boss", "pvm", "overlay", "microbot"},
         enabledByDefault = false

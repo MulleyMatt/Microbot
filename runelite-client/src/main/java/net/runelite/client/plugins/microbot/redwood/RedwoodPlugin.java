@@ -45,7 +45,7 @@ import java.time.Instant;
 import java.util.Set;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Redwood Woodcutting Helper",
+        name = "Redwood Woodcutting Helper",
         description = "Interactive Redwood woodcutting helper with tree spot marking, AFK red screen flash, and inventory full blue screen flash",
         tags = {"woodcutting", "redwood", "helper", "afk", "flash", "microbot"},
         enabledByDefault = false

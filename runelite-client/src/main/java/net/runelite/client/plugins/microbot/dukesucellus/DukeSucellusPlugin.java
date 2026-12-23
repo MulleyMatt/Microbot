@@ -110,7 +110,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Default + "Duke Sucellus Helper",
+        name = "Duke Sucellus Helper",
         description = "Interactive Desert Treasure II, Post-Quest & Awakened Duke Sucellus helper: guided poison prep, Extremity & Ice Fall avoidance, 3x3 gas vent & Freezing Gaze alerts, pillar flinch safe tiles, Awakened Bile & Orb of Darkness tracking, opt-in auto-prayer, auto-thralls & Shift-Walk swap, and 1-click Bank & GE filters",
         tags = {"user", "helper", "duke", "duke sucellus", "sucellus", "dt2", "desert treasure", "boss", "pvm", "quest", "overlay", "microbot"},
         enabledByDefault = false

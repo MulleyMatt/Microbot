@@ -23,7 +23,7 @@ import net.runelite.client.plugins.microbot.GameChatAppender;
 import net.runelite.client.ui.overlay.OverlayManager;
 
 @PluginDescriptor(
-        name = PluginDescriptor.Mocrosoft + "Cache Warning Filter",
+        name = "Cache Warning Filter",
         description = "Hides 'Mismatch in overlaid cache archive hash' warnings from the chat",
         tags = {"cache", "filter", "chat", "microbot", "warning", "helper"},
         enabledByDefault = true,
