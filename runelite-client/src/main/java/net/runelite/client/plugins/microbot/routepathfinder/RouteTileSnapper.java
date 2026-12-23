@@ -70,6 +70,45 @@ public final class RouteTileSnapper
         return best;
     }
 
+    /**
+     * Snaps {@code target} on its own plane first, falling back to searching the remaining planes
+     * (3, 2, 1, 0) when {@code target}'s plane has no walkable tile within {@code maxRadius}
+     * (e.g. dungeon floor data exported with plane 0 for a plane-3 basement).
+     */
+    public static WorldPoint snapToWalkableAnyPlane(CollisionMap map, WorldPoint target, int maxRadius)
+    {
+        WorldPoint samePlane = snapToWalkable(map, target, maxRadius);
+        if (samePlane != null || target == null || map == null || !map.hasRegion(target.getX(), target.getY()))
+        {
+            return samePlane;
+        }
+        WorldPoint best = null;
+        int bestDist = Integer.MAX_VALUE;
+        for (int p = 3; p >= 0; p--)
+        {
+            if (p == target.getPlane())
+            {
+                continue;
+            }
+            WorldPoint candidate = snapToWalkable(map, new WorldPoint(target.getX(), target.getY(), p), maxRadius);
+            if (candidate == null)
+            {
+                continue;
+            }
+            int dist = candidate.distanceTo2D(target);
+            if (dist == 0)
+            {
+                return candidate;
+            }
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
     private static boolean hasOpenCardinalStep(CollisionMap map, int x, int y, int z)
     {
         return map.n(x, y, z) || map.s(x, y, z) || map.e(x, y, z) || map.w(x, y, z);

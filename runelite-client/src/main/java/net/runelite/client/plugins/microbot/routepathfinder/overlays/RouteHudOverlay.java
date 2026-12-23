@@ -61,6 +61,14 @@ public class RouteHudOverlay extends OverlayPanel
                 .color(config.colourPath())
                 .build());
 
+        if (route.getDestinationLabel() != null && !route.getDestinationLabel().isEmpty())
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left(route.getDestinationLabel())
+                    .leftColor(Color.WHITE)
+                    .build());
+        }
+
         if (route.isCalculating())
         {
             panelComponent.getChildren().add(LineComponent.builder()
@@ -79,7 +87,8 @@ public class RouteHudOverlay extends OverlayPanel
         }
         else
         {
-            int remaining = route.remainingTilesFrom(plugin.getProgressIndex());
+            int progress = plugin.getProgressIndex();
+            int remaining = route.remainingTilesFrom(progress);
             panelComponent.getChildren().add(LineComponent.builder()
                     .left("Remaining:")
                     .right(remaining + " tiles")
@@ -92,7 +101,7 @@ public class RouteHudOverlay extends OverlayPanel
                     .rightColor(COLOR_MUTED)
                     .build());
 
-            List<RouteStep> upcoming = route.upcomingSteps(plugin.getProgressIndex(), 4);
+            List<RouteStep> upcoming = route.upcomingSteps(progress, 4);
             if (!upcoming.isEmpty())
             {
                 panelComponent.getChildren().add(LineComponent.builder()
@@ -101,10 +110,12 @@ public class RouteHudOverlay extends OverlayPanel
                         .build());
                 for (RouteStep step : upcoming)
                 {
+                    RouteTeleportSource source = step.getSource();
+                    String sourceLabel = source == null ? "Network" : source.getLabel();
                     panelComponent.getChildren().add(LineComponent.builder()
                             .left(step.getLabel())
-                            .right("[" + step.getSource().getLabel() + "]")
-                            .rightColor(colorForSource(step.getSource()))
+                            .right("[" + sourceLabel + "]")
+                            .rightColor(colorForSource(source))
                             .build());
                 }
             }
@@ -130,7 +141,7 @@ public class RouteHudOverlay extends OverlayPanel
 
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Cancel:")
-                .right(config.cancelRouteHotkey().toString())
+                .right(config.cancelRouteHotkey() == null ? "Unset" : config.cancelRouteHotkey().toString())
                 .rightColor(COLOR_MUTED)
                 .build());
 

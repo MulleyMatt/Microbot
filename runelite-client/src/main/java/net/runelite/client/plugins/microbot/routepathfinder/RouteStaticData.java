@@ -147,6 +147,11 @@ public final class RouteStaticData
         this.referencedVarplayerIds = varplayers.stream().mapToInt(Integer::intValue).sorted().toArray();
     }
 
+    public static RouteStaticData getIfLoaded()
+    {
+        return instance;
+    }
+
     public static RouteStaticData getInstance()
     {
         RouteStaticData local = instance;

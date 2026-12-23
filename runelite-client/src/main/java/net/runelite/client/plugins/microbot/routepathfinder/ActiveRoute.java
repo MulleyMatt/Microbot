@@ -61,6 +61,7 @@ public final class ActiveRoute
     private final RouteTeleportMode mode;
     private final boolean bankMirrorAvailable;
     private final long calculationMillis;
+    private final String destinationLabel;
 
     public ActiveRoute(
             WorldPoint start,
@@ -74,6 +75,24 @@ public final class ActiveRoute
             RouteTeleportMode mode,
             boolean bankMirrorAvailable,
             long calculationMillis)
+    {
+        this(start, target, startOverridden, path, edges, steps, terminationReason,
+                calculating, mode, bankMirrorAvailable, calculationMillis, null);
+    }
+
+    public ActiveRoute(
+            WorldPoint start,
+            WorldPoint target,
+            boolean startOverridden,
+            List<WorldPoint> path,
+            List<PathEdge> edges,
+            List<RouteStep> steps,
+            PathTerminationReason terminationReason,
+            boolean calculating,
+            RouteTeleportMode mode,
+            boolean bankMirrorAvailable,
+            long calculationMillis,
+            String destinationLabel)
     {
         this.start = start;
         this.target = target;
@@ -97,6 +116,7 @@ public final class ActiveRoute
         this.mode = mode;
         this.bankMirrorAvailable = bankMirrorAvailable;
         this.calculationMillis = calculationMillis;
+        this.destinationLabel = destinationLabel;
     }
 
     public static ActiveRoute calculating(
@@ -105,6 +125,17 @@ public final class ActiveRoute
             boolean startOverridden,
             RouteTeleportMode mode,
             boolean bankMirrorAvailable)
+    {
+        return calculating(start, target, startOverridden, mode, bankMirrorAvailable, null);
+    }
+
+    public static ActiveRoute calculating(
+            WorldPoint start,
+            WorldPoint target,
+            boolean startOverridden,
+            RouteTeleportMode mode,
+            boolean bankMirrorAvailable,
+            String destinationLabel)
     {
         return new ActiveRoute(
                 start,
@@ -117,7 +148,8 @@ public final class ActiveRoute
                 true,
                 mode,
                 bankMirrorAvailable,
-                0L);
+                0L,
+                destinationLabel);
     }
 
     public boolean isPartial()

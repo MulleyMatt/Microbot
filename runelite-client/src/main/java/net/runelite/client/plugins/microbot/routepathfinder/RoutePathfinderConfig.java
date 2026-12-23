@@ -15,7 +15,8 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 
 @ConfigGroup(RoutePathfinderPlugin.CONFIG_GROUP)
-@ConfigInformation("Right-click the World Map and choose 'Draw Path' (or Shift + right-click a scene tile). "
+@ConfigInformation("Right-click the World Map and choose 'Draw Path', Shift + right-click a scene tile, "
+        + "or right-click your Slayer helmet to route to your current Slayer task. "
         + "Press Cancel Route (default: Ctrl + X) at any time to clear the route. Draw-only: never moves your character.")
 public interface RoutePathfinderConfig extends Config
 {
@@ -187,10 +188,22 @@ public interface RoutePathfinderConfig extends Config
     }
 
     @ConfigItem(
+            keyName = "enableSlayerHelmMenu",
+            name = "Slayer helm task route",
+            description = "Add a right-click 'Draw Path' option (and location submenu) on Slayer helmets to navigate to your current Slayer task.",
+            position = 12,
+            section = sectionRouting
+    )
+    default boolean enableSlayerHelmMenu()
+    {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = "autoRecalculate",
             name = "Auto-recalculate off-route",
             description = "Automatically re-compute the route if you move or teleport far away from the drawn path.",
-            position = 12,
+            position = 13,
             section = sectionRouting
     )
     default boolean autoRecalculate()
@@ -203,7 +216,7 @@ public interface RoutePathfinderConfig extends Config
             keyName = "recalculateDistance",
             name = "Recalculate distance",
             description = "Distance in tiles from the drawn path before auto-recalculation triggers.",
-            position = 13,
+            position = 14,
             section = sectionRouting
     )
     default int recalculateDistance()
@@ -215,7 +228,7 @@ public interface RoutePathfinderConfig extends Config
             keyName = "autoClearOnArrival",
             name = "Auto-clear on arrival",
             description = "Clear the route and marker when you arrive near the destination tile.",
-            position = 14,
+            position = 15,
             section = sectionRouting
     )
     default boolean autoClearOnArrival()
@@ -228,7 +241,7 @@ public interface RoutePathfinderConfig extends Config
             keyName = "finishDistance",
             name = "Arrival distance",
             description = "Tile distance from the destination at which auto-clear triggers.",
-            position = 15,
+            position = 16,
             section = sectionRouting
     )
     default int finishDistance()

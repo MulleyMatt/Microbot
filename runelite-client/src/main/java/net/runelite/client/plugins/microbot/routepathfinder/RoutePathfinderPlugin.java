@@ -8,6 +8,7 @@ import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.KeyCode;
+import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.Player;
@@ -71,6 +72,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -90,10 +92,12 @@ public class RoutePathfinderPlugin extends Plugin
     public static final String CONFIG_GROUP = "routepathfinder";
 
     private static final String OPTION_DRAW = "Draw";
+    private static final String OPTION_DRAW_PATH = "Draw Path";
     private static final String OPTION_CLEAR = "Clear";
     private static final String OPTION_SET_START = "Set Start";
-    private static final String TARGET_PATH = ColorUtil.wrapWithColorTag("Path", new Color(0, 210, 255));
-    private static final String TARGET_DRAWN_PATH = ColorUtil.wrapWithColorTag("Drawn Path", new Color(0, 210, 255));
+    private static final Color TARGET_COLOR = new Color(0, 210, 255);
+    private static final String TARGET_PATH = ColorUtil.wrapWithColorTag("Path", TARGET_COLOR);
+    private static final String TARGET_DRAWN_PATH = ColorUtil.wrapWithColorTag("Drawn Path", TARGET_COLOR);
 
     private static final long RECALCULATE_COOLDOWN_MS = 2500L;
     private static final int CLICK_SNAP_NOTICE_TILES = 2;
@@ -101,6 +105,7 @@ public class RoutePathfinderPlugin extends Plugin
     private static final Set<String> VISUAL_ONLY_CONFIG_KEYS = Set.of(
             "cancelRouteHotkey",
             "enableSceneShiftClick",
+            "enableSlayerHelmMenu",
             "showRouteHud",
             "drawMap",
             "drawMinimap",
@@ -178,7 +183,7 @@ public class RoutePathfinderPlugin extends Plugin
     private final AtomicLong routeRevision = new AtomicLong();
     private final Object routeMutex = new Object();
 
-    private ExecutorService executor;
+    private volatile ExecutorService executor;
     private volatile Pathfinder activePathfinder;
     private volatile Future<?> activeFuture;
 
@@ -242,12 +247,9 @@ public class RoutePathfinderPlugin extends Plugin
         overlayManager.add(hudOverlay);
         keyManager.registerKeyListener(cancelRouteHotkeyListener);
 
-        // Warm static map/transport resources on background thread (never EDT or ClientThread).
-        ExecutorService exec = executor;
-        if (exec != null && !exec.isShutdown())
-        {
-            exec.submit(RouteStaticData::getInstance);
-        }
+        // Warm static map/transport and Slayer location resources on background thread (never EDT or ClientThread).
+        submitBackground(RouteStaticData::getInstance);
+        submitBackground(RouteSlayerCatalog::getInstance);
 
         // Defer client-thread work (startUp runs on Swing EDT).
         if (clientThread != null)
@@ -311,11 +313,11 @@ public class RoutePathfinderPlugin extends Plugin
         {
             return;
         }
-        ActiveRoute current = activeRoute;
-        if (current != null && current.getTarget() != null && clientThread != null)
+        if (activeRoute != null && activeRoute.getTarget() != null && clientThread != null)
         {
             clientThread.invokeLater(() -> {
-                if (activeRoute == null)
+                ActiveRoute current = activeRoute;
+                if (current == null || current.getTarget() == null)
                 {
                     return;
                 }
@@ -324,7 +326,7 @@ public class RoutePathfinderPlugin extends Plugin
                         : getCurrentPlayerLocation();
                 if (start != null)
                 {
-                    planRoute(start, current.getTarget(), current.isStartOverridden());
+                    planRoute(start, current.getTarget(), current.isStartOverridden(), current.getDestinationLabel());
                 }
             });
         }
@@ -367,7 +369,7 @@ public class RoutePathfinderPlugin extends Plugin
             if (now - lastRecalcAtMs >= RECALCULATE_COOLDOWN_MS)
             {
                 lastRecalcAtMs = now;
-                planRoute(playerLoc, route.getTarget(), false);
+                planRoute(playerLoc, route.getTarget(), false, route.getDestinationLabel());
             }
         }
     }
@@ -376,6 +378,191 @@ public class RoutePathfinderPlugin extends Plugin
     public void onMenuOpened(MenuOpened event)
     {
         lastMenuOpenedPoint = client.getMouseCanvasPosition();
+        maybeAddSlayerHelmMenu(event);
+    }
+
+    private void maybeAddSlayerHelmMenu(MenuOpened event)
+    {
+        if (config == null || !config.enableSlayerHelmMenu()
+                || client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return;
+        }
+        MenuEntry[] entries = event == null ? null : event.getMenuEntries();
+        if (entries == null || entries.length == 0)
+        {
+            return;
+        }
+
+        int examineIdx = -1;
+        int fallbackIdx = -1;
+        for (int idx = entries.length - 1; idx >= 0; idx--)
+        {
+            MenuEntry entry = entries[idx];
+            if (entry == null)
+            {
+                continue;
+            }
+            if (OPTION_DRAW_PATH.equals(entry.getOption()) && entry.getType() == MenuAction.RUNELITE)
+            {
+                return;
+            }
+            if (RouteSlayerTaskState.extractSlayerHelmItemId(entry) > 0)
+            {
+                if ("Examine".equals(entry.getOption()) && entry.getIdentifier() == 10)
+                {
+                    examineIdx = idx;
+                    break;
+                }
+                fallbackIdx = idx;
+            }
+        }
+        int insertIdx = examineIdx >= 0 ? examineIdx : fallbackIdx;
+        if (insertIdx < 0)
+        {
+            return;
+        }
+
+        RouteSlayerTaskState task = RouteSlayerTaskState.readCurrent(client);
+        if (task == null)
+        {
+            return;
+        }
+
+        String taskTarget = ColorUtil.wrapWithColorTag(task.getTaskName(), TARGET_COLOR);
+        RouteSlayerCatalog catalog = RouteSlayerCatalog.getIfLoaded();
+        if (catalog == null)
+        {
+            submitBackground(RouteSlayerCatalog::getInstance);
+            try
+            {
+                client.createMenuEntry(insertIdx)
+                        .setOption(OPTION_DRAW_PATH)
+                        .setTarget(taskTarget)
+                        .setType(MenuAction.RUNELITE)
+                        .onClick(e -> sendChatMessage("Loading Slayer task locations - please try again in a moment."));
+            }
+            catch (IllegalStateException ignored)
+            {
+                // Menu is full.
+            }
+            return;
+        }
+
+        List<RouteSlayerCatalog.SlayerSpawnLocation> locations = catalog.resolveLocations(task);
+        if (locations.isEmpty())
+        {
+            try
+            {
+                client.createMenuEntry(insertIdx)
+                        .setOption(OPTION_DRAW_PATH)
+                        .setTarget(taskTarget)
+                        .setType(MenuAction.RUNELITE)
+                        .onClick(e -> sendChatMessage("No known spawn locations found for " + task.getTaskName() + "."));
+            }
+            catch (IllegalStateException ignored)
+            {
+                // Menu is full.
+            }
+            return;
+        }
+
+        if (locations.size() == 1)
+        {
+            RouteSlayerCatalog.SlayerSpawnLocation single = locations.get(0);
+            String target = ColorUtil.wrapWithColorTag(
+                    task.getTaskName() + " (" + single.formatMenuLabel(task.isWildernessMaster()) + ")",
+                    TARGET_COLOR);
+            try
+            {
+                client.createMenuEntry(insertIdx)
+                        .setOption(OPTION_DRAW_PATH)
+                        .setTarget(target)
+                        .setType(MenuAction.RUNELITE)
+                        .onClick(e -> routeToSlayerLocation(task, single));
+            }
+            catch (IllegalStateException ignored)
+            {
+                // Menu is full.
+            }
+            return;
+        }
+
+        MenuEntry parent;
+        try
+        {
+            parent = client.createMenuEntry(insertIdx)
+                    .setOption(OPTION_DRAW_PATH)
+                    .setTarget(taskTarget)
+                    .setType(MenuAction.RUNELITE);
+        }
+        catch (IllegalStateException ignored)
+        {
+            return;
+        }
+        Menu submenu = parent.createSubMenu();
+        if (submenu == null)
+        {
+            return;
+        }
+        int added = 0;
+        for (RouteSlayerCatalog.SlayerSpawnLocation location : locations)
+        {
+            final RouteSlayerCatalog.SlayerSpawnLocation chosen = location;
+            try
+            {
+                submenu.createMenuEntry(0)
+                        .setOption(chosen.formatMenuLabel(task.isWildernessMaster()))
+                        .setType(MenuAction.RUNELITE)
+                        .onClick(e -> routeToSlayerLocation(task, chosen));
+                added++;
+            }
+            catch (IllegalStateException ignored)
+            {
+                break;
+            }
+        }
+        if (added == 0)
+        {
+            Menu rootMenu = client.getMenu();
+            if (rootMenu != null)
+            {
+                rootMenu.removeMenuEntry(parent);
+            }
+            else
+            {
+                parent.deleteSubMenu();
+            }
+        }
+    }
+
+    void routeToSlayerLocation(
+            RouteSlayerTaskState task,
+            RouteSlayerCatalog.SlayerSpawnLocation location)
+    {
+        if (task == null || location == null || location.getTargetPoint() == null)
+        {
+            return;
+        }
+        WorldPoint start = getCurrentPlayerLocation();
+        if (start == null)
+        {
+            return;
+        }
+        RouteStaticData staticData = RouteStaticData.getIfLoaded();
+        if (staticData == null)
+        {
+            submitBackground(RouteStaticData::getInstance);
+            sendChatMessage("Loading map data - please try again in a moment.");
+            return;
+        }
+        CollisionMap map = new CollisionMap(staticData.getMapData());
+        WorldPoint snapped = RouteTileSnapper.snapToWalkableAnyPlane(
+                map, location.getTargetPoint(), RouteTileSnapper.DEFAULT_MAX_RADIUS);
+        WorldPoint destination = snapped != null ? snapped : location.getTargetPoint();
+        String label = task.getTaskName() + ": " + location.getDisplayName();
+        planRoute(start, destination, false, label);
+        sendChatMessage("Routing to " + task.getTaskName() + " (" + location.getDisplayName() + ").");
     }
 
     @Subscribe
@@ -439,7 +626,7 @@ public class RoutePathfinderPlugin extends Plugin
                 WorldPoint start = resolveClickedWalkablePoint("Start");
                 if (start != null)
                 {
-                    planRoute(start, current.getTarget(), true);
+                    planRoute(start, current.getTarget(), true, current.getDestinationLabel());
                 }
             }
         }
@@ -469,6 +656,11 @@ public class RoutePathfinderPlugin extends Plugin
 
     void planRoute(WorldPoint start, WorldPoint target, boolean startOverridden)
     {
+        planRoute(start, target, startOverridden, null);
+    }
+
+    void planRoute(WorldPoint start, WorldPoint target, boolean startOverridden, String destinationLabel)
+    {
         if (start == null || target == null)
         {
             return;
@@ -490,13 +682,16 @@ public class RoutePathfinderPlugin extends Plugin
         progressIndex = 0;
         lastRecalcAtMs = System.currentTimeMillis();
         activeRoute = ActiveRoute.calculating(
-                effectiveStart, target, startOverridden, mode, snapshot.isBankMirrorAvailable());
-        setMarkerOnClientThread(target);
+                effectiveStart, target, startOverridden, mode, snapshot.isBankMirrorAvailable(), destinationLabel);
+        setMarkerOnClientThread(target, destinationLabel);
 
         final WorldPoint finalStart = effectiveStart;
-        ExecutorService exec;
         synchronized (routeMutex)
         {
+            if (routeRevision.get() != revision)
+            {
+                return;
+            }
             if (executor == null || executor.isShutdown())
             {
                 executor = Executors.newSingleThreadExecutor(
@@ -505,20 +700,33 @@ public class RoutePathfinderPlugin extends Plugin
                                 .setNameFormat("route-pathfinder-%d")
                                 .build());
             }
-            exec = executor;
+            try
+            {
+                activeFuture = executor.submit(() -> runSearch(
+                        revision, staticData, snapshot, finalStart, target, startOverridden, mode, destinationLabel));
+            }
+            catch (RejectedExecutionException ignored)
+            {
+                activeFuture = null;
+            }
         }
+    }
 
-        Future<?> submitted = exec.submit(() -> runSearch(
-                revision, staticData, snapshot, finalStart, target, startOverridden, mode));
+    private void submitBackground(Runnable task)
+    {
         synchronized (routeMutex)
         {
-            if (routeRevision.get() == revision)
+            if (executor == null || executor.isShutdown())
             {
-                activeFuture = submitted;
+                return;
             }
-            else
+            try
             {
-                submitted.cancel(true);
+                executor.submit(task);
+            }
+            catch (RejectedExecutionException ignored)
+            {
+                // Executor was shut down concurrently.
             }
         }
     }
@@ -530,7 +738,8 @@ public class RoutePathfinderPlugin extends Plugin
             WorldPoint start,
             WorldPoint target,
             boolean startOverridden,
-            RouteTeleportMode mode)
+            RouteTeleportMode mode,
+            String destinationLabel)
     {
         long t0 = System.currentTimeMillis();
         try
@@ -576,7 +785,8 @@ public class RoutePathfinderPlugin extends Plugin
                     false,
                     mode,
                     snapshot.isBankMirrorAvailable(),
-                    elapsed);
+                    elapsed,
+                    destinationLabel);
             log.debug("[RoutePathfinder] Calculated route in {}ms (tiles={}, steps={}, reason={})",
                     elapsed, path.size(), steps.size(), reason);
         }
@@ -596,7 +806,8 @@ public class RoutePathfinderPlugin extends Plugin
                         false,
                         mode,
                         snapshot.isBankMirrorAvailable(),
-                        System.currentTimeMillis() - t0);
+                        System.currentTimeMillis() - t0,
+                        destinationLabel);
             }
         }
         finally
@@ -721,7 +932,7 @@ public class RoutePathfinderPlugin extends Plugin
                 : local.getWorldLocation();
     }
 
-    private void setMarkerOnClientThread(WorldPoint target)
+    private void setMarkerOnClientThread(WorldPoint target, String destinationLabel)
     {
         removeMarkerOnClientThread();
         if (worldMapPointManager == null || target == null)
@@ -730,7 +941,9 @@ public class RoutePathfinderPlugin extends Plugin
         }
         WorldPoint mapPoint = WorldPointMapper.getMapWorldPointFromRealWorldPoint(target).getWorldPoint();
         WorldMapPoint marker = new WorldMapPoint(mapPoint, ROUTE_MARKER_IMAGE);
-        marker.setName("Route Target");
+        marker.setName(destinationLabel != null && !destinationLabel.isEmpty()
+                ? destinationLabel
+                : "Route Target");
         marker.setTarget(marker.getWorldPoint());
         marker.setJumpOnClick(true);
         routeMarker = marker;
