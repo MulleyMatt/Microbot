@@ -484,6 +484,20 @@ public class MaggotKingCombatTracker
                 || (meleeSlamActiveUntilTick != Integer.MIN_VALUE && currentTick <= meleeSlamActiveUntilTick);
     }
 
+    public boolean isMeleeSlamWindingUp(int currentTick)
+    {
+        return meleeSlamActiveUntilTick != Integer.MIN_VALUE && currentTick <= meleeSlamActiveUntilTick;
+    }
+
+    public int getMeleeSlamTicksRemaining(int currentTick)
+    {
+        if (!isMeleeSlamWindingUp(currentTick))
+        {
+            return 0;
+        }
+        return Math.max(1, meleeSlamActiveUntilTick - currentTick + 1);
+    }
+
     public boolean isMeleePunishWindowActive(int currentTick)
     {
         return meleePunishAvailable

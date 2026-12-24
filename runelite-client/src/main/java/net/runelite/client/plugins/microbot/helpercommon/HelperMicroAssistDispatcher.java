@@ -1484,6 +1484,18 @@ public final class HelperMicroAssistDispatcher
         return HelperPrayerDebouncer.isPrayerActive(client, prayer) != desiredActive;
     }
 
+    public boolean isGearSwitchInFlight()
+    {
+        for (ScheduledFuture<?> future : gearFutures)
+        {
+            if (future != null && !future.isDone())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void scheduleGearSwitch(
             Client client,
             HelperHumanizer humanizer,

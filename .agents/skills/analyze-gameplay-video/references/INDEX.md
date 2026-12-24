@@ -19,6 +19,7 @@ Master routing table linking each boss, raid, wave minigame, trial, or activity 
 | Chambers of Xeric | [`bosses/chambers-of-xeric.md`](file:///c:/DEV/Microbot/.agents/skills/analyze-gameplay-video/references/bosses/chambers-of-xeric.md) | `cox` | [`raids-waves-and-delve.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/raids-waves-and-delve.md) §20 | Unset | 0 |
 | The Blood Moon Rises | [`bosses/blood-moon-rises.md`](file:///c:/DEV/Microbot/.agents/skills/analyze-gameplay-video/references/bosses/blood-moon-rises.md) | `bloodmoonrises` | [`bosses-quests-and-wildy.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/bosses-quests-and-wildy.md) §14 | Unset | 0 |
 | While Guthix Sleeps | [`bosses/while-guthix-sleeps.md`](file:///c:/DEV/Microbot/.agents/skills/analyze-gameplay-video/references/bosses/while-guthix-sleeps.md) | `wgs` | [`bosses-quests-and-wildy.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/bosses-quests-and-wildy.md) §9 | Unset | 0 |
+| Maggot King | [`bosses/maggot-king.md`](file:///c:/DEV/Microbot/.agents/skills/analyze-gameplay-video/references/bosses/maggot-king.md) | `maggotking` | [`bosses-quests-and-wildy.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/bosses-quests-and-wildy.md) §15 | `1TW3VoVyPYFlxpGaPXcAToLj-NSKfkBqn` | 1 |
 
 ## Trials, Minigames & Skilling Activities (`activity-video-analyst`)
 

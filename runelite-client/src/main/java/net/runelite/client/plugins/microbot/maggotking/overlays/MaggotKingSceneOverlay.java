@@ -26,6 +26,8 @@ import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
 import java.awt.Shape;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -167,12 +169,28 @@ public class MaggotKingSceneOverlay extends Overlay
         }
     }
 
+    private static final class TileLabel
+    {
+        final String text;
+        final Color color;
+
+        TileLabel(String text, Color color)
+        {
+            this.text = text;
+            this.color = color;
+        }
+    }
+
     private void renderBossArena(Graphics2D graphics)
     {
         int tick = plugin.getTotalTicks();
         MaggotKingCombatTracker tracker = plugin.getCombatTracker();
         NPC boss = plugin.getBossNpc();
         Player local = client.getLocalPlayer();
+
+        MaggotKingArenaSolver.MeleeSlamZones slamZones = null;
+        boolean slamWindingUp = tracker.isMeleeSlamWindingUp(tick);
+        int slamTicks = tracker.getMeleeSlamTicksRemaining(tick);
 
         // Boss outline / tile label
         if (boss != null)
@@ -183,43 +201,136 @@ public class MaggotKingSceneOverlay extends Overlay
             String bossLabel = prayOff ? "PRAY OFF!" : punish ? "PUNISH CRUSH!" : boss.getName();
             renderNpcBox(graphics, boss, bossColor, bossLabel);
 
-            // Melee slam 3x4 danger zone & outer safe columns
             if (tracker.isMeleeSlamThreatActive(tick) && local != null)
             {
-                MaggotKingArenaSolver.MeleeSlamZones zones = MaggotKingArenaSolver.computeMeleeSlamZones(
+                slamZones = MaggotKingArenaSolver.computeMeleeSlamZones(
                         boss.getWorldLocation(), MaggotKingIds.BOSS_SIZE, local.getWorldLocation());
-                for (WorldPoint wp : zones.getSlamDangerTiles())
-                {
-                    renderWorldTile(graphics, wp, COLOR_RED, 55, "SLAM");
-                }
-                for (WorldPoint wp : zones.getOuterSafeTiles())
-                {
-                    renderWorldTile(graphics, wp, COLOR_GREEN, 45, "SAFE");
-                }
             }
         }
 
-        // Poisonous & Sticky bile tiles
+        MaggotKingArenaSolver.CarrionZones carrionZones =
+                MaggotKingArenaSolver.computeCarrionZones(plugin.getActiveCarrionHazards());
+        Map<WorldPoint, Integer> centerTicks =
+                MaggotKingArenaSolver.computeCenterRemainingTicks(plugin.getActiveCarrionHazards());
+        WorldPoint safeTile = plugin.getRecommendedSafeTile();
+
+        // Build winning single label per tile in strict priority order so text never overlaps
+        Map<WorldPoint, TileLabel> labels = new LinkedHashMap<>();
+
+        // Priority 1: Big carrion -25 centers
+        for (WorldPoint wp : carrionZones.getCenterTiles())
+        {
+            int rem = centerTicks.getOrDefault(wp, 0);
+            String text = rem > 0 ? "-25 (" + rem + "t)" : "-25";
+            labels.putIfAbsent(wp, new TileLabel(text, COLOR_RED));
+        }
+        // Priority 2: Best safe dodge tile
+        if (safeTile != null)
+        {
+            labels.putIfAbsent(safeTile, new TileLabel("MOVE HERE", COLOR_GREEN));
+        }
+        // Priority 3: Active melee slam wind-up
+        if (slamZones != null && slamWindingUp)
+        {
+            String slamText = "SLAM " + slamTicks + "t";
+            for (WorldPoint wp : slamZones.getSlamDangerTiles())
+            {
+                labels.putIfAbsent(wp, new TileLabel(slamText, COLOR_RED));
+            }
+        }
+        // Priority 4: Outer melee safe columns
+        if (slamZones != null)
+        {
+            for (WorldPoint wp : slamZones.getOuterSafeTiles())
+            {
+                labels.putIfAbsent(wp, new TileLabel("SAFE", COLOR_GREEN));
+            }
+        }
+        // Priority 5: Sticky bile (hidden text when immune)
+        if (!plugin.isStickyImmune())
+        {
+            for (WorldPoint wp : plugin.getStickyBileTiles())
+            {
+                labels.putIfAbsent(wp, new TileLabel("STICKY", COLOR_YELLOW));
+            }
+        }
+        // Priority 6: Poisonous bile (hidden text when immune)
+        if (!plugin.isPoisonImmune())
+        {
+            for (WorldPoint wp : plugin.getPoisonousBileTiles())
+            {
+                labels.putIfAbsent(wp, new TileLabel("POISON", COLOR_POISON));
+            }
+        }
+        // Priority 7: Carrion splatter -10
+        for (WorldPoint wp : carrionZones.getSplatterTiles())
+        {
+            labels.putIfAbsent(wp, new TileLabel("-10", COLOR_ORANGE));
+        }
+
+        // Render tile polygons bottom-up (lowest visual urgency to highest)
+        for (WorldPoint wp : carrionZones.getSplatterTiles())
+        {
+            renderWorldTile(graphics, wp, COLOR_ORANGE, 1, 30, null);
+        }
         for (WorldPoint wp : plugin.getPoisonousBileTiles())
         {
-            renderWorldTile(graphics, wp, COLOR_POISON, plugin.isPoisonImmune() ? 25 : 65,
-                    plugin.isPoisonImmune() ? "POISON (IMM)" : "POISON");
+            if (plugin.isPoisonImmune())
+            {
+                renderWorldTile(graphics, wp, COLOR_POISON, 1, 18, null);
+            }
+            else
+            {
+                renderWorldTile(graphics, wp, COLOR_POISON, 2, 60, null);
+            }
         }
         for (WorldPoint wp : plugin.getStickyBileTiles())
         {
-            renderWorldTile(graphics, wp, COLOR_YELLOW, 70, "STICKY");
+            if (plugin.isStickyImmune())
+            {
+                renderWorldTile(graphics, wp, COLOR_YELLOW, 1, 18, null);
+            }
+            else
+            {
+                renderWorldTile(graphics, wp, COLOR_YELLOW, 2, 65, null);
+            }
         }
-
-        // Carrion projectiles: center (-25) + 1-tile splatter (-10)
-        MaggotKingArenaSolver.CarrionZones carrionZones =
-                MaggotKingArenaSolver.computeCarrionZones(plugin.getActiveCarrionHazards());
-        for (WorldPoint wp : carrionZones.getSplatterTiles())
+        if (slamZones != null)
         {
-            renderWorldTile(graphics, wp, COLOR_ORANGE, 50, "-10");
+            for (WorldPoint wp : slamZones.getOuterSafeTiles())
+            {
+                renderWorldTile(graphics, wp, COLOR_GREEN, 2, 40, null);
+            }
+            if (slamWindingUp)
+            {
+                int slamAlpha = 70 + (int) (HelperOverlayUtils.getAlphaTime() * 35);
+                for (WorldPoint wp : slamZones.getSlamDangerTiles())
+                {
+                    renderWorldTile(graphics, wp, COLOR_RED, 2, slamAlpha, null);
+                }
+            }
+            else
+            {
+                for (WorldPoint wp : slamZones.getSlamDangerTiles())
+                {
+                    renderWorldTile(graphics, wp, COLOR_RED, 1, 18, null);
+                }
+            }
+        }
+        if (safeTile != null)
+        {
+            renderWorldTile(graphics, safeTile, COLOR_GREEN, 2, 90, null);
         }
         for (WorldPoint wp : carrionZones.getCenterTiles())
         {
-            renderWorldTile(graphics, wp, COLOR_RED, 95, "CARRION -25");
+            renderWorldTile(graphics, wp, COLOR_RED, 2, 95, null);
+        }
+
+        // Render winning deduplicated label once per tile
+        for (Map.Entry<WorldPoint, TileLabel> entry : labels.entrySet())
+        {
+            TileLabel tileLabel = entry.getValue();
+            renderWorldTileLabel(graphics, entry.getKey(), tileLabel.text, tileLabel.color);
         }
 
         // Ur-maggot larvae
@@ -236,13 +347,6 @@ public class MaggotKingSceneOverlay extends Overlay
                     airborne ? COLOR_CYAN : COLOR_RED,
                     airborne ? "BOW 1-HIT!" : "STEP OFF!"
             );
-        }
-
-        // Best safe dodge tile
-        WorldPoint safeTile = plugin.getRecommendedSafeTile();
-        if (safeTile != null)
-        {
-            renderWorldTile(graphics, safeTile, COLOR_GREEN, 90, "MOVE HERE");
         }
     }
 
@@ -305,7 +409,7 @@ public class MaggotKingSceneOverlay extends Overlay
         }
     }
 
-    private void renderWorldTile(Graphics2D graphics, WorldPoint wp, Color color, int alpha, String label)
+    private void renderWorldTile(Graphics2D graphics, WorldPoint wp, Color color, int strokeWidth, int alpha, String label)
     {
         if (wp == null)
         {
@@ -321,7 +425,7 @@ public class MaggotKingSceneOverlay extends Overlay
         {
             return;
         }
-        HelperOverlayUtils.renderPolygon(graphics, poly, color, 2, alpha);
+        HelperOverlayUtils.renderPolygon(graphics, poly, color, strokeWidth, alpha);
         if (label != null && !label.isEmpty())
         {
             Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, label, 0);
@@ -329,6 +433,24 @@ public class MaggotKingSceneOverlay extends Overlay
             {
                 HelperOverlayUtils.renderTextLocation(graphics, txt, label, color, true);
             }
+        }
+    }
+
+    private void renderWorldTileLabel(Graphics2D graphics, WorldPoint wp, String label, Color color)
+    {
+        if (wp == null || label == null || label.isEmpty())
+        {
+            return;
+        }
+        LocalPoint lp = LocalPoint.fromWorld(client.getTopLevelWorldView(), wp);
+        if (lp == null)
+        {
+            return;
+        }
+        Point txt = Perspective.getCanvasTextLocation(client, graphics, lp, label, 0);
+        if (txt != null)
+        {
+            HelperOverlayUtils.renderTextLocation(graphics, txt, label, color, true);
         }
     }
 }

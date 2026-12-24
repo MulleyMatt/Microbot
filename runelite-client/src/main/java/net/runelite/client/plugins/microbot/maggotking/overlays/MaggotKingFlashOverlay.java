@@ -11,9 +11,11 @@ import net.runelite.client.ui.overlay.OverlayPosition;
 import net.runelite.client.ui.overlay.OverlayPriority;
 
 import javax.inject.Inject;
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.awt.Stroke;
 
 /**
  * Sinusoidal pulsing full-screen flash alerts for Screech Pray-OFF (red),
@@ -46,17 +48,20 @@ public class MaggotKingFlashOverlay extends Overlay
 
         int tick = plugin.getTotalTicks();
         MaggotKingCombatTracker tracker = plugin.getCombatTracker();
+        boolean prayOff = tracker.isPrayOffActive(tick);
+        boolean danger = plugin.isPlayerInImmediateDanger();
+        boolean airborneLarva = tracker.hasAirborneLarva();
         Color baseColor = null;
 
-        if (tracker.isPrayOffActive(tick))
+        if (prayOff)
         {
             baseColor = new Color(230, 30, 30);
         }
-        else if (plugin.isPlayerInImmediateDanger())
+        else if (danger)
         {
             baseColor = new Color(255, 145, 25);
         }
-        else if (tracker.hasAirborneLarva())
+        else if (airborneLarva)
         {
             baseColor = new Color(40, 210, 255);
         }
@@ -66,15 +71,33 @@ public class MaggotKingFlashOverlay extends Overlay
             return null;
         }
 
-        float pulse = HelperOverlayUtils.getAlphaTime();
-        int alpha = 15 + (int) (pulse * 55);
         Dimension dims = client.getRealDimensions();
         if (dims == null || dims.width <= 0 || dims.height <= 0)
         {
             return null;
         }
+
+        float pulse = HelperOverlayUtils.getAlphaTime();
+        int alpha = 15 + (int) (pulse * 55);
         graphics.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), alpha));
         graphics.fillRect(0, 0, dims.width, dims.height);
+
+        // Keep airborne larva cue visible even when red Pray-OFF or amber carrion danger dominates
+        if (airborneLarva && (prayOff || danger))
+        {
+            int borderAlpha = 145 + (int) (pulse * 110);
+            Stroke originalStroke = graphics.getStroke();
+            try
+            {
+                graphics.setColor(new Color(40, 225, 255, borderAlpha));
+                graphics.setStroke(new BasicStroke(6f));
+                graphics.drawRect(3, 3, dims.width - 6, dims.height - 6);
+            }
+            finally
+            {
+                graphics.setStroke(originalStroke);
+            }
+        }
         return null;
     }
 }

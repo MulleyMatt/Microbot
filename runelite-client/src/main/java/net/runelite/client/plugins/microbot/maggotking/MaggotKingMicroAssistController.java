@@ -74,6 +74,7 @@ public class MaggotKingMicroAssistController
     private volatile int lastMedalUseTick = Integer.MIN_VALUE;
     @Getter
     private volatile boolean lastSwitchBlockedTwoHanded = false;
+    private volatile MaggotKingCombatTracker.CombatRole inFlightRole;
 
     public void reset()
     {
@@ -86,6 +87,7 @@ public class MaggotKingMicroAssistController
         lastSpecOrbTick = Integer.MIN_VALUE;
         lastMedalUseTick = Integer.MIN_VALUE;
         lastSwitchBlockedTwoHanded = false;
+        inFlightRole = null;
     }
 
     public void shutdown()
@@ -104,6 +106,7 @@ public class MaggotKingMicroAssistController
     {
         dispatcher.cancelAllPending();
         capturedBaseArmourIds = null;
+        inFlightRole = null;
     }
 
     public void refreshBoundsCache(Client client)
@@ -450,6 +453,12 @@ public class MaggotKingMicroAssistController
         return false;
     }
 
+    static boolean isMeleeFamilyRole(MaggotKingCombatTracker.CombatRole role)
+    {
+        return role == MaggotKingCombatTracker.CombatRole.MELEE_CRUSH
+                || role == MaggotKingCombatTracker.CombatRole.MELEE_PUNISH;
+    }
+
     public void handleGearSwitch(
             Client client,
             ClientThread clientThread,
@@ -479,6 +488,20 @@ public class MaggotKingMicroAssistController
         else if (gearSwitcher.isRoleLocked(currentTick))
         {
             targetRole = MaggotKingCombatTracker.CombatRole.LARVAE_BOW;
+        }
+
+        if (targetRole == MaggotKingCombatTracker.CombatRole.MELEE_PUNISH && !config.autoPunishWeaponSwap())
+        {
+            targetRole = MaggotKingCombatTracker.CombatRole.MELEE_CRUSH;
+        }
+
+        if (dispatcher.isGearSwitchInFlight())
+        {
+            MaggotKingCombatTracker.CombatRole activeRole = inFlightRole;
+            if (activeRole == targetRole || (isMeleeFamilyRole(activeRole) && isMeleeFamilyRole(targetRole)))
+            {
+                return;
+            }
         }
 
         List<String> distanceEntries = HelperGearSwitcher.parseConfiguredEntries(config.distanceGearNames());
@@ -532,6 +555,7 @@ public class MaggotKingMicroAssistController
         HelperHumanizationProfile profile = resolveProfile(config);
         if (!profile.isEnabled())
         {
+            inFlightRole = null;
             for (HelperGearSwitcher.EquipAction action : plan.getActions())
             {
                 String target = "<col=ff9040>" + action.getItemName() + "</col>";
@@ -541,6 +565,7 @@ public class MaggotKingMicroAssistController
             }
             return;
         }
+        inFlightRole = targetRole;
         dispatcher.scheduleGearSwitch(
                 client, clientThread, humanizer, profile,
                 config.staggerGearSwitches(), plan.getActions(), activeGuard

@@ -477,10 +477,22 @@ public interface MaggotKingConfig extends Config
     }
 
     @ConfigItem(
+            name = "Auto Punish Weapon Swap",
+            keyName = "autoPunishWeaponSwap",
+            description = "Automatically swaps to Melee Punish Gear (e.g., Zombie axe) on the head-extend punish window",
+            position = 8,
+            section = microAssistsSection
+    )
+    default boolean autoPunishWeaponSwap()
+    {
+        return true;
+    }
+
+    @ConfigItem(
             name = "Manual Weapon Style Highlights",
             keyName = "manualWeaponStyleHighlights",
             description = "Colors inventory weapons by style when Auto Gear Switch is turned off",
-            position = 8,
+            position = 9,
             section = microAssistsSection
     )
     default boolean manualWeaponStyleHighlights()
@@ -492,7 +504,7 @@ public interface MaggotKingConfig extends Config
             name = "Auto Special Attack Orb",
             keyName = "autoSpecialAttackOrb",
             description = "Activates the Special Attack orb automatically when equipping a spec weapon with enough energy",
-            position = 9,
+            position = 10,
             section = microAssistsSection
     )
     default boolean autoSpecialAttackOrb()
@@ -504,7 +516,7 @@ public interface MaggotKingConfig extends Config
             name = "Auto-Cast Arceuus Thralls",
             keyName = "autoCastThralls",
             description = "Resummons the highest unlocked Arceuus thrall when Book of the dead and runes are available",
-            position = 10,
+            position = 11,
             section = microAssistsSection
     )
     default boolean autoCastThralls()
@@ -516,7 +528,7 @@ public interface MaggotKingConfig extends Config
             name = "Preferred Thrall",
             keyName = "preferredThrall",
             description = "Preferred thrall type when auto-casting resurrection spells",
-            position = 11,
+            position = 12,
             section = microAssistsSection
     )
     default ThrallType preferredThrall()
@@ -528,7 +540,7 @@ public interface MaggotKingConfig extends Config
             name = "Shift-Click Walk Here",
             keyName = "shiftClickWalkHere",
             description = "Swaps Maggot King, larvae, and head clickboxes to Walk Here while holding Shift or Ctrl",
-            position = 12,
+            position = 13,
             section = microAssistsSection
     )
     default boolean shiftClickWalkHere()

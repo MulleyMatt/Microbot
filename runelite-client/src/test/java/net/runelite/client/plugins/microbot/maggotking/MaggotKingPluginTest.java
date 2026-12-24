@@ -53,6 +53,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -966,6 +968,182 @@ public class MaggotKingPluginTest
         plugin.shutDown();
         assertFalse("After shutDown, pending overhead task must be cleared",
                 dispatcher.cancelPendingOverheadIfDifferent(Rs2PrayerEnum.PROTECT_MAGIC));
+    }
+
+    @Test
+    public void testAntiVenomVarpCutoff()
+    {
+        assertTrue(MaggotKingPlugin.isAntiVenomActive(-39));
+        assertTrue(MaggotKingPlugin.isAntiVenomActive(-50));
+        assertFalse(MaggotKingPlugin.isAntiVenomActive(-38));
+        assertFalse(MaggotKingPlugin.isAntiVenomActive(-1));
+        assertFalse(MaggotKingPlugin.isAntiVenomActive(0));
+        assertFalse(MaggotKingPlugin.isAntiVenomActive(10));
+    }
+
+    @Test
+    public void testLarvaLandingAnimationImmediatelyReleasesBowLock() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        MaggotKingMicroAssistController controller = plugin.getMicroAssistController();
+        controllerToShutdown = controller;
+
+        Client client = mockAliveClient(99, 99, 70, 70);
+        setField(plugin, "client", client);
+        setField(plugin, "config", new MaggotKingConfig() {});
+
+        NPC larva = mock(NPC.class);
+        when(larva.getId()).thenReturn(MaggotKingIds.NPC_UR_MAGGOT_LARVAE);
+        when(larva.getIndex()).thenReturn(77);
+        when(larva.getAnimation()).thenReturn(MaggotKingIds.ANIM_LARVA_FLY);
+        plugin.onNpcSpawned(new NpcSpawned(larva));
+
+        assertTrue(plugin.getCombatTracker().hasAirborneLarva());
+        assertTrue(controller.getGearSwitcher().isRoleLocked(0));
+
+        // Transition to non-flying animation -> immediately releases LARVAE_BOW lock
+        when(larva.getAnimation()).thenReturn(-1);
+        AnimationChanged landed = new AnimationChanged();
+        landed.setActor(larva);
+        plugin.onAnimationChanged(landed);
+
+        assertFalse(plugin.getCombatTracker().hasAirborneLarva());
+        assertFalse(controller.getGearSwitcher().isRoleLocked(0));
+    }
+
+    @Test
+    public void testAutoPunishWeaponSwapDisabledFallsBackToMeleeCrush()
+    {
+        MaggotKingMicroAssistController controller = new MaggotKingMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        List<Long> sleeps = new ArrayList<>();
+        setupDispatcherSeams(controller, dispatched, sleeps);
+        AtomicLong clock = new AtomicLong(10_000L);
+        controller.getGearSwitcher().setClockForTest(clock::get);
+
+        Client client = mockAliveClient(99, 99, 70, 70);
+        MaggotKingConfig noPunishConfig = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.BALANCED;
+            }
+
+            @Override
+            public boolean autoPunishWeaponSwap()
+            {
+                return false;
+            }
+        };
+
+        List<HelperGearSwitcher.InventoryItemSnapshot> inv = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.ZOMBIE_AXE, "Zombie axe", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.WILD_CAVE_URSINE_CHARGED, "Ursine chainmace", false, new String[]{"Wield"}, new String[]{"Wield"})
+        );
+        List<HelperGearSwitcher.WornItemSnapshot> worn = Collections.singletonList(
+                new HelperGearSwitcher.WornItemSnapshot(3, ItemID.XBOWS_CROSSBOW_DRAGON, "Dragon crossbow")
+        );
+
+        controller.handleGearSwitch(
+                client, null, noPunishConfig, MaggotKingCombatTracker.CombatRole.MELEE_PUNISH,
+                false, inv, worn, 1, () -> true);
+        assertEquals(1, dispatched.size());
+        assertEquals(ItemID.WILD_CAVE_URSINE_CHARGED, dispatched.get(0).getItemId());
+    }
+
+    @Test
+    public void testInFlightMeleeSwitchNotCancelledBySameOrPunishButPreemptedByLarvae() throws Exception
+    {
+        MaggotKingMicroAssistController controller = new MaggotKingMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(false);
+
+        CountDownLatch enteredSleeper = new CountDownLatch(1);
+        CountDownLatch releaseSleeper = new CountDownLatch(1);
+        List<NewMenuEntry> dispatched = Collections.synchronizedList(new ArrayList<>());
+
+        HelperMicroAssistDispatcher dispatcher = controller.getDispatcher();
+        dispatcher.setPausedSupplierForTest(() -> false);
+        dispatcher.setCursorPosSupplierForTest(() -> new Point(620, 340));
+        dispatcher.setQuickMenuInvokerForTest((entry, rect) -> dispatched.add(entry));
+        dispatcher.setSleeperForTest(ms ->
+        {
+            enteredSleeper.countDown();
+            try
+            {
+                releaseSleeper.await(2, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        Client client = mockAliveClient(99, 99, 70, 70);
+        ClientThread clientThread = mock(ClientThread.class);
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.BALANCED;
+            }
+        };
+
+        List<HelperGearSwitcher.InventoryItemSnapshot> inv = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.WILD_CAVE_URSINE_CHARGED, "Ursine chainmace", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.SERPENTINE_HELM_CHARGED, "Serpentine helm", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(2, ItemID.ZOMBIE_AXE, "Zombie axe", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(3, ItemID.BOW_OF_FAERDHINEN, "Bow of faerdhinen", false, new String[]{"Wield"}, new String[]{"Wield"})
+        );
+        List<HelperGearSwitcher.WornItemSnapshot> worn = Collections.singletonList(
+                new HelperGearSwitcher.WornItemSnapshot(3, ItemID.XBOWS_CROSSBOW_DRAGON, "Dragon crossbow")
+        );
+
+        try
+        {
+            // Dispatch initial 2-item MELEE_CRUSH switch; capture exact future while waiting in sleeper/schedule
+            controller.handleGearSwitch(
+                    client, clientThread, config, MaggotKingCombatTracker.CombatRole.MELEE_CRUSH,
+                    false, inv, worn, 1, () -> true);
+            assertTrue("Expected in-flight melee switch", dispatcher.isGearSwitchInFlight());
+            Field gearFuturesField = HelperMicroAssistDispatcher.class.getDeclaredField("gearFutures");
+            gearFuturesField.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            List<java.util.concurrent.ScheduledFuture<?>> gearFutures =
+                    (List<java.util.concurrent.ScheduledFuture<?>>) gearFuturesField.get(dispatcher);
+            assertEquals(1, gearFutures.size());
+            java.util.concurrent.ScheduledFuture<?> firstFuture = gearFutures.get(0);
+
+            // Same-role retry and MELEE_PUNISH flip must NOT cancel or replace the in-flight melee switch
+            controller.handleGearSwitch(
+                    client, clientThread, config, MaggotKingCombatTracker.CombatRole.MELEE_CRUSH,
+                    false, inv, worn, 4, () -> true);
+            assertFalse("Same-role retry must not cancel in-flight melee switch", firstFuture.isCancelled());
+            assertSame(firstFuture, gearFutures.get(0));
+
+            controller.handleGearSwitch(
+                    client, clientThread, config, MaggotKingCombatTracker.CombatRole.MELEE_PUNISH,
+                    false, inv, worn, 5, () -> true);
+            assertFalse("MELEE_PUNISH flip must not cancel in-flight melee switch", firstFuture.isCancelled());
+            assertSame(firstFuture, gearFutures.get(0));
+
+            // Urgent LARVAE_BOW switch MUST preempt immediately (cancelling firstFuture) and lock role
+            controller.handleGearSwitch(
+                    client, clientThread, config, MaggotKingCombatTracker.CombatRole.DISTANCE,
+                    true, inv, worn, 6, () -> true);
+            assertTrue("Urgent larvae bow switch must cancel in-flight melee switch", firstFuture.isCancelled());
+            assertTrue("Urgent larvae bow switch must preempt and lock role",
+                    controller.getGearSwitcher().isRoleLocked(6));
+        }
+        finally
+        {
+            releaseSleeper.countDown();
+            enteredSleeper.await(50, TimeUnit.MILLISECONDS);
+        }
     }
 
     private static Client mockAliveClient(int hp, int maxHp, int prayer, int maxPrayer)

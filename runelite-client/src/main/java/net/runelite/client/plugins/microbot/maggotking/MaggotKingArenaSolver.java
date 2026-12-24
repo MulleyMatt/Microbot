@@ -1,17 +1,21 @@
 package net.runelite.client.plugins.microbot.maggotking;
 
+import lombok.AllArgsConstructor;
 import lombok.Value;
 import net.runelite.api.coords.WorldPoint;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Pure, stateless arena geometry and safe-tile solver for Maggot King.
- * Handles the 3x4 melee slam zone, outer-column melee safe tiles, carrion center/splatter radii,
- * poisonous/sticky bile hazards, and landed larvae avoidance across any arena orientation.
+ * Handles the South-projected 3x4 melee slam zone, outer-column melee safe tiles,
+ * carrion big-center vs small-splatter zones, poisonous/sticky bile hazards with
+ * separate immunity checks, landed larvae avoidance, and walkable collision validation.
  */
 public final class MaggotKingArenaSolver
 {
@@ -31,6 +35,7 @@ public final class MaggotKingArenaSolver
     }
 
     @Value
+    @AllArgsConstructor
     public static class ArenaSnapshot
     {
         WorldPoint bossSw;
@@ -42,6 +47,23 @@ public final class MaggotKingArenaSolver
         Set<WorldPoint> stickyBile;
         Set<WorldPoint> landedLarvae;
         boolean poisonImmune;
+        boolean stickyImmune;
+        Set<WorldPoint> walkableTiles;
+
+        public ArenaSnapshot(
+                WorldPoint bossSw,
+                int bossSize,
+                WorldPoint playerPos,
+                boolean meleeSlamThreat,
+                Collection<CarrionHazard> carrionHazards,
+                Set<WorldPoint> poisonousBile,
+                Set<WorldPoint> stickyBile,
+                Set<WorldPoint> landedLarvae,
+                boolean poisonImmune)
+        {
+            this(bossSw, bossSize, playerPos, meleeSlamThreat, carrionHazards,
+                    poisonousBile, stickyBile, landedLarvae, poisonImmune, false, null);
+        }
     }
 
     @Value
@@ -60,7 +82,8 @@ public final class MaggotKingArenaSolver
 
     /**
      * Computes the 3x4 melee slam danger rectangle in front of the boss's center 3 columns
-     * and the safe outer-column tiles on the side facing the player.
+     * and the safe outer-column tiles. Maggot King always sits on the northern ledge behind
+     * the bone wall and slams South into the arena floor regardless of player X offset.
      */
     public static MeleeSlamZones computeMeleeSlamZones(WorldPoint bossSw, int bossSize, WorldPoint playerPos)
     {
@@ -73,52 +96,21 @@ public final class MaggotKingArenaSolver
         int minX = bossSw.getX();
         int minY = bossSw.getY();
         int maxX = minX + bossSize - 1;
-        int maxY = minY + bossSize - 1;
-
-        double centerX = minX + (bossSize - 1) / 2.0;
-        double centerY = minY + (bossSize - 1) / 2.0;
-        double dx = playerPos.getX() - centerX;
-        double dy = playerPos.getY() - centerY;
 
         Set<WorldPoint> danger = new HashSet<>();
         Set<WorldPoint> safe = new HashSet<>();
 
-        if (Math.abs(dy) >= Math.abs(dx))
+        for (int depth = 1; depth <= MELEE_SLAM_DEPTH; depth++)
         {
-            // Player is South (dy <= 0) or North (dy > 0) of the boss
-            int stepY = dy <= 0 ? -1 : 1;
-            int edgeY = dy <= 0 ? minY : maxY;
-            for (int depth = 1; depth <= MELEE_SLAM_DEPTH; depth++)
+            int y = minY - depth;
+            for (int x = minX + 1; x <= maxX - 1; x++)
             {
-                int y = edgeY + stepY * depth;
-                for (int x = minX + 1; x <= maxX - 1; x++)
-                {
-                    danger.add(new WorldPoint(x, y, plane));
-                }
-                if (depth <= 2)
-                {
-                    safe.add(new WorldPoint(minX, y, plane));
-                    safe.add(new WorldPoint(maxX, y, plane));
-                }
+                danger.add(new WorldPoint(x, y, plane));
             }
-        }
-        else
-        {
-            // Player is West (dx < 0) or East (dx > 0) of the boss
-            int stepX = dx < 0 ? -1 : 1;
-            int edgeX = dx < 0 ? minX : maxX;
-            for (int depth = 1; depth <= MELEE_SLAM_DEPTH; depth++)
+            if (depth <= 2)
             {
-                int x = edgeX + stepX * depth;
-                for (int y = minY + 1; y <= maxY - 1; y++)
-                {
-                    danger.add(new WorldPoint(x, y, plane));
-                }
-                if (depth <= 2)
-                {
-                    safe.add(new WorldPoint(x, minY, plane));
-                    safe.add(new WorldPoint(x, maxY, plane));
-                }
+                safe.add(new WorldPoint(minX, y, plane));
+                safe.add(new WorldPoint(maxX, y, plane));
             }
         }
 
@@ -126,7 +118,9 @@ public final class MaggotKingArenaSolver
     }
 
     /**
-     * Computes initial carrion impact centers (up to 25 dmg) and adjacent splatter tiles (up to 10 dmg).
+     * Computes initial big carrion impact centers (up to 25 dmg) and adjacent splatter tiles
+     * (up to 10 dmg). Small splatter projectiles only mark their own target tile as splatter
+     * and never create a center tile or expand another 3x3 ring.
      */
     public static CarrionZones computeCarrionZones(Collection<CarrionHazard> hazards)
     {
@@ -145,21 +139,49 @@ public final class MaggotKingArenaSolver
                 continue;
             }
             WorldPoint c = hazard.getTargetTile();
-            centers.add(c);
-            for (int dx = -1; dx <= 1; dx++)
+            if (hazard.isBig())
             {
-                for (int dy = -1; dy <= 1; dy++)
+                centers.add(c);
+                for (int dx = -1; dx <= 1; dx++)
                 {
-                    if (dx == 0 && dy == 0)
+                    for (int dy = -1; dy <= 1; dy++)
                     {
-                        continue;
+                        if (dx == 0 && dy == 0)
+                        {
+                            continue;
+                        }
+                        splatters.add(new WorldPoint(c.getX() + dx, c.getY() + dy, c.getPlane()));
                     }
-                    splatters.add(new WorldPoint(c.getX() + dx, c.getY() + dy, c.getPlane()));
                 }
+            }
+            else
+            {
+                splatters.add(c);
             }
         }
         splatters.removeAll(centers);
         return new CarrionZones(centers, splatters);
+    }
+
+    /**
+     * Maps each active big carrion center tile to its minimum remaining impact ticks.
+     */
+    public static Map<WorldPoint, Integer> computeCenterRemainingTicks(Collection<CarrionHazard> hazards)
+    {
+        if (hazards == null || hazards.isEmpty())
+        {
+            return Collections.emptyMap();
+        }
+        Map<WorldPoint, Integer> ticks = new HashMap<>();
+        for (CarrionHazard hazard : hazards)
+        {
+            if (hazard == null || !hazard.isBig() || hazard.getTargetTile() == null || hazard.getRemainingTicks() < 0)
+            {
+                continue;
+            }
+            ticks.merge(hazard.getTargetTile(), hazard.getRemainingTicks(), Math::min);
+        }
+        return ticks;
     }
 
     public static boolean isPlayerInImmediateDanger(ArenaSnapshot snapshot)
@@ -182,7 +204,11 @@ public final class MaggotKingArenaSolver
                 return true;
             }
         }
-        if (containsPoint(snapshot.getLandedLarvae(), p) || containsPoint(snapshot.getStickyBile(), p))
+        if (containsPoint(snapshot.getLandedLarvae(), p))
+        {
+            return true;
+        }
+        if (!snapshot.isStickyImmune() && containsPoint(snapshot.getStickyBile(), p))
         {
             return true;
         }
@@ -190,7 +216,7 @@ public final class MaggotKingArenaSolver
     }
 
     /**
-     * Returns the best nearby safe tile, or {@code null} if the player is already standing on a safe tile.
+     * Returns the best nearby walkable safe tile, or {@code null} if the player is already standing on a safe tile.
      */
     public static WorldPoint findBestSafeTile(ArenaSnapshot snapshot)
     {
@@ -209,6 +235,8 @@ public final class MaggotKingArenaSolver
         MeleeSlamZones slam = snapshot.isMeleeSlamThreat()
                 ? computeMeleeSlamZones(snapshot.getBossSw(), snapshot.getBossSize(), playerPos)
                 : new MeleeSlamZones(Collections.emptySet(), Collections.emptySet());
+        Set<WorldPoint> walkableTiles = snapshot.getWalkableTiles();
+        boolean checkWalkable = walkableTiles != null && !walkableTiles.isEmpty();
 
         WorldPoint best = null;
         int bestScore = Integer.MAX_VALUE;
@@ -218,6 +246,10 @@ public final class MaggotKingArenaSolver
             for (int dy = -DEFAULT_SEARCH_RADIUS; dy <= DEFAULT_SEARCH_RADIUS; dy++)
             {
                 WorldPoint candidate = new WorldPoint(playerPos.getX() + dx, playerPos.getY() + dy, plane);
+                if (checkWalkable && !walkableTiles.contains(candidate))
+                {
+                    continue;
+                }
                 if (isInsideBossFootprint(candidate, snapshot.getBossSw(), snapshot.getBossSize()))
                 {
                     continue;
@@ -263,7 +295,7 @@ public final class MaggotKingArenaSolver
         {
             score += 50_000;
         }
-        if (containsPoint(snapshot.getStickyBile(), candidate))
+        if (!snapshot.isStickyImmune() && containsPoint(snapshot.getStickyBile(), candidate))
         {
             score += 20_000;
         }
@@ -299,20 +331,7 @@ public final class MaggotKingArenaSolver
         {
             return true;
         }
-        int minX = bossSw.getX();
-        int minY = bossSw.getY();
-        int maxX = minX + bossSize - 1;
-        int maxY = minY + bossSize - 1;
-        double centerX = minX + (bossSize - 1) / 2.0;
-        double centerY = minY + (bossSize - 1) / 2.0;
-        double dx = playerPos.getX() - centerX;
-        double dy = playerPos.getY() - centerY;
-
-        if (Math.abs(dy) >= Math.abs(dx))
-        {
-            return dy <= 0 ? candidate.getY() < minY : candidate.getY() > maxY;
-        }
-        return dx < 0 ? candidate.getX() < minX : candidate.getX() > maxX;
+        return candidate.getY() < bossSw.getY();
     }
 
     private static boolean containsPoint(Set<WorldPoint> set, WorldPoint point)

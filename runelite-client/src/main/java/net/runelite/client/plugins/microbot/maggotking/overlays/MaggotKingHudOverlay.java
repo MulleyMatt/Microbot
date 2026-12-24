@@ -37,6 +37,7 @@ public class MaggotKingHudOverlay extends OverlayPanel
         this.plugin = plugin;
         this.config = config;
         setPosition(OverlayPosition.TOP_LEFT);
+        panelComponent.setPreferredSize(new Dimension(215, 0));
     }
 
     @Override
@@ -143,7 +144,7 @@ public class MaggotKingHudOverlay extends OverlayPanel
 
             panelComponent.getChildren().add(LineComponent.builder()
                     .left("Phase / HP:")
-                    .right(tracker.getPhase().name() + " (" + tracker.getHpPercent() + "%)")
+                    .right(formatPhase(tracker.getPhase()) + " (" + tracker.getHpPercent() + "%)")
                     .rightColor(tracker.getHpPercent() <= 20 ? COLOR_WARN : Color.WHITE)
                     .build());
 
@@ -156,16 +157,18 @@ public class MaggotKingHudOverlay extends OverlayPanel
             panelComponent.getChildren().add(LineComponent.builder()
                     .left("Stance:")
                     .right(tracker.getStance() == MaggotKingCombatTracker.BossStance.MELEE_WALKED_UP
-                            ? "MELEE WALK-UP" : "DISTANCED")
+                            ? "MELEE" : "DISTANCED")
                     .rightColor(tracker.getStance() == MaggotKingCombatTracker.BossStance.MELEE_WALKED_UP
                             ? COLOR_WARN : COLOR_INFO)
                     .build());
 
-            boolean hasPunish = config.meleePunishGearNames() != null && !config.meleePunishGearNames().trim().isEmpty();
+            boolean hasPunish = config.autoPunishWeaponSwap()
+                    && config.meleePunishGearNames() != null
+                    && !config.meleePunishGearNames().trim().isEmpty();
             MaggotKingCombatTracker.CombatRole role = tracker.resolveTargetCombatRole(tick, hasPunish);
-            String roleText = role == MaggotKingCombatTracker.CombatRole.LARVAE_BOW ? "BOW LARVAE!"
-                    : role == MaggotKingCombatTracker.CombatRole.MELEE_PUNISH ? "PUNISH CRUSH!"
-                    : role == MaggotKingCombatTracker.CombatRole.MELEE_CRUSH ? "CRUSH MELEE"
+            String roleText = role == MaggotKingCombatTracker.CombatRole.LARVAE_BOW ? "BOW LARVAE"
+                    : role == MaggotKingCombatTracker.CombatRole.MELEE_PUNISH ? "PUNISH"
+                    : role == MaggotKingCombatTracker.CombatRole.MELEE_CRUSH ? "CRUSH"
                     : config.distanceStyle().getDisplayName();
             panelComponent.getChildren().add(LineComponent.builder()
                     .left("Weapon Role:")
@@ -244,5 +247,29 @@ public class MaggotKingHudOverlay extends OverlayPanel
         }
 
         return super.render(graphics);
+    }
+
+    private static String formatPhase(MaggotKingCombatTracker.BossPhase phase)
+    {
+        if (phase == null)
+        {
+            return "Idle";
+        }
+        switch (phase)
+        {
+            case DISTANCE_OPENING:
+                return "Dist Open";
+            case DISTANCE_LARVAE:
+                return "Dist Larvae";
+            case HYBRID_MELEE:
+                return "Hybrid";
+            case MELEE_ONLY:
+                return "Melee Only";
+            case CORPSE:
+                return "Corpse";
+            case IDLE:
+            default:
+                return "Idle";
+        }
     }
 }

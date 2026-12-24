@@ -3,7 +3,10 @@ package net.runelite.client.plugins.microbot.maggotking;
 import net.runelite.api.coords.WorldPoint;
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -144,45 +147,105 @@ public class MaggotKingCombatAndArenaTest
     }
 
     @Test
-    public void testArenaSolverMeleeSlamAllFourOrientations()
+    public void testArenaSolverMeleeSlamLockedSouthEvenWhenPlayerFarEastOrWest()
     {
         WorldPoint bossSw = new WorldPoint(100, 100, 0); // 5x5 -> x:100..104, y:100..104
 
-        // South player
-        MaggotKingArenaSolver.MeleeSlamZones south =
-                MaggotKingArenaSolver.computeMeleeSlamZones(bossSw, 5, new WorldPoint(102, 98, 0));
-        assertEquals(12, south.getSlamDangerTiles().size());
-        assertTrue(south.getSlamDangerTiles().contains(new WorldPoint(101, 99, 0)));
-        assertTrue(south.getSlamDangerTiles().contains(new WorldPoint(103, 96, 0)));
-        assertTrue(south.getOuterSafeTiles().contains(new WorldPoint(100, 99, 0)));
-        assertTrue(south.getOuterSafeTiles().contains(new WorldPoint(104, 98, 0)));
+        for (WorldPoint playerPos : Arrays.asList(
+                new WorldPoint(102, 98, 0),  // directly South
+                new WorldPoint(108, 99, 0),  // far East (|dx| > |dy|)
+                new WorldPoint(95, 99, 0),   // far West (|dx| > |dy|)
+                new WorldPoint(102, 106, 0)  // North edge
+        ))
+        {
+            MaggotKingArenaSolver.MeleeSlamZones zones =
+                    MaggotKingArenaSolver.computeMeleeSlamZones(bossSw, 5, playerPos);
+            assertEquals("Slam zone must stay 3x4 for " + playerPos, 12, zones.getSlamDangerTiles().size());
+            assertTrue("Missing near-south center tile for " + playerPos,
+                    zones.getSlamDangerTiles().contains(new WorldPoint(101, 99, 0)));
+            assertTrue("Missing far-south center tile for " + playerPos,
+                    zones.getSlamDangerTiles().contains(new WorldPoint(103, 96, 0)));
+            assertEquals("Outer safe columns must be 4 tiles for " + playerPos, 4, zones.getOuterSafeTiles().size());
+            assertTrue(zones.getOuterSafeTiles().contains(new WorldPoint(100, 99, 0)));
+            assertTrue(zones.getOuterSafeTiles().contains(new WorldPoint(104, 98, 0)));
+            for (WorldPoint tile : zones.getSlamDangerTiles())
+            {
+                assertTrue("Slam tile must stay south of boss: " + tile, tile.getY() < bossSw.getY());
+            }
+        }
+    }
 
-        // North player
-        MaggotKingArenaSolver.MeleeSlamZones north =
-                MaggotKingArenaSolver.computeMeleeSlamZones(bossSw, 5, new WorldPoint(102, 106, 0));
-        assertEquals(12, north.getSlamDangerTiles().size());
-        assertTrue(north.getSlamDangerTiles().contains(new WorldPoint(101, 105, 0)));
-        assertTrue(north.getSlamDangerTiles().contains(new WorldPoint(103, 108, 0)));
-        assertTrue(north.getOuterSafeTiles().contains(new WorldPoint(100, 105, 0)));
-        assertTrue(north.getOuterSafeTiles().contains(new WorldPoint(104, 106, 0)));
+    @Test
+    public void testCarrionSmallVsBigCenterTicksWalkableAndStickyImmunity()
+    {
+        WorldPoint bossSw = new WorldPoint(100, 100, 0);
+        WorldPoint bigCenter = new WorldPoint(102, 97, 0);
+        WorldPoint bigLater = new WorldPoint(102, 97, 0);
+        WorldPoint smallTile = new WorldPoint(108, 98, 0);
 
-        // East player
-        MaggotKingArenaSolver.MeleeSlamZones east =
-                MaggotKingArenaSolver.computeMeleeSlamZones(bossSw, 5, new WorldPoint(106, 102, 0));
-        assertEquals(12, east.getSlamDangerTiles().size());
-        assertTrue(east.getSlamDangerTiles().contains(new WorldPoint(105, 101, 0)));
-        assertTrue(east.getSlamDangerTiles().contains(new WorldPoint(108, 103, 0)));
-        assertTrue(east.getOuterSafeTiles().contains(new WorldPoint(105, 100, 0)));
-        assertTrue(east.getOuterSafeTiles().contains(new WorldPoint(106, 104, 0)));
+        MaggotKingArenaSolver.CarrionZones zones = MaggotKingArenaSolver.computeCarrionZones(Arrays.asList(
+                new MaggotKingArenaSolver.CarrionHazard(bigCenter, 3, true),
+                new MaggotKingArenaSolver.CarrionHazard(bigLater, 1, true),
+                new MaggotKingArenaSolver.CarrionHazard(smallTile, 2, false)
+        ));
+        assertEquals(1, zones.getCenterTiles().size());
+        assertTrue(zones.getCenterTiles().contains(bigCenter));
+        assertFalse("Small projectile must never become a -25 center", zones.getCenterTiles().contains(smallTile));
+        // 8 splatters around bigCenter + 1 tile for smallTile (no second 3x3 ring!)
+        assertEquals(9, zones.getSplatterTiles().size());
+        assertTrue(zones.getSplatterTiles().contains(smallTile));
+        assertFalse(zones.getSplatterTiles().contains(new WorldPoint(109, 98, 0)));
 
-        // West player
-        MaggotKingArenaSolver.MeleeSlamZones west =
-                MaggotKingArenaSolver.computeMeleeSlamZones(bossSw, 5, new WorldPoint(98, 102, 0));
-        assertEquals(12, west.getSlamDangerTiles().size());
-        assertTrue(west.getSlamDangerTiles().contains(new WorldPoint(99, 101, 0)));
-        assertTrue(west.getSlamDangerTiles().contains(new WorldPoint(96, 103, 0)));
-        assertTrue(west.getOuterSafeTiles().contains(new WorldPoint(99, 100, 0)));
-        assertTrue(west.getOuterSafeTiles().contains(new WorldPoint(98, 104, 0)));
+        Map<WorldPoint, Integer> centerTicks = MaggotKingArenaSolver.computeCenterRemainingTicks(Arrays.asList(
+                new MaggotKingArenaSolver.CarrionHazard(bigCenter, 3, true),
+                new MaggotKingArenaSolver.CarrionHazard(bigLater, 1, true),
+                new MaggotKingArenaSolver.CarrionHazard(smallTile, 1, false)
+        ));
+        assertEquals(1, centerTicks.size());
+        assertEquals(Integer.valueOf(1), centerTicks.get(bigCenter));
+
+        // Sticky bile ignored when stickyImmune == true
+        WorldPoint stickyTile = new WorldPoint(101, 98, 0);
+        MaggotKingArenaSolver.ArenaSnapshot stickyImmuneSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, stickyTile, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.singleton(stickyTile),
+                Collections.emptySet(), false, true, null
+        );
+        assertFalse(MaggotKingArenaSolver.isPlayerInImmediateDanger(stickyImmuneSnap));
+        assertNull(MaggotKingArenaSolver.findBestSafeTile(stickyImmuneSnap));
+
+        // Walkable tiles filter prevents picking unwalkable cliff/wall candidates
+        WorldPoint onlyWalkable = new WorldPoint(104, 99, 0);
+        Set<WorldPoint> walkable = new HashSet<>(Arrays.asList(new WorldPoint(101, 99, 0), onlyWalkable));
+        MaggotKingArenaSolver.ArenaSnapshot walkableSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(101, 99, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable
+        );
+        WorldPoint escape = MaggotKingArenaSolver.findBestSafeTile(walkableSnap);
+        assertEquals(onlyWalkable, escape);
+    }
+
+    @Test
+    public void testMeleeSlamWindUpCountdownVsIdleMeleeStance()
+    {
+        MaggotKingCombatTracker tracker = new MaggotKingCombatTracker();
+        tracker.onBossSpawned(0);
+        tracker.onBossHealthRatio(50, 100);
+
+        assertFalse(tracker.isMeleeSlamWindingUp(10));
+        assertEquals(0, tracker.getMeleeSlamTicksRemaining(10));
+
+        tracker.onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, 10);
+        assertTrue(tracker.isMeleeSlamThreatActive(10));
+        assertTrue(tracker.isMeleeSlamWindingUp(10));
+        assertEquals(4, tracker.getMeleeSlamTicksRemaining(10));
+        assertEquals(1, tracker.getMeleeSlamTicksRemaining(13));
+
+        // After wind-up expires, threat stays active while walked up, but wind-up countdown clears
+        assertTrue(tracker.isMeleeSlamThreatActive(14));
+        assertFalse(tracker.isMeleeSlamWindingUp(14));
+        assertEquals(0, tracker.getMeleeSlamTicksRemaining(14));
     }
 
     @Test
