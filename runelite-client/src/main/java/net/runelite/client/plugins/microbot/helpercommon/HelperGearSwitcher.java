@@ -144,7 +144,10 @@ public final class HelperGearSwitcher
             ItemID.SCYTHE_OF_VITUR,
             ItemID.DUAL_MACUAHUITL,
             ItemID.OBLIGATOR,
-            ItemID.CRIMSON_KISTEN
+            ItemID.CRIMSON_KISTEN,
+            ItemID.WILD_CAVE_URSINE_CHARGED,
+            ItemID.WILD_CAVE_URSINE_UNCHARGED,
+            ItemID.ZOMBIE_AXE
     );
 
     private static final Set<Integer> MAGIC_WEAPON_IDS = ImmutableSet.of(

@@ -868,7 +868,11 @@ public class MaggotKingPlugin extends Plugin
         microAssistController.handleOffensivePrayer(
                 client, clientThread, config, equippedWeaponName, totalTicks, guard);
 
-        boolean hasPunishGear = !HelperGearSwitcher.parseConfiguredEntries(config.meleePunishGearNames()).isEmpty();
+        boolean hasPunishGear = MaggotKingMicroAssistController.hasMatchingGear(
+                HelperGearSwitcher.parseConfiguredEntries(config.meleePunishGearNames()),
+                cachedInventory,
+                cachedWorn
+        );
         MaggotKingCombatTracker.CombatRole targetRole =
                 combatTracker.resolveTargetCombatRole(totalTicks, hasPunishGear);
         microAssistController.handleGearSwitch(

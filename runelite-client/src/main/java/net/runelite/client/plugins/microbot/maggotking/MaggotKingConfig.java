@@ -178,7 +178,7 @@ public interface MaggotKingConfig extends Config
     )
     default String distanceGearNames()
     {
-        return "Ascension crossbows, Zaryte crossbow, Dragon hunter crossbow, Dragon crossbow, Heavy ballista, Twisted buckler, Dragonfire ward, Necklace of rupture";
+        return "Dragon crossbow, Twisted buckler, Void ranger helm, Elite void top, Elite void robe, Void knight gloves, Ava's assembler, Necklace of anguish";
     }
 
     @ConfigItem(
@@ -190,7 +190,7 @@ public interface MaggotKingConfig extends Config
     )
     default String meleeCrushGearNames()
     {
-        return "Obligator, Inquisitor's mace, Scythe of vitur, Soulreaper axe, Abyssal bludgeon, Zombie axe, Avernic defender, Dragon defender";
+        return "Ursine chainmace, Avernic defender, Serpentine helm, Eclipse moon chestplate, Eclipse moon tassets, Ferocious gloves, Fire cape, Amulet of fury";
     }
 
     @ConfigItem(
@@ -202,7 +202,7 @@ public interface MaggotKingConfig extends Config
     )
     default String meleePunishGearNames()
     {
-        return "Elder maul, Dharok's greataxe";
+        return "Zombie axe";
     }
 
     @ConfigItem(
@@ -214,7 +214,7 @@ public interface MaggotKingConfig extends Config
     )
     default String larvaeBowGearNames()
     {
-        return "Venator bow, Webweaver bow, Bow of faerdhinen, Scorching bow, Magic shortbow (i), Magic shortbow";
+        return "Bow of faerdhinen";
     }
 
     @ConfigItem(

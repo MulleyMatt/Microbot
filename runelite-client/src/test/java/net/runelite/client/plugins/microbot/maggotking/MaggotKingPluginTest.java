@@ -467,6 +467,8 @@ public class MaggotKingPluginTest
         List<NewMenuEntry> dispatched = new ArrayList<>();
         List<Long> sleeps = new ArrayList<>();
         setupDispatcherSeams(controller, dispatched, sleeps);
+        AtomicLong clock = new AtomicLong(10_000L);
+        controller.getGearSwitcher().setClockForTest(clock::get);
 
         Client client = mockAliveClient(99, 99, 99, 99);
         MaggotKingConfig balancedConfig = new MaggotKingConfig()
@@ -511,6 +513,8 @@ public class MaggotKingPluginTest
         List<NewMenuEntry> dispatched = new ArrayList<>();
         List<Long> sleeps = new ArrayList<>();
         setupDispatcherSeams(controller, dispatched, sleeps);
+        AtomicLong clock = new AtomicLong(10_000L);
+        controller.getGearSwitcher().setClockForTest(clock::get);
 
         Client client = mockAliveClient(99, 99, 70, 70);
         setField(plugin, "client", client);
@@ -543,11 +547,11 @@ public class MaggotKingPluginTest
 
         // Even when requesting DISTANCE role, active airborne larva forces LARVAE_BOW gear switch
         List<HelperGearSwitcher.InventoryItemSnapshot> inv = Arrays.asList(
-                new HelperGearSwitcher.InventoryItemSnapshot(0, MaggotKingIds.ITEM_VENATOR_BOW, "Venator bow", false, new String[]{"Wield"}, new String[]{"Wield"}),
-                new HelperGearSwitcher.InventoryItemSnapshot(1, MaggotKingIds.ITEM_INQUISITORS_MACE, "Inquisitor's mace", false, new String[]{"Wield"}, new String[]{"Wield"})
+                new HelperGearSwitcher.InventoryItemSnapshot(0, MaggotKingIds.ITEM_BOW_OF_FAERDHINEN, "Bow of faerdhinen", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.WILD_CAVE_URSINE_CHARGED, "Ursine chainmace", false, new String[]{"Wield"}, new String[]{"Wield"})
         );
         List<HelperGearSwitcher.WornItemSnapshot> worn = Collections.singletonList(
-                new HelperGearSwitcher.WornItemSnapshot(3, MaggotKingIds.ITEM_ZARYTE_XBOW, "Zaryte crossbow")
+                new HelperGearSwitcher.WornItemSnapshot(3, MaggotKingIds.ITEM_DRAGON_XBOW, "Dragon crossbow")
         );
         MaggotKingConfig balancedConfig = new MaggotKingConfig()
         {
@@ -561,7 +565,7 @@ public class MaggotKingPluginTest
                 client, null, balancedConfig, MaggotKingCombatTracker.CombatRole.DISTANCE,
                 plugin.getCombatTracker().hasAirborneLarva(), inv, worn, 1, () -> true);
         assertEquals(1, dispatched.size());
-        assertEquals(MaggotKingIds.ITEM_VENATOR_BOW, dispatched.get(0).getItemId());
+        assertEquals(MaggotKingIds.ITEM_BOW_OF_FAERDHINEN, dispatched.get(0).getItemId());
 
         // OFF profile invokes directly via clientInvoker with zero sleeps
         List<NewMenuEntry> offInvoked = new ArrayList<>();
@@ -580,7 +584,7 @@ public class MaggotKingPluginTest
                 client, null, offConfig, MaggotKingCombatTracker.CombatRole.MELEE_CRUSH,
                 false, inv, worn, 10, () -> true);
         assertEquals(1, offInvoked.size());
-        assertEquals(MaggotKingIds.ITEM_INQUISITORS_MACE, offInvoked.get(0).getItemId());
+        assertEquals(ItemID.WILD_CAVE_URSINE_CHARGED, offInvoked.get(0).getItemId());
         assertTrue(sleeps.isEmpty());
 
         // Even if hasAirborneLarva briefly reads false before expiry, handleGearSwitch holds the 3-tick lock
@@ -590,15 +594,169 @@ public class MaggotKingPluginTest
                 false, inv, worn, 2, () -> true);
         assertTrue("3-tick larvae bow role lock should persist at tick 2 before expiry",
                 controller.getGearSwitcher().isRoleLocked(2));
-        // Still targets LARVAE_BOW (Venator bow), NOT MELEE_CRUSH (Inquisitor's mace)
+        // Still targets LARVAE_BOW (Bow of faerdhinen), NOT MELEE_CRUSH (Ursine chainmace)
         assertEquals(1, dispatched.size());
-        assertEquals(MaggotKingIds.ITEM_VENATOR_BOW, dispatched.get(0).getItemId());
+        assertEquals(MaggotKingIds.ITEM_BOW_OF_FAERDHINEN, dispatched.get(0).getItemId());
 
         // Despawning the airborne larva immediately clears the lock via releaseLarvaeRoleIfCleared
         plugin.onNpcDespawned(new NpcDespawned(larva));
         assertFalse(plugin.getCombatTracker().hasAirborneLarva());
         assertFalse("Despawn should immediately release the larvae bow role lock",
                 controller.getGearSwitcher().isRoleLocked(2));
+    }
+
+    @Test
+    public void testUserEightWaySwitchesPunishMergeAndLarvaeTwoHandedGuard()
+    {
+        MaggotKingMicroAssistController controller = new MaggotKingMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        List<Long> sleeps = new ArrayList<>();
+        setupDispatcherSeams(controller, dispatched, sleeps);
+        AtomicLong clock = new AtomicLong(10_000L);
+        controller.getGearSwitcher().setClockForTest(clock::get);
+
+        Client client = mockAliveClient(99, 99, 70, 70);
+        MaggotKingConfig defaultConfig = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.BALANCED;
+            }
+        };
+
+        List<HelperGearSwitcher.WornItemSnapshot> distanceWorn = Arrays.asList(
+                new HelperGearSwitcher.WornItemSnapshot(0, ItemID.GAME_PEST_ARCHER_HELM, "Void ranger helm"),
+                new HelperGearSwitcher.WornItemSnapshot(1, ItemID.AVAS_ASSEMBLER, "Ava's assembler"),
+                new HelperGearSwitcher.WornItemSnapshot(2, ItemID.ZENYTE_NECKLACE_ENCHANTED, "Necklace of anguish"),
+                new HelperGearSwitcher.WornItemSnapshot(3, ItemID.XBOWS_CROSSBOW_DRAGON, "Dragon crossbow"),
+                new HelperGearSwitcher.WornItemSnapshot(4, ItemID.ELITE_VOID_KNIGHT_TOP, "Elite void top"),
+                new HelperGearSwitcher.WornItemSnapshot(5, ItemID.TWISTED_BUCKLER, "Twisted buckler"),
+                new HelperGearSwitcher.WornItemSnapshot(7, ItemID.ELITE_VOID_KNIGHT_ROBES, "Elite void robe"),
+                new HelperGearSwitcher.WornItemSnapshot(9, ItemID.PEST_VOID_KNIGHT_GLOVES, "Void knight gloves")
+        );
+        List<HelperGearSwitcher.InventoryItemSnapshot> meleeInv = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.WILD_CAVE_URSINE_UNCHARGED, "Ursine chainmace (u)", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.INFERNAL_DEFENDER, "Avernic defender", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(2, ItemID.SERPENTINE_HELM_CHARGED, "Serpentine helm", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(3, ItemID.ECLIPSE_MOON_CHESTPLATE, "Eclipse moon chestplate", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(4, ItemID.ECLIPSE_MOON_TASSETS, "Eclipse moon tassets", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(5, ItemID.FEROCIOUS_GLOVES, "Ferocious gloves", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(6, ItemID.TZHAAR_CAPE_FIRE, "Fire cape", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(7, ItemID.ENCHANTED_ONYX_AMULET, "Amulet of fury", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(8, ItemID.ZOMBIE_AXE, "Zombie axe", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(9, ItemID.BOW_OF_FAERDHINEN, "Bow of faerdhinen", false, new String[]{"Wield"}, new String[]{"Wield"})
+        );
+
+        // 1a. Full 8-way Distance -> Melee Crush (including Ursine chainmace (u)), main-hand before Avernic defender
+        controller.handleGearSwitch(
+                client, null, defaultConfig, MaggotKingCombatTracker.CombatRole.MELEE_CRUSH,
+                false, meleeInv, distanceWorn, 1, () -> true);
+        assertEquals(8, dispatched.size());
+        int ursineIdx = indexOfItem(dispatched, ItemID.WILD_CAVE_URSINE_UNCHARGED);
+        int avernicIdx = indexOfItem(dispatched, ItemID.INFERNAL_DEFENDER);
+        assertTrue(ursineIdx >= 0 && avernicIdx >= 0 && ursineIdx < avernicIdx);
+
+        // 1b. Full 8-way Melee Crush -> Distance, Dragon crossbow before Twisted buckler
+        List<HelperGearSwitcher.WornItemSnapshot> meleeWorn = Arrays.asList(
+                new HelperGearSwitcher.WornItemSnapshot(0, ItemID.SERPENTINE_HELM_CHARGED, "Serpentine helm"),
+                new HelperGearSwitcher.WornItemSnapshot(1, ItemID.TZHAAR_CAPE_FIRE, "Fire cape"),
+                new HelperGearSwitcher.WornItemSnapshot(2, ItemID.ENCHANTED_ONYX_AMULET, "Amulet of fury"),
+                new HelperGearSwitcher.WornItemSnapshot(3, ItemID.WILD_CAVE_URSINE_UNCHARGED, "Ursine chainmace (u)"),
+                new HelperGearSwitcher.WornItemSnapshot(4, ItemID.ECLIPSE_MOON_CHESTPLATE, "Eclipse moon chestplate"),
+                new HelperGearSwitcher.WornItemSnapshot(5, ItemID.INFERNAL_DEFENDER, "Avernic defender"),
+                new HelperGearSwitcher.WornItemSnapshot(7, ItemID.ECLIPSE_MOON_TASSETS, "Eclipse moon tassets"),
+                new HelperGearSwitcher.WornItemSnapshot(9, ItemID.FEROCIOUS_GLOVES, "Ferocious gloves")
+        );
+        List<HelperGearSwitcher.InventoryItemSnapshot> distanceInv = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.XBOWS_CROSSBOW_DRAGON, "Dragon crossbow", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.TWISTED_BUCKLER, "Twisted buckler", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(2, ItemID.GAME_PEST_ARCHER_HELM, "Void ranger helm", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(3, ItemID.ELITE_VOID_KNIGHT_TOP, "Elite void top", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(4, ItemID.ELITE_VOID_KNIGHT_ROBES, "Elite void robe", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(5, ItemID.PEST_VOID_KNIGHT_GLOVES, "Void knight gloves", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(6, ItemID.AVAS_ASSEMBLER, "Ava's assembler", false, new String[]{"Wear"}, new String[]{"Wear"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(7, ItemID.ZENYTE_NECKLACE_ENCHANTED, "Necklace of anguish", false, new String[]{"Wear"}, new String[]{"Wear"})
+        );
+        dispatched.clear();
+        controller.handleGearSwitch(
+                client, null, defaultConfig, MaggotKingCombatTracker.CombatRole.DISTANCE,
+                false, distanceInv, meleeWorn, 4, () -> true);
+        assertEquals(8, dispatched.size());
+        int dcbIdx = indexOfItem(dispatched, ItemID.XBOWS_CROSSBOW_DRAGON);
+        int bucklerIdx = indexOfItem(dispatched, ItemID.TWISTED_BUCKLER);
+        assertTrue(dcbIdx >= 0 && bucklerIdx >= 0 && dcbIdx < bucklerIdx);
+
+        // 2. MELEE_CRUSH -> MELEE_PUNISH swaps ONLY Zombie axe; returning swaps ONLY Ursine chainmace
+        dispatched.clear();
+        controller.handleGearSwitch(
+                client, null, defaultConfig, MaggotKingCombatTracker.CombatRole.MELEE_PUNISH,
+                false, meleeInv, meleeWorn, 7, () -> true);
+        assertEquals(1, dispatched.size());
+        assertEquals(ItemID.ZOMBIE_AXE, dispatched.get(0).getItemId());
+
+        List<HelperGearSwitcher.WornItemSnapshot> punishWorn = new ArrayList<>(meleeWorn);
+        punishWorn.set(3, new HelperGearSwitcher.WornItemSnapshot(3, ItemID.ZOMBIE_AXE, "Zombie axe"));
+        dispatched.clear();
+        controller.handleGearSwitch(
+                client, null, defaultConfig, MaggotKingCombatTracker.CombatRole.MELEE_CRUSH,
+                false, meleeInv, punishWorn, 10, () -> true);
+        assertEquals(1, dispatched.size());
+        assertEquals(ItemID.WILD_CAVE_URSINE_UNCHARGED, dispatched.get(0).getItemId());
+
+        // 3. DISTANCE -> MELEE_PUNISH equips Zombie axe + Avernic defender + full melee armor
+        dispatched.clear();
+        controller.handleGearSwitch(
+                client, null, defaultConfig, MaggotKingCombatTracker.CombatRole.MELEE_PUNISH,
+                false, meleeInv, distanceWorn, 13, () -> true);
+        assertEquals(8, dispatched.size());
+        int zaxeIdx = indexOfItem(dispatched, ItemID.ZOMBIE_AXE);
+        int punishAvernicIdx = indexOfItem(dispatched, ItemID.INFERNAL_DEFENDER);
+        assertTrue(zaxeIdx >= 0 && punishAvernicIdx >= 0 && zaxeIdx < punishAvernicIdx);
+        assertEquals(-1, indexOfItem(dispatched, ItemID.WILD_CAVE_URSINE_UNCHARGED));
+
+        // 4. hasMatchingGear returns false when Zombie axe is absent
+        List<String> punishEntries = HelperGearSwitcher.parseConfiguredEntries(defaultConfig.meleePunishGearNames());
+        assertFalse(MaggotKingMicroAssistController.hasMatchingGear(punishEntries, distanceInv, distanceWorn));
+        assertTrue(MaggotKingMicroAssistController.hasMatchingGear(punishEntries, meleeInv, distanceWorn));
+        assertTrue(MaggotKingMicroAssistController.hasMatchingGear(punishEntries, distanceInv, punishWorn));
+
+        // 5. LARVAE_BOW (Bow of faerdhinen): succeeds with 1 free slot, blocks when 28/28 full holding 1H+offhand
+        dispatched.clear();
+        controller.handleGearSwitch(
+                client, null, defaultConfig, MaggotKingCombatTracker.CombatRole.LARVAE_BOW,
+                true, meleeInv, distanceWorn, 16, () -> true);
+        assertFalse(controller.isLastSwitchBlockedTwoHanded());
+        assertEquals(1, dispatched.size());
+        assertEquals(ItemID.BOW_OF_FAERDHINEN, dispatched.get(0).getItemId());
+
+        List<HelperGearSwitcher.InventoryItemSnapshot> fullInv = new ArrayList<>();
+        fullInv.add(new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.BOW_OF_FAERDHINEN, "Bow of faerdhinen", false, new String[]{"Wield"}, new String[]{"Wield"}));
+        for (int slot = 1; slot < 28; slot++)
+        {
+            fullInv.add(new HelperGearSwitcher.InventoryItemSnapshot(slot, ItemID.ANGLERFISH, "Anglerfish", false, new String[]{"Eat"}, new String[]{"Eat"}));
+        }
+        dispatched.clear();
+        clock.addAndGet(2_000L);
+        controller.handleGearSwitch(
+                client, null, defaultConfig, MaggotKingCombatTracker.CombatRole.LARVAE_BOW,
+                true, fullInv, distanceWorn, 19, () -> true);
+        assertTrue(controller.isLastSwitchBlockedTwoHanded());
+        assertTrue(dispatched.isEmpty());
+    }
+
+    private static int indexOfItem(List<NewMenuEntry> entries, int itemId)
+    {
+        for (int i = 0; i < entries.size(); i++)
+        {
+            if (entries.get(i).getItemId() == itemId)
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     @Test
@@ -619,6 +777,8 @@ public class MaggotKingPluginTest
         List<NewMenuEntry> dispatched = new ArrayList<>();
         List<Long> sleeps = new ArrayList<>();
         setupDispatcherSeams(controller, dispatched, sleeps);
+        AtomicLong clock = new AtomicLong(10_000L);
+        controller.getGearSwitcher().setClockForTest(clock::get);
 
         Client client = mockAliveClient(99, 99, 70, 70);
         Widget specOrb = mock(Widget.class);
@@ -662,6 +822,26 @@ public class MaggotKingPluginTest
         when(client.getVarpValue(MaggotKingIds.VARP_SA_ATTACK)).thenReturn(0);
         controller.handleAutoSpecOrb(client, null, config, MaggotKingIds.ITEM_INQUISITORS_MACE, "Inquisitor's mace", 20, () -> true);
         assertTrue(dispatched.isEmpty());
+
+        // Weapon with valid spec cost that is NOT in specWeaponNames() must NOT trigger spec orb
+        MaggotKingConfig customSpecConfig = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.OFF;
+            }
+
+            @Override
+            public String specWeaponNames()
+            {
+                return "Dragon claws";
+            }
+        };
+        controller.handleAutoSpecOrb(client, null, customSpecConfig, MaggotKingIds.ITEM_ZARYTE_XBOW, "Zaryte crossbow", 25, () -> true);
+        assertTrue(dispatched.isEmpty());
+        controller.handleAutoSpecOrb(client, null, customSpecConfig, MaggotKingIds.ITEM_DRAGON_CLAWS, "Dragon claws", 25, () -> true);
+        assertEquals(1, dispatched.size());
     }
 
     @Test
@@ -673,6 +853,8 @@ public class MaggotKingPluginTest
         List<NewMenuEntry> dispatched = new ArrayList<>();
         List<Long> sleeps = new ArrayList<>();
         setupDispatcherSeams(controller, dispatched, sleeps);
+        AtomicLong clock = new AtomicLong(10_000L);
+        controller.getGearSwitcher().setClockForTest(clock::get);
 
         // Low prayer (20/70), medal timer idle (0) -> activate Dull ancient medal before prayer potion
         Client client = mockAliveClient(90, 99, 20, 70);

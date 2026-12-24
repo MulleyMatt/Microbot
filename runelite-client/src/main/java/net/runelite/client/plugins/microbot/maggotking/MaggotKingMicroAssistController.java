@@ -382,6 +382,74 @@ public class MaggotKingMicroAssistController
         return HelperGearSwitcher.buildManualWeaponStyleMap(inventory, meleeSpec, melee, magic, ranged);
     }
 
+    public static List<String> buildMeleePunishEntries(List<String> punishEntries, List<String> meleeEntries)
+    {
+        List<String> merged = new ArrayList<>();
+        if (punishEntries != null)
+        {
+            for (String entry : punishEntries)
+            {
+                if (entry != null && !entry.isEmpty())
+                {
+                    merged.add(entry);
+                }
+            }
+        }
+        if (meleeEntries != null)
+        {
+            for (String entry : meleeEntries)
+            {
+                if (entry == null || entry.isEmpty())
+                {
+                    continue;
+                }
+                if (!HelperGearSwitcher.isWeaponItem(-1, entry) || HelperGearSwitcher.isOffhandItem(-1, entry))
+                {
+                    merged.add(entry);
+                }
+            }
+        }
+        return merged;
+    }
+
+    public static boolean hasMatchingGear(
+            List<String> entries,
+            List<HelperGearSwitcher.InventoryItemSnapshot> inventory,
+            List<HelperGearSwitcher.WornItemSnapshot> worn)
+    {
+        if (entries == null || entries.isEmpty())
+        {
+            return false;
+        }
+        if (inventory != null)
+        {
+            for (HelperGearSwitcher.InventoryItemSnapshot item : inventory)
+            {
+                if (item != null
+                        && !item.isNoted()
+                        && !HelperGearSwitcher.isUnusableBrokenItem(item.getItemId(), item.getItemName())
+                        && HelperGearSwitcher.matchesAnyConfiguredEntry(entries, item.getItemId(), item.getItemName()))
+                {
+                    return true;
+                }
+            }
+        }
+        if (worn != null)
+        {
+            for (HelperGearSwitcher.WornItemSnapshot item : worn)
+            {
+                if (item != null
+                        && item.getItemId() > 0
+                        && !HelperGearSwitcher.isUnusableBrokenItem(item.getItemId(), item.getItemName())
+                        && HelperGearSwitcher.matchesAnyConfiguredEntry(entries, item.getItemId(), item.getItemName()))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public void handleGearSwitch(
             Client client,
             ClientThread clientThread,
@@ -435,7 +503,8 @@ public class MaggotKingMicroAssistController
                 targetEntries = bowEntries;
                 break;
             case MELEE_PUNISH:
-                targetEntries = punishEntries.isEmpty() ? meleeEntries : punishEntries;
+                List<String> mergedPunish = buildMeleePunishEntries(punishEntries, meleeEntries);
+                targetEntries = mergedPunish.isEmpty() ? meleeEntries : mergedPunish;
                 break;
             case MELEE_CRUSH:
                 targetEntries = meleeEntries;
@@ -550,6 +619,11 @@ public class MaggotKingMicroAssistController
         }
         int cost = getSpecCostForWeapon(equippedWeaponId, equippedWeaponName);
         if (cost <= 0)
+        {
+            return;
+        }
+        List<String> specEntries = HelperGearSwitcher.parseConfiguredEntries(config.specWeaponNames());
+        if (!HelperGearSwitcher.matchesAnyConfiguredEntry(specEntries, equippedWeaponId, equippedWeaponName))
         {
             return;
         }
