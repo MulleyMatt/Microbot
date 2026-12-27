@@ -171,4 +171,23 @@ public class BossRecorderPathsAndLocatorTest
         assertEquals(BossRecorderPaths.LOCAL_TEMP_FOLDER_NAME,
             BossRecorderPaths.resolveLocalTempDir().getFileName().toString());
     }
+
+    @Test
+    public void testTelemetrySidecarPathHelpers()
+    {
+        Path tempDir = tempFolder.getRoot().toPath().resolve("temp");
+        Path videoTemp = tempDir.resolve(".2026-12-27_14-00-00_Maggot_King.recording.mp4");
+        assertEquals(
+            tempDir.resolve(".2026-12-27_14-00-00_Maggot_King.recording.telemetry.jsonl"),
+            BossRecorderPaths.buildTelemetryTempFile(videoTemp));
+
+        Path targetDir = tempFolder.getRoot().toPath().resolve("final");
+        Path videoFinal = targetDir.resolve("2026-12-27_14-00-00_Maggot_King_death.mp4");
+        assertEquals(
+            targetDir.resolve("2026-12-27_14-00-00_Maggot_King_death.telemetry.jsonl"),
+            BossRecorderPaths.buildTelemetryFinalFile(videoFinal));
+
+        assertEquals(null, BossRecorderPaths.buildTelemetryTempFile(null));
+        assertEquals(null, BossRecorderPaths.buildTelemetryFinalFile(null));
+    }
 }

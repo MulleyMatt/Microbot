@@ -55,7 +55,8 @@ public class FfmpegVideoEncoder
     private final StringBuilder stderrBuffer = new StringBuilder();
     private final Object stderrLock = new Object();
 
-    private long firstFrameNanos = -1L;
+    private boolean hasFirstFrame;
+    private long firstFrameNanos;
     private long framesWritten;
     private byte[] lastFrameBytes;
     private boolean finished;
@@ -117,6 +118,22 @@ public class FfmpegVideoEncoder
         }
     }
 
+    public boolean hasFirstFrame()
+    {
+        synchronized (lifecycleLock)
+        {
+            return hasFirstFrame;
+        }
+    }
+
+    public long getFirstFrameNanos()
+    {
+        synchronized (lifecycleLock)
+        {
+            return firstFrameNanos;
+        }
+    }
+
     public void writeFrame(byte[] bgr24, long timestampNanos) throws IOException
     {
         synchronized (lifecycleLock)
@@ -132,8 +149,9 @@ public class FfmpegVideoEncoder
                     "Expected BGR24 length " + expectedLength + " but got " + bgr24.length);
             }
 
-            if (firstFrameNanos < 0L)
+            if (!hasFirstFrame)
             {
+                hasFirstFrame = true;
                 firstFrameNanos = timestampNanos;
                 stdin.write(bgr24);
                 framesWritten = 1L;

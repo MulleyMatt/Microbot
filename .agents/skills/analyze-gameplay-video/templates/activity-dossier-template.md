@@ -7,18 +7,19 @@
 | Plugin Package | `net.runelite.client.plugins.microbot.<pkg>` |
 | Key Plugin Files | `<Plugin>.java`, `<Routes/Solver>.java`, overlays |
 | Static Entity Ref | [`entities/<file>.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/<file>.md) §<N> |
+| Local Folder | Unset |
 | Drive Folder ID | Unset |
 | Videos Analyzed | 0 |
 | Last Updated | YYYY-MM-DD |
 
-> Keep verified `gameval` ID tables inside `create-helper-plugin/references/entities/`. This dossier stores compounding split benchmarks, route/timing evidence, overlay defects, and upgrade history across recorded runs. Never record RSNs, private messages, or clan chat.
+> Keep verified `gameval` ID tables inside `create-helper-plugin/references/entities/`. This dossier stores compounding split benchmarks, active route/timing evidence, overlay defects, and upgrade history across recorded runs. Never record RSNs, private messages, or clan chat.
 
 ## 1. Video Run Log
 
-| Run # | Date | Drive ID / File | Rank / Mode | Time / Rate / Par Delta | Key Takeaway |
-|---|---|---|---|---|---|
+| Run # | Date | Drive ID / File | Rank / Mode | Time / Rate / Par Delta | Sidecar | Key Takeaway |
+|---|---|---|---|---|---|---|
 
-## 2. Observed Setup, Config Modes & Player Preferences
+## 2. Observed Setup, Config Modes & Player Preferences (Baseline + Deltas)
 
 - **Config Modes & Toggles**: Not yet recorded.
 - **Manual vs Auto Preferences**: Not yet recorded.
@@ -38,6 +39,10 @@ Status tags: `OPEN (P0/P1/P2)`, `IMPLEMENTED (Pending Verification)`, `VERIFIED 
 
 | ID | Priority | Status | Upgrade / Bugfix | Evidence & Target File |
 |---|---|---|---|---|
+
+### Resolved History
+
+- None yet.
 
 ## 6. Watchlist for Next Video
 

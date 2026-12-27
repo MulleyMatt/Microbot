@@ -41,7 +41,35 @@ NAMED_ROIS = {
     "minimap": (0.68, 0.00, 1.00, 0.38),
     "prayer": (0.68, 0.50, 1.00, 1.00),
     "chat": (0.00, 0.75, 0.45, 1.00),
+    "arena": (0.14, 0.10, 0.84, 0.88),
+    "orbs": (0.73, 0.06, 0.84, 0.25),
+    "compass": (0.73, 0.00, 1.00, 0.26),
+    "buffs": (0.00, 0.08, 0.34, 0.42),
+    "inventory": (0.68, 0.50, 0.99, 0.90),
 }
+
+
+def find_adjacent_sidecar(path: str) -> Optional[str]:
+    """Return adjacent .telemetry.jsonl sidecar path if one exists beside the given MP4."""
+    abs_path = os.path.abspath(path)
+    if abs_path.lower().endswith(".telemetry.jsonl") and os.path.isfile(abs_path):
+        return abs_path
+    p = Path(abs_path)
+    candidate = p.with_suffix(".telemetry.jsonl")
+    if candidate.is_file():
+        return str(candidate)
+    return None
+
+
+def apply_scale(img: np.ndarray, scale: float) -> np.ndarray:
+    """Scale image crisply (INTER_NEAREST for upscaling pixel art, INTER_AREA for downscaling)."""
+    if scale is None or abs(scale - 1.0) < 1e-3:
+        return img
+    h, w = img.shape[:2]
+    nw = max(1, int(round(w * scale)))
+    nh = max(1, int(round(h * scale)))
+    interp = cv2.INTER_NEAREST if scale > 1.0 else cv2.INTER_AREA
+    return cv2.resize(img, (nw, nh), interpolation=interp)
 
 
 def resolve_binary(name: str) -> Optional[str]:
@@ -161,9 +189,10 @@ def parse_roi(spec: str, width: int, height: int) -> Tuple[int, int, int, int]:
         x1, y1, x2, y2 = NAMED_ROIS[key]
         return norm_roi_to_pixels((x1, y1, x2, y2), width, height)
 
-    parts = [p.strip() for p in spec.split(",")]
+    sep = ":" if ":" in spec and "," not in spec else ","
+    parts = [p.strip() for p in spec.split(sep)]
     if len(parts) != 4:
-        raise ValueError(f"Invalid ROI '{spec}'. Expected preset name or x1,y1,x2,y2.")
+        raise ValueError(f"Invalid ROI '{spec}'. Expected preset name or x1,y1,x2,y2 (or x1:y1:x2:y2).")
     vals = [float(p) for p in parts]
     if all(0.0 <= v <= 1.0 for v in vals):
         return norm_roi_to_pixels((vals[0], vals[1], vals[2], vals[3]), width, height)
@@ -278,12 +307,14 @@ def probe_video_info(video_path: str) -> Dict:
         cap.release()
 
     info["duration_mmss"] = format_mmss(info["duration_sec"])
+    info["sidecar_path"] = find_adjacent_sidecar(abs_path)
     boss_fps = 2.0 if info["duration_sec"] <= 360.0 else 1.0
     info["recommended"] = {
         "boss_fps": boss_fps,
         "activity_fps": 1.0,
         "max_width": 1280,
         "read_file_direct_ok": info["size_mb"] <= 90.0,
+        "strategy": "review_and_pack" if info["has_audio"] else "pack_png",
     }
     return info
 
@@ -421,7 +452,9 @@ def pad_to_canvas(panels: List[Tuple[str, np.ndarray]], target_cols: int = 2, bg
     labeled: List[np.ndarray] = []
     for title, crop in panels:
         canvas = crop.copy()
-        draw_label(canvas, title, (8, 22), scale=0.55)
+        font_scale = max(0.55, min(1.3, canvas.shape[1] / 900.0))
+        y_org = max(22, int(round(28 * font_scale)))
+        draw_label(canvas, title, (8, y_org), scale=font_scale)
         labeled.append(canvas)
 
     rows: List[np.ndarray] = []
@@ -444,17 +477,63 @@ def pad_to_canvas(panels: List[Tuple[str, np.ndarray]], target_cols: int = 2, bg
     return cv2.vconcat(final_rows)
 
 
-def extract_composite_crop(frame: np.ndarray, preset: str, stamp_sec: float) -> np.ndarray:
+def extract_composite_crop(frame: np.ndarray, preset: str, stamp_sec: float, scale: float = 1.0) -> np.ndarray:
     h, w = frame.shape[:2]
     rois = BOSS_PRESET_ROIS if preset == "boss" else ACTIVITY_PRESET_ROIS
     panels: List[Tuple[str, np.ndarray]] = []
     for name, norm in rois.items():
         x1, y1, x2, y2 = norm_roi_to_pixels(norm, w, h)
-        panels.append((name.upper(), frame[y1:y2, x1:x2]))
+        panels.append((name.upper(), apply_scale(frame[y1:y2, x1:x2], scale)))
     comp = pad_to_canvas(panels, target_cols=2)
     header = np.full((34, comp.shape[1], 3), 18, dtype=np.uint8)
     draw_label(header, f"{preset.upper()} t={stamp_sec:.2f}s ({format_mmss(stamp_sec)})  src={w}x{h}", (10, 24), scale=0.65)
     return cv2.vconcat([header, comp])
+
+
+def compose_multi_roi(frame: np.ndarray, roi_specs: List[str], scale: float = 1.0) -> np.ndarray:
+    """Compose one or more ROIs side-by-side at matching height with crisp scaling."""
+    h, w = frame.shape[:2]
+    crops: List[np.ndarray] = []
+    for spec in roi_specs:
+        x1, y1, x2, y2 = parse_roi(spec, w, h)
+        crops.append(apply_scale(frame[y1:y2, x1:x2].copy(), scale))
+    if len(crops) == 1:
+        return crops[0]
+    target_h = max(c.shape[0] for c in crops)
+    normed: List[np.ndarray] = []
+    for c in crops:
+        if c.shape[0] != target_h:
+            nw = max(1, int(round(c.shape[1] * target_h / c.shape[0])))
+            interp = cv2.INTER_NEAREST if target_h > c.shape[0] else cv2.INTER_AREA
+            c = cv2.resize(c, (nw, target_h), interpolation=interp)
+        normed.append(c)
+    sep = np.full((target_h, 3, 3), 60, dtype=np.uint8)
+    interleaved: List[np.ndarray] = []
+    for idx, c in enumerate(normed):
+        if idx > 0:
+            interleaved.append(sep)
+        interleaved.append(c)
+    return cv2.hconcat(interleaved)
+
+
+def cap_width(img: np.ndarray, max_width: int) -> np.ndarray:
+    if max_width > 0 and img.shape[1] > max_width:
+        ratio = float(max_width) / float(img.shape[1])
+        return cv2.resize(img, (max_width, max(1, int(round(img.shape[0] * ratio)))), interpolation=cv2.INTER_AREA)
+    return img
+
+
+def get_video_duration_and_size(video_path: str) -> Tuple[float, int, int]:
+    cap = cv2.VideoCapture(os.path.abspath(video_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Cannot open video: {video_path}")
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    cap.release()
+    dur = frames / fps if fps > 0 and frames > 0 else 0.0
+    return dur, w, h
 
 
 def draw_calibration_grid(frame: np.ndarray) -> np.ndarray:
@@ -490,9 +569,10 @@ def cmd_probe(args: argparse.Namespace) -> int:
         print(f"Size: {info['size_mb']} MB (direct read_file ok: {info['recommended']['read_file_direct_ok']})")
         print(f"Video: {info['width']}x{info['height']} @ {info['fps']} FPS, {info['frame_count']} frames, {info['duration_sec']}s ({info['duration_mmss']})")
         print(f"Audio: {info['has_audio']} (codec={info['audio_codec']}, channels={info['audio_channels']})")
+        print(f"Sidecar: {info['sidecar_path'] or 'NONE'}")
         print(f"ffmpeg: {info['ffmpeg_path'] or 'MISSING'}")
         print(f"ffprobe: {info['ffprobe_path'] or 'MISSING'}")
-        print(f"Recommended: boss={info['recommended']['boss_fps']} FPS, activity={info['recommended']['activity_fps']} FPS, max_width={info['recommended']['max_width']}")
+        print(f"Recommended: strategy={info['recommended']['strategy']}, boss={info['recommended']['boss_fps']} FPS, activity={info['recommended']['activity_fps']} FPS, max_width={info['recommended']['max_width']}")
     return 0
 
 
@@ -621,7 +701,7 @@ def cmd_crops(args: argparse.Namespace) -> int:
 
         if args.preset in ("boss", "activity"):
             comp_path = os.path.join(out_dir, f"crop_{token}.png")
-            cv2.imwrite(comp_path, extract_composite_crop(frame, args.preset, sec))
+            cv2.imwrite(comp_path, extract_composite_crop(frame, args.preset, sec, scale=args.scale))
             written.append(comp_path)
 
         if args.full or args.preset == "full":
@@ -631,7 +711,7 @@ def cmd_crops(args: argparse.Namespace) -> int:
 
         if args.roi:
             x1, y1, x2, y2 = parse_roi(args.roi, w, h)
-            roi_img = frame[y1:y2, x1:x2].copy()
+            roi_img = apply_scale(frame[y1:y2, x1:x2].copy(), args.scale)
             draw_label(roi_img, f"ROI t={sec:.2f}s ({format_mmss(sec)})", (8, 22), scale=0.55)
             roi_path = os.path.join(out_dir, f"roi_{token}.png")
             cv2.imwrite(roi_path, roi_img)
@@ -640,6 +720,13 @@ def cmd_crops(args: argparse.Namespace) -> int:
     cap.release()
     print(json.dumps({"out_dir": out_dir, "count": len(written), "files": written}, indent=2))
     return 0
+
+
+def parse_roi_list(rois_arg: Optional[str], fallback_roi: str) -> List[str]:
+    if not rois_arg:
+        return [fallback_roi]
+    items = [part.strip() for part in rois_arg.split(",") if part.strip()]
+    return items if items else [fallback_roi]
 
 
 def cmd_burst(args: argparse.Namespace) -> int:
@@ -653,15 +740,17 @@ def cmd_burst(args: argparse.Namespace) -> int:
     if not cap.isOpened():
         raise RuntimeError(f"Cannot open video: {args.video}")
 
+    roi_specs = parse_roi_list(getattr(args, "rois", None), args.roi)
+    scale = getattr(args, "scale", 1.0)
+    max_width = getattr(args, "max_width", 2200)
+
     frames: List[Tuple[str, np.ndarray]] = []
     saved_frames: List[str] = []
     sec = args.start
     while sec <= args.end + 1e-6:
         frame = read_frame_at(cap, sec)
         if frame is not None:
-            h, w = frame.shape[:2]
-            x1, y1, x2, y2 = parse_roi(args.roi, w, h)
-            crop = frame[y1:y2, x1:x2].copy()
+            crop = compose_multi_roi(frame, roi_specs, scale=scale)
             label = f"t={sec:.2f}s ({format_mmss(sec)})"
             if args.no_sheet or args.save_frames:
                 f_path = os.path.join(out_dir, f"burst_{format_stamp_token(sec)}.png")
@@ -676,10 +765,7 @@ def cmd_burst(args: argparse.Namespace) -> int:
     sheet_path = None
     if not args.no_sheet and frames:
         sheet = pad_to_canvas(frames, target_cols=max(1, args.cols))
-        max_w = 1800
-        if sheet.shape[1] > max_w:
-            scale = float(max_w) / float(sheet.shape[1])
-            sheet = cv2.resize(sheet, (max_w, max(1, int(round(sheet.shape[0] * scale)))), interpolation=cv2.INTER_AREA)
+        sheet = cap_width(sheet, max_width)
         sheet_name = f"burst_{format_stamp_token(args.start)}_{format_stamp_token(args.end)}.png"
         sheet_path = os.path.join(out_dir, sheet_name)
         cv2.imwrite(sheet_path, sheet)
@@ -687,6 +773,7 @@ def cmd_burst(args: argparse.Namespace) -> int:
     print(json.dumps({
         "out_dir": out_dir,
         "frames": len(frames),
+        "rois": roi_specs,
         "sheet": sheet_path,
         "saved_frames": saved_frames,
     }, indent=2))
@@ -694,12 +781,16 @@ def cmd_burst(args: argparse.Namespace) -> int:
 
 
 def cmd_sheet(args: argparse.Namespace) -> int:
-    stamps = parse_stamps(args.stamps)[:16]
+    max_tiles = max(1, getattr(args, "max_tiles", 24))
+    stamps = parse_stamps(args.stamps)[:max_tiles]
     out_path = os.path.abspath(args.out)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     cap = cv2.VideoCapture(os.path.abspath(args.video))
     if not cap.isOpened():
         raise RuntimeError(f"Cannot open video: {args.video}")
+
+    scale = getattr(args, "scale", 1.0)
+    max_width = getattr(args, "max_width", 2200)
 
     tiles: List[Tuple[str, np.ndarray]] = []
     for sec in stamps:
@@ -714,7 +805,7 @@ def cmd_sheet(args: argparse.Namespace) -> int:
         else:
             px1, py1, px2, py2 = norm_roi_to_pixels((0.68, 0.08, 1.00, 0.38), w, h)
         side = frame[py1:py2, px1:px2]
-        target_h = 220
+        target_h = max(120, int(round(220 * max(0.5, scale))))
         hud_r = cv2.resize(hud, (max(1, int(round(hud.shape[1] * target_h / hud.shape[0]))), target_h), interpolation=cv2.INTER_AREA)
         side_r = cv2.resize(side, (max(1, int(round(side.shape[1] * target_h / side.shape[0]))), target_h), interpolation=cv2.INTER_AREA)
         strip = cv2.hconcat([hud_r, side_r])
@@ -724,12 +815,544 @@ def cmd_sheet(args: argparse.Namespace) -> int:
     if not tiles:
         raise RuntimeError("No frames extracted for contact sheet.")
     sheet = pad_to_canvas(tiles, target_cols=max(1, args.cols))
-    max_w = 1800
-    if sheet.shape[1] > max_w:
-        scale = float(max_w) / float(sheet.shape[1])
-        sheet = cv2.resize(sheet, (max_w, max(1, int(round(sheet.shape[0] * scale)))), interpolation=cv2.INTER_AREA)
+    sheet = cap_width(sheet, max_width)
     cv2.imwrite(out_path, sheet)
     print(json.dumps({"out": out_path, "tiles": len(tiles), "width": sheet.shape[1], "height": sheet.shape[0]}, indent=2))
+    return 0
+
+
+def generate_overview_pages(
+    video_path: str,
+    out_dir: str,
+    start: float,
+    end: float,
+    step: float,
+    roi: str,
+    cols: int,
+    per_page: int,
+    tile_width: int,
+    max_width: int,
+    prefix: str = "overview",
+) -> Dict:
+    os.makedirs(out_dir, exist_ok=True)
+    dur, _, _ = get_video_duration_and_size(video_path)
+    stop = min(dur, end) if end > 0 else dur
+    if stop <= start:
+        stop = dur
+    if step <= 0:
+        raise ValueError("--step must be > 0")
+
+    cap = cv2.VideoCapture(os.path.abspath(video_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Cannot open video: {video_path}")
+
+    tiles: List[Tuple[str, np.ndarray]] = []
+    sec = start
+    while sec <= stop + 1e-6:
+        frame = read_frame_at(cap, sec)
+        if frame is not None:
+            h, w = frame.shape[:2]
+            x1, y1, x2, y2 = parse_roi(roi, w, h)
+            crop = frame[y1:y2, x1:x2]
+            if tile_width > 0 and crop.shape[1] != tile_width:
+                scale = float(tile_width) / float(crop.shape[1])
+                interp = cv2.INTER_NEAREST if scale > 1.0 else cv2.INTER_AREA
+                crop = cv2.resize(crop, (tile_width, max(1, int(round(crop.shape[0] * scale)))), interpolation=interp)
+            tiles.append((f"t={sec:.0f}s ({format_mmss(sec)})", crop))
+        sec += step
+    cap.release()
+
+    pages: List[str] = []
+    page_size = max(1, per_page)
+    for page_idx in range(0, len(tiles), page_size):
+        chunk = tiles[page_idx : page_idx + page_size]
+        sheet = cap_width(pad_to_canvas(chunk, target_cols=max(1, cols)), max_width)
+        page_num = (page_idx // page_size) + 1
+        out_path = os.path.join(out_dir, f"{prefix}_p{page_num:02d}.png")
+        cv2.imwrite(out_path, sheet)
+        pages.append(out_path)
+    return {
+        "out_dir": out_dir,
+        "pages": pages,
+        "total_frames": len(tiles),
+        "step": step,
+        "roi": roi,
+    }
+
+
+def generate_timeline_pages(
+    video_path: str,
+    out_path_single: Optional[str],
+    out_dir: Optional[str],
+    roi: str,
+    start: float,
+    end: float,
+    step: float,
+    scale: float,
+    cols: int,
+    per_page: int,
+    max_width: int,
+    prefix: str = "timeline",
+) -> Dict:
+    if not out_path_single and not out_dir:
+        raise ValueError("Provide either --out or --out-dir.")
+    dur, _, _ = get_video_duration_and_size(video_path)
+    stop = min(dur, end) if end > 0 else dur
+    if stop <= start:
+        stop = dur
+    if step <= 0:
+        raise ValueError("--step must be > 0")
+
+    target_dir = os.path.abspath(out_dir) if out_dir else os.path.dirname(os.path.abspath(out_path_single))
+    os.makedirs(target_dir, exist_ok=True)
+    stem = Path(out_path_single).stem if out_path_single else prefix
+
+    cap = cv2.VideoCapture(os.path.abspath(video_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Cannot open video: {video_path}")
+
+    tiles: List[Tuple[str, np.ndarray]] = []
+    sec = start
+    while sec <= stop + 1e-6:
+        frame = read_frame_at(cap, sec)
+        if frame is not None:
+            h, w = frame.shape[:2]
+            x1, y1, x2, y2 = parse_roi(roi, w, h)
+            crop = apply_scale(frame[y1:y2, x1:x2], scale)
+            tiles.append((f"t={sec:.0f}s ({format_mmss(sec)})", crop))
+        sec += step
+    cap.release()
+
+    pages: List[str] = []
+    page_size = max(1, per_page)
+    total_pages = max(1, math.ceil(len(tiles) / float(page_size))) if tiles else 0
+    for page_idx in range(0, len(tiles), page_size):
+        chunk = tiles[page_idx : page_idx + page_size]
+        sheet = cap_width(pad_to_canvas(chunk, target_cols=max(1, cols)), max_width)
+        page_num = (page_idx // page_size) + 1
+        if out_path_single and total_pages == 1:
+            out_file = os.path.abspath(out_path_single)
+        else:
+            out_file = os.path.join(target_dir, f"{stem}_p{page_num:02d}.png")
+        cv2.imwrite(out_file, sheet)
+        pages.append(out_file)
+
+    return {
+        "out_dir": target_dir,
+        "pages": pages,
+        "total_frames": len(tiles),
+        "step": step,
+        "roi": roi,
+        "scale": scale,
+    }
+
+
+def cmd_overview(args: argparse.Namespace) -> int:
+    res = generate_overview_pages(
+        args.video,
+        os.path.abspath(args.out_dir),
+        args.start,
+        args.end,
+        args.step,
+        args.roi,
+        args.cols,
+        args.per_page,
+        args.tile_width,
+        args.max_width,
+    )
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def cmd_timeline(args: argparse.Namespace) -> int:
+    res = generate_timeline_pages(
+        args.video,
+        args.out,
+        args.out_dir,
+        args.roi,
+        args.start,
+        args.end,
+        args.step,
+        args.scale,
+        args.cols,
+        args.per_page,
+        args.max_width,
+        prefix=f"{args.roi.replace(',', '_')}_timeline",
+    )
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def poison_bucket(val: int) -> str:
+    if val < -38:
+        return "antivenom"
+    if val < 0:
+        return "antipoison"
+    if val == 0:
+        return "none"
+    if val <= 1_000_000:
+        return "poisoned"
+    return "envenomed"
+
+
+def summarize_telemetry(jsonl_path: str) -> Dict:
+    header: Optional[Dict] = None
+    footer: Optional[Dict] = None
+    malformed_lines = 0
+    tick_events: List[Dict] = []
+    tick_map: Dict[int, Dict] = {}
+    player_hits_taken: List[Dict] = []
+    starting_worn = None
+    starting_inv = None
+    worn_changes = 0
+    inv_changes = 0
+    overhead_transitions: List[Dict] = []
+    rapid_overhead_flips: List[Dict] = []
+    poison_transitions: List[Dict] = []
+    poison_min = None
+    poison_max = None
+    last_overhead = None
+    last_overhead_tick = None
+    last_poison = None
+    last_poison_bucket = None
+    prev_hp = None
+    raw_events: List[Dict] = []
+
+    unique_boss_npcs: Dict[str, Dict] = {}
+    unique_boss_anims: Dict[str, Dict] = {}
+    unique_proj_player: Dict[str, Dict] = {}
+    unique_proj_other: Dict[str, Dict] = {}
+    unique_gfx: Dict[str, Dict] = {}
+    unique_spot_player: Dict[str, Dict] = {}
+    unique_spot_boss: Dict[str, Dict] = {}
+    unique_sounds: Dict[str, Dict] = {}
+    unique_area_sounds: Dict[str, Dict] = {}
+
+    def record_id(bucket: Dict[str, Dict], key_val, t_val, extra: Optional[Dict] = None) -> None:
+        k = str(key_val)
+        entry = bucket.get(k)
+        if entry is None:
+            entry = {"id": key_val, "count": 1, "first_t": t_val}
+            if extra:
+                entry.update(extra)
+            bucket[k] = entry
+        else:
+            entry["count"] += 1
+
+    with open(jsonl_path, "r", encoding="utf-8-sig", errors="replace") as fh:
+        for raw_line in fh:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                malformed_lines += 1
+                continue
+            if not isinstance(ev, dict):
+                malformed_lines += 1
+                continue
+
+            etype = ev.get("type")
+            t_val = ev.get("t", 0.0)
+            tick = ev.get("tick")
+
+            if etype == "header":
+                header = {
+                    "schema": ev.get("schema"),
+                    "encounter": ev.get("encounter"),
+                    "startedAt": ev.get("startedAt"),
+                    "targetFps": ev.get("targetFps"),
+                    "maxWidth": ev.get("maxWidth"),
+                }
+                continue
+            if etype == "footer":
+                footer = {
+                    "outcome": ev.get("outcome"),
+                    "durationSec": ev.get("durationSec"),
+                    "eventCount": ev.get("eventCount"),
+                    "droppedEvents": ev.get("droppedEvents"),
+                }
+                continue
+
+            raw_events.append(ev)
+
+            if etype == "worn":
+                if starting_worn is None:
+                    starting_worn = ev.get("items", [])
+                else:
+                    worn_changes += 1
+            elif etype == "inv":
+                if starting_inv is None:
+                    starting_inv = {"usedSlots": ev.get("usedSlots"), "items": ev.get("items", [])}
+                else:
+                    inv_changes += 1
+            elif etype == "tick":
+                tick_events.append(ev)
+                if isinstance(tick, int):
+                    tick_map[tick] = ev
+                hp = ev.get("hp")
+                overhead = ev.get("overhead")
+                poison = ev.get("poison")
+                boss = ev.get("boss")
+                if isinstance(boss, dict):
+                    if boss.get("id") is not None:
+                        record_id(unique_boss_npcs, boss["id"], t_val, {"name": boss.get("name")})
+                    if isinstance(boss.get("anim"), int) and boss["anim"] > 0:
+                        record_id(unique_boss_anims, boss["anim"], t_val, {"npcId": boss.get("id")})
+                if overhead is not None:
+                    if last_overhead is not None and overhead != last_overhead:
+                        delta_ticks = (tick - last_overhead_tick) if (isinstance(tick, int) and isinstance(last_overhead_tick, int)) else None
+                        tr = {"t": t_val, "tick": tick, "from": last_overhead, "to": overhead, "deltaTicks": delta_ticks}
+                        overhead_transitions.append(tr)
+                        if delta_ticks is not None and 0 <= delta_ticks <= 2:
+                            rapid_overhead_flips.append(tr)
+                    last_overhead = overhead
+                    last_overhead_tick = tick
+                if isinstance(poison, int):
+                    poison_min = poison if poison_min is None else min(poison_min, poison)
+                    poison_max = poison if poison_max is None else max(poison_max, poison)
+                    bucket = poison_bucket(poison)
+                    if last_poison is not None and bucket != last_poison_bucket:
+                        poison_transitions.append({
+                            "t": t_val,
+                            "tick": tick,
+                            "from": last_poison,
+                            "to": poison,
+                            "fromBucket": last_poison_bucket,
+                            "toBucket": bucket,
+                        })
+                    last_poison = poison
+                    last_poison_bucket = bucket
+                prev_hp = hp
+            elif etype == "hitsplat":
+                if ev.get("target") == "player" and isinstance(ev.get("amount"), int) and ev["amount"] > 0:
+                    tk_cur = tick_map.get(tick) if isinstance(tick, int) else None
+                    tk_prev = tick_map.get(tick - 1) if isinstance(tick, int) else None
+                    boss_cur = (tk_cur or {}).get("boss") if isinstance((tk_cur or {}).get("boss"), dict) else {}
+                    player_hits_taken.append({
+                        "t": t_val,
+                        "tick": tick,
+                        "amount": ev["amount"],
+                        "splatType": ev.get("splatType"),
+                        "hp_before": (tk_prev or {}).get("hp", prev_hp),
+                        "hp_after": (tk_cur or {}).get("hp"),
+                        "overhead": (tk_cur or {}).get("overhead"),
+                        "boss_anim": boss_cur.get("anim"),
+                        "poison": (tk_cur or {}).get("poison"),
+                    })
+            elif etype == "proj":
+                if ev.get("id") is not None:
+                    target_bucket = unique_proj_player if ev.get("targetsPlayer") else unique_proj_other
+                    record_id(target_bucket, ev["id"], t_val)
+            elif etype == "gfx":
+                if ev.get("id") is not None:
+                    record_id(unique_gfx, ev["id"], t_val)
+            elif etype == "spotanim":
+                if ev.get("id") is not None:
+                    target_bucket = unique_spot_player if ev.get("target") == "player" else unique_spot_boss
+                    record_id(target_bucket, ev["id"], t_val)
+            elif etype == "anim":
+                if ev.get("id") is not None:
+                    record_id(unique_boss_anims, ev["id"], t_val, {"npcId": ev.get("npcId"), "name": ev.get("npcName")})
+            elif etype == "sound":
+                if ev.get("id") is not None:
+                    target_bucket = unique_area_sounds if ev.get("area") else unique_sounds
+                    record_id(target_bucket, ev["id"], t_val)
+
+    # Backfill hit context if hitsplat arrived before that tick's tick event.
+    for hit in player_hits_taken:
+        tk = hit.get("tick")
+        if isinstance(tk, int):
+            tk_cur = tick_map.get(tk)
+            tk_prev = tick_map.get(tk - 1)
+            if hit["hp_before"] is None and tk_prev:
+                hit["hp_before"] = tk_prev.get("hp")
+            if hit["hp_after"] is None and tk_cur:
+                hit["hp_after"] = tk_cur.get("hp")
+            if hit["overhead"] is None and tk_cur:
+                hit["overhead"] = tk_cur.get("overhead")
+            if hit["poison"] is None and tk_cur:
+                hit["poison"] = tk_cur.get("poison")
+            if hit["boss_anim"] is None and tk_cur and isinstance(tk_cur.get("boss"), dict):
+                hit["boss_anim"] = tk_cur["boss"].get("anim")
+
+    top_hits = sorted(player_hits_taken, key=lambda h: (-h["amount"], h["t"]))[:10]
+    total_damage = sum(h["amount"] for h in player_hits_taken)
+
+    last_t = max((ev.get("t", 0.0) for ev in raw_events), default=0.0)
+    is_death = (footer or {}).get("outcome") == "death" or any(ev.get("hp") == 0 for ev in tick_events)
+    death_window = []
+    if is_death:
+        cutoff = max(0.0, last_t - 10.0)
+        death_window = [
+            ev for ev in raw_events
+            if ev.get("t", 0.0) >= cutoff and ev.get("type") in ("tick", "hitsplat", "proj", "anim", "spotanim", "sound")
+        ][-60:]
+
+    suggested: List[float] = []
+    for h in top_hits:
+        suggested.append(round(float(h["t"]), 1))
+    for tr in rapid_overhead_flips[:10]:
+        suggested.append(round(float(tr["t"]), 1))
+    for pt in poison_transitions[:6]:
+        suggested.append(round(float(pt["t"]), 1))
+    if is_death:
+        suggested.append(round(float(max(0.0, last_t - 1.5)), 1))
+    suggested_stamps = sorted(set(suggested))
+
+    def sorted_ids(bucket: Dict[str, Dict]) -> List[Dict]:
+        return sorted(bucket.values(), key=lambda x: (-x["count"], x["first_t"]))
+
+    return {
+        "sidecar_path": os.path.abspath(jsonl_path),
+        "malformed_lines": malformed_lines,
+        "header": header,
+        "footer": footer,
+        "tick_count": len(tick_events),
+        "starting_worn": starting_worn or [],
+        "starting_inv": starting_inv or {"usedSlots": 0, "items": []},
+        "worn_changes_count": worn_changes,
+        "inv_changes_count": inv_changes,
+        "total_damage_taken": total_damage,
+        "player_hits_taken": player_hits_taken,
+        "top_hits": top_hits,
+        "is_death": is_death,
+        "death_window": death_window,
+        "unique_ids": {
+            "boss_npcs": sorted_ids(unique_boss_npcs),
+            "boss_anims": sorted_ids(unique_boss_anims),
+            "projectiles_player": sorted_ids(unique_proj_player),
+            "projectiles_other": sorted_ids(unique_proj_other),
+            "graphics_objects": sorted_ids(unique_gfx),
+            "spotanims_player": sorted_ids(unique_spot_player),
+            "spotanims_boss": sorted_ids(unique_spot_boss),
+            "sounds": sorted_ids(unique_sounds),
+            "area_sounds": sorted_ids(unique_area_sounds),
+        },
+        "poison_varp": {
+            "min": poison_min,
+            "max": poison_max,
+            "transitions": poison_transitions,
+        },
+        "overhead_transitions": {
+            "count": len(overhead_transitions),
+            "rapid_flips": rapid_overhead_flips,
+        },
+        "suggested_stamps": suggested_stamps,
+    }
+
+
+def cmd_telemetry(args: argparse.Namespace) -> int:
+    sidecar = find_adjacent_sidecar(args.path)
+    if not sidecar:
+        raise FileNotFoundError(f"No .telemetry.jsonl sidecar found for: {args.path}")
+    summary = summarize_telemetry(sidecar)
+    if args.out:
+        out_path = os.path.abspath(args.out)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as fh:
+            json.dump(summary, fh, indent=2)
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        hdr = summary["header"] or {}
+        ftr = summary["footer"] or {}
+        print(f"Sidecar: {summary['sidecar_path']}")
+        print(f"Encounter: {hdr.get('encounter')} | Outcome: {ftr.get('outcome')} | Duration: {ftr.get('durationSec')}s | Ticks: {summary['tick_count']}")
+        print(f"Damage taken: {summary['total_damage_taken']} ({len(summary['player_hits_taken'])} hits) | Rapid prayer flips: {len(summary['overhead_transitions']['rapid_flips'])}")
+        print(f"Poison varp: min={summary['poison_varp']['min']}, max={summary['poison_varp']['max']}, transitions={len(summary['poison_varp']['transitions'])}")
+        print(f"Suggested stamps: {summary['suggested_stamps']}")
+    return 0
+
+
+def cmd_pack(args: argparse.Namespace) -> int:
+    info = probe_video_info(args.video)
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    dur = max(0.5, info["duration_sec"])
+    step = args.step if args.step > 0 else (4.0 if dur <= 360.0 else 6.0)
+
+    written: List[str] = []
+    cap = cv2.VideoCapture(info["path"])
+    if not cap.isOpened():
+        raise RuntimeError(f"Cannot open video: {info['path']}")
+
+    cal_sec = min(2.0, dur * 0.1)
+    cal_frame = read_frame_at(cap, cal_sec)
+    if cal_frame is not None:
+        cal_path = os.path.join(out_dir, "calibration_grid.png")
+        cv2.imwrite(cal_path, draw_calibration_grid(cal_frame))
+        written.append(cal_path)
+
+    setup_sec = min(1.5, dur * 0.05)
+    setup_frame = read_frame_at(cap, setup_sec)
+    if setup_frame is not None:
+        h, w = setup_frame.shape[:2]
+        setup_rois = [("HUD", "hud"), ("COMPASS", "compass"), ("BUFFS", "buffs"), ("INVENTORY", "inventory")]
+        panels: List[Tuple[str, np.ndarray]] = []
+        for title, rname in setup_rois:
+            x1, y1, x2, y2 = parse_roi(rname, w, h)
+            panels.append((title, apply_scale(setup_frame[y1:y2, x1:x2], 2.0)))
+        setup_img = cap_width(pad_to_canvas(panels, target_cols=2), 2000)
+        setup_path = os.path.join(out_dir, "opening_setup.png")
+        cv2.imwrite(setup_path, setup_img)
+        written.append(setup_path)
+    cap.release()
+
+    ov = generate_overview_pages(
+        info["path"],
+        out_dir,
+        0.0,
+        dur,
+        step,
+        "full",
+        4,
+        16,
+        420,
+        2000,
+        prefix="overview",
+    )
+    written.extend(ov["pages"])
+
+    orb_pages: List[str] = []
+    if args.mode == "boss":
+        tl = generate_timeline_pages(
+            info["path"],
+            None,
+            out_dir,
+            "orbs",
+            0.0,
+            dur,
+            args.orb_step,
+            2.0,
+            8,
+            48,
+            2200,
+            prefix="orbs_timeline",
+        )
+        orb_pages = tl["pages"]
+        written.extend(orb_pages)
+
+    telemetry_summary_path = None
+    if info.get("sidecar_path"):
+        summary = summarize_telemetry(info["sidecar_path"])
+        telemetry_summary_path = os.path.join(out_dir, "telemetry_summary.json")
+        with open(telemetry_summary_path, "w", encoding="utf-8") as fh:
+            json.dump(summary, fh, indent=2)
+        written.append(telemetry_summary_path)
+
+    next_step = "inspect_pack_and_sequential_audio_review" if info["has_audio"] else "inspect_pack_pngs"
+    manifest = {
+        "probe": info,
+        "out_dir": out_dir,
+        "files": written,
+        "overview_pages": ov["pages"],
+        "orbs_timeline_pages": orb_pages,
+        "telemetry_summary_path": telemetry_summary_path,
+        "recommended_next_step": next_step,
+    }
+    print(json.dumps(manifest, indent=2))
     return 0
 
 
@@ -769,6 +1392,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_crops.add_argument("--preset", choices=("boss", "activity", "full"), default="boss")
     p_crops.add_argument("--full", action="store_true")
     p_crops.add_argument("--roi", default=None, help="Optional extra ROI (preset name or x1,y1,x2,y2).")
+    p_crops.add_argument("--scale", type=float, default=1.0, help="Crisp scale factor (INTER_NEAREST when >1).")
     p_crops.add_argument("--grid", action="store_true", help="Write calibration_grid.png on first timestamp.")
     p_crops.set_defaults(func=cmd_crops)
 
@@ -779,18 +1403,65 @@ def build_parser() -> argparse.ArgumentParser:
     p_burst.add_argument("--end", type=float, required=True)
     p_burst.add_argument("--step", type=float, default=0.3)
     p_burst.add_argument("--roi", default="full")
+    p_burst.add_argument("--rois", default=None, help="Comma-separated ROIs composed side-by-side per frame (e.g. arena,orbs).")
+    p_burst.add_argument("--scale", type=float, default=1.0, help="Crisp scale factor (INTER_NEAREST when >1).")
+    p_burst.add_argument("--max-width", type=int, default=2200, help="Sheet max width in pixels (0 disables downscale).")
     p_burst.add_argument("--cols", type=int, default=3)
     p_burst.add_argument("--no-sheet", action="store_true")
     p_burst.add_argument("--save-frames", action="store_true")
     p_burst.set_defaults(func=cmd_burst)
 
-    p_sheet = sub.add_parser("sheet", help="Build a multi-timestamp audit contact sheet (up to 16 stamps).")
+    p_sheet = sub.add_parser("sheet", help="Build a multi-timestamp audit contact sheet.")
     p_sheet.add_argument("video")
     p_sheet.add_argument("--out", required=True)
     p_sheet.add_argument("--stamps", required=True)
     p_sheet.add_argument("--preset", choices=("boss", "activity"), default="activity")
+    p_sheet.add_argument("--scale", type=float, default=1.0, help="Scale multiplier for tile height.")
+    p_sheet.add_argument("--max-width", type=int, default=2200, help="Sheet max width in pixels (0 disables downscale).")
+    p_sheet.add_argument("--max-tiles", type=int, default=24, help="Maximum number of timestamps included.")
     p_sheet.add_argument("--cols", type=int, default=2)
     p_sheet.set_defaults(func=cmd_sheet)
+
+    p_ov = sub.add_parser("overview", help="Export paginated full-frame or arena overview grids across the run.")
+    p_ov.add_argument("video")
+    p_ov.add_argument("--out-dir", required=True)
+    p_ov.add_argument("--start", type=float, default=0.0)
+    p_ov.add_argument("--end", type=float, default=0.0)
+    p_ov.add_argument("--step", type=float, default=4.0)
+    p_ov.add_argument("--roi", default="full")
+    p_ov.add_argument("--cols", type=int, default=4)
+    p_ov.add_argument("--per-page", type=int, default=16)
+    p_ov.add_argument("--tile-width", type=int, default=420)
+    p_ov.add_argument("--max-width", type=int, default=2000)
+    p_ov.set_defaults(func=cmd_overview)
+
+    p_tl = sub.add_parser("timeline", help="Export periodic pixel-zoomed strips of orbs, buffs, inventory, or custom ROI.")
+    p_tl.add_argument("video")
+    p_tl.add_argument("--out", default=None)
+    p_tl.add_argument("--out-dir", default=None)
+    p_tl.add_argument("--roi", default="orbs")
+    p_tl.add_argument("--start", type=float, default=0.0)
+    p_tl.add_argument("--end", type=float, default=0.0)
+    p_tl.add_argument("--step", type=float, default=3.0)
+    p_tl.add_argument("--scale", type=float, default=2.0)
+    p_tl.add_argument("--cols", type=int, default=8)
+    p_tl.add_argument("--per-page", type=int, default=48)
+    p_tl.add_argument("--max-width", type=int, default=2200)
+    p_tl.set_defaults(func=cmd_timeline)
+
+    p_tel = sub.add_parser("telemetry", help="Summarize a zero-PII .telemetry.jsonl sidecar file.")
+    p_tel.add_argument("path", help="Path to .telemetry.jsonl or adjacent .mp4 recording.")
+    p_tel.add_argument("--json", action="store_true")
+    p_tel.add_argument("--out", default=None, help="Optional JSON summary output path.")
+    p_tel.set_defaults(func=cmd_telemetry)
+
+    p_pack = sub.add_parser("pack", help="One-command triage bundle: probe, calibration, overview grids, orbs timeline, setup zoom, and telemetry summary.")
+    p_pack.add_argument("video")
+    p_pack.add_argument("--out-dir", required=True)
+    p_pack.add_argument("--mode", choices=("boss", "activity"), default="boss")
+    p_pack.add_argument("--step", type=float, default=0.0)
+    p_pack.add_argument("--orb-step", type=float, default=3.0)
+    p_pack.set_defaults(func=cmd_pack)
 
     return parser
 

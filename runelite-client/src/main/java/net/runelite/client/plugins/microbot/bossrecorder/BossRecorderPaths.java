@@ -22,6 +22,8 @@ public final class BossRecorderPaths
     public static final String LOCAL_TEMP_FOLDER_NAME = "microbot-boss-recorder";
     public static final String TEMP_EXTENSION = ".recording.mp4";
     public static final String FINAL_EXTENSION = ".mp4";
+    public static final String TELEMETRY_TEMP_EXTENSION = ".recording.telemetry.jsonl";
+    public static final String TELEMETRY_FINAL_EXTENSION = ".telemetry.jsonl";
 
     private static final List<Path> GOOGLE_DRIVE_CANDIDATES = Arrays.asList(
         Paths.get("G:\\My Drive"),
@@ -188,5 +190,29 @@ public final class BossRecorderPaths
             suffix++;
         }
         return candidate;
+    }
+
+    public static Path buildTelemetryTempFile(Path videoTempFile)
+    {
+        return replaceVideoExtension(videoTempFile, TEMP_EXTENSION, TELEMETRY_TEMP_EXTENSION);
+    }
+
+    public static Path buildTelemetryFinalFile(Path videoFinalFile)
+    {
+        return replaceVideoExtension(videoFinalFile, FINAL_EXTENSION, TELEMETRY_FINAL_EXTENSION);
+    }
+
+    private static Path replaceVideoExtension(Path videoFile, String oldExt, String newExt)
+    {
+        if (videoFile == null || videoFile.getFileName() == null)
+        {
+            return null;
+        }
+        String fileName = videoFile.getFileName().toString();
+        String newName = fileName.endsWith(oldExt)
+            ? fileName.substring(0, fileName.length() - oldExt.length()) + newExt
+            : fileName + newExt;
+        Path parent = videoFile.getParent();
+        return parent != null ? parent.resolve(newName) : Paths.get(newName);
     }
 }

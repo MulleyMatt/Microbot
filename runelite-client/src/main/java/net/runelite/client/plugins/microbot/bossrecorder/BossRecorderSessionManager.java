@@ -3,6 +3,7 @@ package net.runelite.client.plugins.microbot.bossrecorder;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.plugins.microbot.bossrecorder.BossFightStateMachine.Outcome;
+import net.runelite.client.plugins.microbot.bossrecorder.BossTelemetrySidecarWriter.TelemetryEvent;
 import net.runelite.client.plugins.microbot.bossrecorder.FfmpegVideoEncoder.FinishResult;
 import net.runelite.client.plugins.microbot.bossrecorder.FramePrivacyAndCursorProcessor.MouseCursorSnapshot;
 import net.runelite.client.plugins.microbot.bossrecorder.FramePrivacyAndCursorProcessor.PrivacyMaskSnapshot;
@@ -21,6 +22,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Owns the dedicated background encoding thread, strict FIFO queue (with bounded frame capacity),
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class BossRecorderSessionManager
 {
     public static final int MAX_QUEUED_FRAMES = 6;
+    public static final int MAX_QUEUED_TELEMETRY = 512;
     private static final long SHUTDOWN_JOIN_MILLIS = 3000L;
 
     @Value
@@ -44,6 +47,7 @@ public class BossRecorderSessionManager
         int preRollSeconds;
         boolean hideRsnAndPrivateChat;
         boolean drawMouseCursor;
+        boolean writeTelemetrySidecar;
     }
 
     public interface NotificationCallback
@@ -60,6 +64,7 @@ public class BossRecorderSessionManager
     private enum ItemType
     {
         FRAME,
+        TELEMETRY,
         WARM_FFMPEG,
         INVALIDATE_FFMPEG_CACHE,
         START_BUFFER,
@@ -85,15 +90,19 @@ public class BossRecorderSessionManager
         Outcome outcome;
         boolean discard;
         SessionConfig config;
+        TelemetryEvent telemetryEvent;
     }
 
     private final NotificationCallback callback;
     private final Object queueLock = new Object();
     private final Deque<QueueItem> fifoQueue = new ArrayDeque<>();
     private int queuedFrameCount;
+    private int queuedTelemetryCount;
+    private final AtomicLong droppedTelemetryCount = new AtomicLong(0L);
 
     private final Object sessionLock = new Object();
     private final PreRollFrameBuffer preRollBuffer = new PreRollFrameBuffer(4);
+    private final BossTelemetrySidecarWriter telemetryWriter = new BossTelemetrySidecarWriter();
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     private Thread workerThread;
@@ -145,7 +154,8 @@ public class BossRecorderSessionManager
     {
         enqueueCommand(new QueueItem(ItemType.WARM_FFMPEG, null, 0L, 0L, null, null, false, false,
             null, false, null, false,
-            new SessionConfig("", true, configuredPath, 15, 1280, 23, 0, false, false)));
+            new SessionConfig("", true, configuredPath, 15, 1280, 23, 0, false, false, false),
+            null));
     }
 
     public void invalidateFfmpegCache()
@@ -157,31 +167,31 @@ public class BossRecorderSessionManager
             missingFfmpegNotified = false;
         }
         enqueueCommand(new QueueItem(ItemType.INVALIDATE_FFMPEG_CACHE, null, 0L, 0L, null, null, false, false,
-            null, false, null, false, null));
+            null, false, null, false, null, null));
     }
 
     public void startBuffer(SessionConfig config)
     {
         enqueueCommand(new QueueItem(ItemType.START_BUFFER, null, 0L, 0L, null, null, false, false,
-            null, false, null, false, config));
+            null, false, null, false, config, null));
     }
 
     public void stopBuffer()
     {
         enqueueCommand(new QueueItem(ItemType.STOP_BUFFER, null, 0L, 0L, null, null, false, false,
-            null, false, null, false, null));
+            null, false, null, false, null, null));
     }
 
     public void startRecording(String encounterName, boolean flushPreRoll, SessionConfig config)
     {
         enqueueCommand(new QueueItem(ItemType.START_RECORDING, null, 0L, 0L, null, null, false, false,
-            encounterName, flushPreRoll, null, false, config));
+            encounterName, flushPreRoll, null, false, config, null));
     }
 
     public void finishRecording(String encounterName, Outcome outcome, boolean discard)
     {
         enqueueCommand(new QueueItem(ItemType.FINISH_RECORDING, null, 0L, 0L, null, null, false, false,
-            encounterName, false, outcome, discard, null));
+            encounterName, false, outcome, discard, null, null));
     }
 
     public void shutdownAsync()
@@ -191,7 +201,7 @@ public class BossRecorderSessionManager
             return;
         }
         enqueueCommand(new QueueItem(ItemType.SHUTDOWN, null, 0L, 0L, null, null, false, false,
-            null, false, null, false, null));
+            null, false, null, false, null, null));
         Thread hook = shutdownHook;
         shutdownHook = null;
         if (hook != null)
@@ -238,6 +248,7 @@ public class BossRecorderSessionManager
             false,
             null,
             false,
+            null,
             null);
         synchronized (queueLock)
         {
@@ -247,6 +258,45 @@ public class BossRecorderSessionManager
             }
             fifoQueue.addLast(item);
             queuedFrameCount++;
+            queueLock.notifyAll();
+            return true;
+        }
+    }
+
+    /**
+     * Non-blocking enqueue for zero-PII telemetry events called from the client thread.
+     * Drops immediately when {@link #MAX_QUEUED_TELEMETRY} events are already waiting.
+     */
+    public boolean submitTelemetry(TelemetryEvent event)
+    {
+        if (!running.get() || event == null)
+        {
+            return false;
+        }
+        QueueItem item = new QueueItem(
+            ItemType.TELEMETRY,
+            null,
+            event.getTimestampNanos(),
+            0L,
+            null,
+            null,
+            false,
+            false,
+            null,
+            false,
+            null,
+            false,
+            null,
+            event);
+        synchronized (queueLock)
+        {
+            if (!running.get() || queuedTelemetryCount >= MAX_QUEUED_TELEMETRY)
+            {
+                droppedTelemetryCount.incrementAndGet();
+                return false;
+            }
+            fifoQueue.addLast(item);
+            queuedTelemetryCount++;
             queueLock.notifyAll();
             return true;
         }
@@ -279,6 +329,10 @@ public class BossRecorderSessionManager
                     {
                         queuedFrameCount--;
                     }
+                    else if (item != null && item.getType() == ItemType.TELEMETRY)
+                    {
+                        queuedTelemetryCount--;
+                    }
                 }
 
                 if (item == null)
@@ -293,6 +347,10 @@ public class BossRecorderSessionManager
                 if (item.getType() == ItemType.FRAME)
                 {
                     handleFrame(item);
+                }
+                else if (item.getType() == ItemType.TELEMETRY)
+                {
+                    handleTelemetry(item.getTelemetryEvent());
                 }
                 else if (handleCommand(item))
                 {
@@ -334,6 +392,14 @@ public class BossRecorderSessionManager
                     preRollBuffer.setMaxSeconds(cmd.getConfig().getPreRollSeconds());
                     buffering = cmd.getConfig().getPreRollSeconds() > 0;
                 }
+                if (cmd.getConfig().isWriteTelemetrySidecar())
+                {
+                    telemetryWriter.configurePreRoll(cmd.getConfig().getPreRollSeconds());
+                }
+                else
+                {
+                    telemetryWriter.clearPreRoll();
+                }
                 return false;
 
             case STOP_BUFFER:
@@ -342,6 +408,7 @@ public class BossRecorderSessionManager
                     buffering = false;
                     preRollBuffer.clear();
                 }
+                telemetryWriter.clearPreRoll();
                 return false;
 
             case START_RECORDING:
@@ -354,6 +421,7 @@ public class BossRecorderSessionManager
 
             case SHUTDOWN:
                 endSession(null, Outcome.END, false);
+                telemetryWriter.clearPreRoll();
                 synchronized (sessionLock)
                 {
                     buffering = false;
@@ -363,6 +431,7 @@ public class BossRecorderSessionManager
                 {
                     fifoQueue.clear();
                     queuedFrameCount = 0;
+                    queuedTelemetryCount = 0;
                 }
                 return true;
 
@@ -388,6 +457,7 @@ public class BossRecorderSessionManager
             }
             if (shouldNotify)
             {
+                telemetryWriter.clearPreRoll();
                 callback.onFfmpegMissing();
             }
             return;
@@ -420,6 +490,24 @@ public class BossRecorderSessionManager
             {
                 preRollBuffer.clear();
             }
+        }
+
+        if (config.isWriteTelemetrySidecar())
+        {
+            telemetryWriter.beginSession(
+                BossRecorderPaths.buildTelemetryTempFile(tempFile),
+                safeName,
+                startTime,
+                config.getTargetFps(),
+                config.getMaxVideoWidth(),
+                flushPreRoll);
+            long preDropped = droppedTelemetryCount.getAndSet(0L);
+            telemetryWriter.recordDropped(preDropped);
+        }
+        else
+        {
+            telemetryWriter.discardQuietly();
+            telemetryWriter.clearPreRoll();
         }
 
         callback.onRecordingStarted(safeName);
@@ -459,6 +547,10 @@ public class BossRecorderSessionManager
                         decoded, reusableBgrTarget, null, null, 0L, false, false);
                     bgr = FramePrivacyAndCursorProcessor.extractBgr24Bytes(reusableBgrTarget);
                     enc.writeFrame(bgr, bf.getTimestampNanos());
+                }
+                if (enc.hasFirstFrame())
+                {
+                    telemetryWriter.anchorFirstFrameNanos(enc.getFirstFrameNanos());
                 }
             }
             catch (IOException e)
@@ -523,6 +615,7 @@ public class BossRecorderSessionManager
                     {
                         recording = false;
                     }
+                    telemetryWriter.discardQuietly();
                     callback.onFfmpegMissing();
                     return;
                 }
@@ -565,6 +658,10 @@ public class BossRecorderSessionManager
                         encoder.writeFrame(
                             FramePrivacyAndCursorProcessor.extractBgr24Bytes(reusableBgrTarget),
                             frame.getTimestampNanos());
+                        if (encoder.hasFirstFrame())
+                        {
+                            telemetryWriter.anchorFirstFrameNanos(encoder.getFirstFrameNanos());
+                        }
                         return;
                     }
                 }
@@ -620,6 +717,35 @@ public class BossRecorderSessionManager
         }
     }
 
+    private void handleTelemetry(TelemetryEvent event)
+    {
+        if (event == null)
+        {
+            return;
+        }
+        SessionConfig cfg;
+        boolean isRecording;
+        boolean isBuffering;
+        synchronized (sessionLock)
+        {
+            cfg = this.activeSessionConfig;
+            isRecording = this.recording;
+            isBuffering = this.buffering;
+        }
+        if (cfg == null || !cfg.isWriteTelemetrySidecar())
+        {
+            return;
+        }
+        if (isRecording)
+        {
+            telemetryWriter.recordEvent(event);
+        }
+        else if (isBuffering)
+        {
+            telemetryWriter.bufferPreRoll(event);
+        }
+    }
+
     private void endSession(String encounterName, Outcome outcome, boolean discard)
     {
         FfmpegVideoEncoder enc;
@@ -632,6 +758,7 @@ public class BossRecorderSessionManager
         {
             if (!recording && encoder == null)
             {
+                telemetryWriter.discardQuietly();
                 return;
             }
             enc = this.encoder;
@@ -647,14 +774,30 @@ public class BossRecorderSessionManager
             this.activeTempFile = null;
         }
 
+        long queuedDrops = droppedTelemetryCount.getAndSet(0L);
+        telemetryWriter.recordDropped(queuedDrops);
+
         if (enc == null)
         {
+            telemetryWriter.discardQuietly();
             return;
         }
         Path finalFile = targetDir != null
             ? BossRecorderPaths.buildFinalFile(targetDir, start, name, resolvedOutcome.getFileToken())
             : null;
         FinishResult result = enc.finish(finalFile, discard || finalFile == null);
+        if (discard || result.isDiscarded() || !result.isSuccess() || result.getOutputFile() == null)
+        {
+            telemetryWriter.finish(null, resolvedOutcome, result.getDurationSeconds(), true);
+        }
+        else
+        {
+            telemetryWriter.finish(
+                BossRecorderPaths.buildTelemetryFinalFile(result.getOutputFile()),
+                resolvedOutcome,
+                result.getDurationSeconds(),
+                false);
+        }
         callback.onRecordingFinished(name, resolvedOutcome, result);
     }
 
@@ -671,6 +814,7 @@ public class BossRecorderSessionManager
             this.activeStartTime = null;
             this.activeTargetDir = null;
         }
+        telemetryWriter.discardQuietly();
         if (enc != null)
         {
             enc.finish(null, true);
@@ -728,17 +872,24 @@ public class BossRecorderSessionManager
                 Thread.currentThread().interrupt();
             }
         }
-        endSession(null, Outcome.END, false);
-        synchronized (sessionLock)
+        // Only finalize/clear from the shutdown hook if the worker has exited, so we never
+        // race with an in-flight FFmpeg finish() and delete an active telemetry sidecar.
+        if (wt == null || !wt.isAlive())
         {
-            buffering = false;
-            preRollBuffer.clear();
+            endSession(null, Outcome.END, false);
+            telemetryWriter.clearPreRoll();
+            synchronized (sessionLock)
+            {
+                buffering = false;
+                preRollBuffer.clear();
+            }
         }
     }
 
     private void forceCleanupOnExit()
     {
         endSession(null, Outcome.END, false);
+        telemetryWriter.clearPreRoll();
         synchronized (sessionLock)
         {
             buffering = false;
@@ -748,6 +899,7 @@ public class BossRecorderSessionManager
         {
             fifoQueue.clear();
             queuedFrameCount = 0;
+            queuedTelemetryCount = 0;
         }
     }
 }

@@ -282,4 +282,16 @@ public interface BossRecorderConfig extends Config
     {
         return true;
     }
+
+    @ConfigItem(
+        keyName = "writeTelemetrySidecar",
+        name = "Write telemetry sidecar",
+        description = "Save a zero-PII .telemetry.jsonl file next to each MP4 with exact tick HP, prayers, gear IDs, projectiles, spotanims, and sound IDs for video analysis.",
+        section = privacyVisualSection,
+        position = 5
+    )
+    default boolean writeTelemetrySidecar()
+    {
+        return true;
+    }
 }
