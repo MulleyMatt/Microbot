@@ -97,6 +97,14 @@ public class MaggotKingHudOverlay extends OverlayPanel
                         .rightColor(rubbleOk ? COLOR_READY : Color.LIGHT_GRAY)
                         .build());
             }
+            if (plugin.isPreFightTwoHandedBowSlotWarning())
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("2H Bow Space:")
+                        .right("NEED 1 FREE SLOT")
+                        .rightColor(COLOR_DANGER)
+                        .build());
+            }
 
             // Missing supply preview for active prep stage
             MaggotKingSupplyCalculator.PrepStage stage = plugin.getEffectivePrepStage();
@@ -206,8 +214,16 @@ public class MaggotKingHudOverlay extends OverlayPanel
             {
                 panelComponent.getChildren().add(LineComponent.builder()
                         .left("Gear Warning:")
-                        .right("NO SPACE FOR 2H")
+                        .right("EAT 1 / FREE SLOT")
                         .rightColor(COLOR_DANGER)
+                        .build());
+            }
+            if (!plugin.isStickyImmune() && plugin.isHasInoculationBraceletInInventory())
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Sticky Bile:")
+                        .right("EQUIP BRACELET")
+                        .rightColor(COLOR_WARN)
                         .build());
             }
         }

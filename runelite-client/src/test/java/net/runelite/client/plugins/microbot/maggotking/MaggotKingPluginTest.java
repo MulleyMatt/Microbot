@@ -10,8 +10,10 @@ import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.Point;
+import net.runelite.api.Projectile;
 import net.runelite.api.Skill;
 import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.AnimationChanged;
 import net.runelite.api.events.GrandExchangeSearched;
@@ -19,6 +21,7 @@ import net.runelite.api.events.InteractingChanged;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.PostMenuSort;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
@@ -1144,6 +1147,57 @@ public class MaggotKingPluginTest
             releaseSleeper.countDown();
             enteredSleeper.await(50, TimeUnit.MILLISECONDS);
         }
+    }
+
+    @Test
+    public void testGroundTargetedPoisonProjectileDuringMeleeKeepsProtectMeleeAndTracksIncomingTile() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        Client client = mockAliveClient(80, 99, 60, 70);
+        MaggotKingConfig config = new MaggotKingConfig() {};
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", mock(ClientThread.class));
+        setField(plugin, "config", config);
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        when(boss.getHealthRatio()).thenReturn(50);
+        when(boss.getHealthScale()).thenReturn(100);
+        when(boss.getWorldLocation()).thenReturn(new WorldPoint(100, 100, 0));
+        when(boss.getAnimation()).thenReturn(MaggotKingIds.ANIM_WALK_FORWARD_MELEE);
+
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+        AnimationChanged walkMelee = new AnimationChanged();
+        walkMelee.setActor(boss);
+        plugin.onAnimationChanged(walkMelee);
+
+        assertTrue(plugin.getCombatTracker().isInMeleeStance());
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE,
+                plugin.getCombatTracker().getOverheadDecision());
+
+        LocalPoint targetLocal = new LocalPoint(6400, 6400);
+        WorldPoint landingWorld = new WorldPoint(102, 98, 0);
+        when(client.getWorldView(anyInt())).thenReturn(mock(WorldView.class));
+        Projectile proj = mock(Projectile.class);
+        when(proj.getId()).thenReturn(MaggotKingIds.SPOT_POISON_PROJECTILE);
+        when(proj.getTargetActor()).thenReturn(null);
+        when(proj.getTarget()).thenReturn(targetLocal);
+        when(proj.getRemainingCycles()).thenReturn(45);
+
+        ProjectileMoved moved = new ProjectileMoved();
+        moved.setProjectile(proj);
+        moved.setPosition(targetLocal);
+
+        try (MockedStatic<WorldPoint> worldPointMock = Mockito.mockStatic(WorldPoint.class))
+        {
+            worldPointMock.when(() -> WorldPoint.fromLocal(client, targetLocal)).thenReturn(landingWorld);
+            plugin.onProjectileMoved(moved);
+        }
+
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE,
+                plugin.getCombatTracker().getOverheadDecision());
+        assertTrue("Expected ground-targeted bile landing tile to be tracked",
+                plugin.getActiveIncomingBileTiles().contains(landingWorld));
     }
 
     private static Client mockAliveClient(int hp, int maxHp, int prayer, int maxPrayer)

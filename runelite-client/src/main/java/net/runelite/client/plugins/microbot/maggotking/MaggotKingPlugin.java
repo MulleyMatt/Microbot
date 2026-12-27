@@ -228,6 +228,18 @@ public class MaggotKingPlugin extends Plugin
     @Getter
     private final Set<TileObject> lairDoorObjects = ConcurrentHashMap.newKeySet();
 
+    private static final class IncomingBileGlobule
+    {
+        final WorldPoint targetTile;
+        final boolean poisonous;
+
+        IncomingBileGlobule(WorldPoint targetTile, boolean poisonous)
+        {
+            this.targetTile = targetTile;
+            this.poisonous = poisonous;
+        }
+    }
+
     @Getter
     private final Set<WorldPoint> poisonousBileTiles = ConcurrentHashMap.newKeySet();
     @Getter
@@ -235,17 +247,32 @@ public class MaggotKingPlugin extends Plugin
     @Getter
     private final Set<WorldPoint> carrionGroundTiles = ConcurrentHashMap.newKeySet();
     private final Map<Projectile, MaggotKingArenaSolver.CarrionHazard> activeCarrionProjectiles = new ConcurrentHashMap<>();
+    private final Map<Projectile, IncomingBileGlobule> activeBileProjectiles = new ConcurrentHashMap<>();
+    private volatile WorldPoint pendingSpitOriginTile;
+    private volatile int pendingSpitUntilTick = Integer.MIN_VALUE;
+    private volatile int baitSweepDirection = 1;
+    @Getter
+    private volatile MaggotKingArenaSolver.SafeTileRecommendation recommendedTileRecommendation;
     @Getter
     private volatile WorldPoint recommendedSafeTile;
     @Getter
     private volatile boolean playerInImmediateDanger = false;
     @Getter
+    private volatile boolean playerInSlamDanger = false;
+    @Getter
     private volatile boolean headClickboxPresent = false;
+    @Getter
+    private volatile boolean hasInoculationBraceletInInventory = false;
+    @Getter
+    private volatile boolean preFightTwoHandedBowSlotWarning = false;
 
     // Alert & debug telemetry deduplication
     private int lastSoundAlertTick = Integer.MIN_VALUE;
     private final Set<Integer> seenUnknownProjectileIds = new HashSet<>();
     private final Set<Integer> seenUnknownBossAnimIds = new HashSet<>();
+    private final Set<Integer> seenMeleeSoundIds = new HashSet<>();
+    private final Set<Integer> seenMeleeProjectileIds = new HashSet<>();
+    private int lastLoggedPoisonVarp = Integer.MIN_VALUE;
 
     @Provides
     MaggotKingConfig provideConfig(ConfigManager configManager)
@@ -309,13 +336,23 @@ public class MaggotKingPlugin extends Plugin
         clearSceneCaches();
         seenUnknownProjectileIds.clear();
         seenUnknownBossAnimIds.clear();
+        seenMeleeSoundIds.clear();
+        seenMeleeProjectileIds.clear();
+        lastLoggedPoisonVarp = Integer.MIN_VALUE;
         lastSoundAlertTick = Integer.MIN_VALUE;
         observedScoutUnlocked = false;
         observedBankChestBuilt = false;
         recentlyDiedInLair = false;
+        pendingSpitOriginTile = null;
+        pendingSpitUntilTick = Integer.MIN_VALUE;
+        baitSweepDirection = 1;
+        recommendedTileRecommendation = null;
         recommendedSafeTile = null;
         playerInImmediateDanger = false;
+        playerInSlamDanger = false;
         headClickboxPresent = false;
+        hasInoculationBraceletInInventory = false;
+        preFightTwoHandedBowSlotWarning = false;
     }
 
     private void clearSceneCaches()
@@ -341,6 +378,7 @@ public class MaggotKingPlugin extends Plugin
         stickyBileTiles.clear();
         carrionGroundTiles.clear();
         activeCarrionProjectiles.clear();
+        activeBileProjectiles.clear();
     }
 
     // =========================================================================
@@ -373,8 +411,12 @@ public class MaggotKingPlugin extends Plugin
         {
             projectileTracker.clear();
             clearSceneCaches();
+            pendingSpitOriginTile = null;
+            pendingSpitUntilTick = Integer.MIN_VALUE;
+            recommendedTileRecommendation = null;
             recommendedSafeTile = null;
             playerInImmediateDanger = false;
+            playerInSlamDanger = false;
         }
         else if (event.getGameState() == GameState.LOGIN_SCREEN)
         {
@@ -394,6 +436,12 @@ public class MaggotKingPlugin extends Plugin
 
         projectileTracker.pruneExpired();
         pruneCarrionProjectiles();
+        pruneBileProjectiles();
+        if (pendingSpitUntilTick != Integer.MIN_VALUE && totalTicks > pendingSpitUntilTick)
+        {
+            pendingSpitOriginTile = null;
+            pendingSpitUntilTick = Integer.MIN_VALUE;
+        }
         microAssistController.refreshBoundsCache(client);
 
         if (bossNpc != null)
@@ -452,6 +500,9 @@ public class MaggotKingPlugin extends Plugin
         {
             corpseNpc = npc;
             bossNpc = null;
+            activeBileProjectiles.clear();
+            pendingSpitOriginTile = null;
+            pendingSpitUntilTick = Integer.MIN_VALUE;
             combatTracker.onCorpseSpawned();
             microAssistController.handlePostKillDisablePrayers(
                     client, clientThread, config, totalTicks,
@@ -518,6 +569,9 @@ public class MaggotKingPlugin extends Plugin
         {
             corpseNpc = npc;
             bossNpc = null;
+            activeBileProjectiles.clear();
+            pendingSpitOriginTile = null;
+            pendingSpitUntilTick = Integer.MIN_VALUE;
             combatTracker.onCorpseSpawned();
             microAssistController.handlePostKillDisablePrayers(
                     client, clientThread, config, totalTicks,
@@ -597,6 +651,20 @@ public class MaggotKingPlugin extends Plugin
             {
                 log.info("MaggotKing telemetry: unrecognized boss animation ID {}", animId);
             }
+            if (animId == MaggotKingIds.ANIM_RANGED_ATTACK || animId == MaggotKingIds.ANIM_MAGIC_ATTACK)
+            {
+                Player local = client.getLocalPlayer();
+                if (local != null)
+                {
+                    pendingSpitOriginTile = local.getWorldLocation();
+                    pendingSpitUntilTick = totalTicks + 4;
+                }
+            }
+            else if (animId == MaggotKingIds.ANIM_WALK_FORWARD_MELEE || animId == MaggotKingIds.ANIM_MELEE_ATTACK)
+            {
+                pendingSpitOriginTile = null;
+                pendingSpitUntilTick = Integer.MIN_VALUE;
+            }
             boolean screechStarted = combatTracker.onBossAnimation(animId, totalTicks);
             if (screechStarted && combatTracker.isPrayOffActive(totalTicks))
             {
@@ -657,6 +725,20 @@ public class MaggotKingPlugin extends Plugin
             return;
         }
         int soundId = event.getSoundId();
+        if (config.showDebugTelemetry() && combatTracker.isInMeleeStance() && seenMeleeSoundIds.add(soundId))
+        {
+            log.info("MaggotKing telemetry: sound ID {} during melee stance", soundId);
+        }
+        if ((soundId == MaggotKingIds.SFX_RANGED_IMPACT_01 || soundId == MaggotKingIds.SFX_MAGIC_IMPACT_01)
+                && !combatTracker.isInMeleeStance())
+        {
+            Player local = client.getLocalPlayer();
+            if (local != null)
+            {
+                pendingSpitOriginTile = local.getWorldLocation();
+                pendingSpitUntilTick = totalTicks + 3;
+            }
+        }
         boolean started = combatTracker.onSoundEffect(soundId, totalTicks);
         if (started && combatTracker.isPrayOffActive(totalTicks))
         {
@@ -664,9 +746,15 @@ public class MaggotKingPlugin extends Plugin
             microAssistController.handleUrgentScreechPrayOff(
                     client, clientThread, config, totalTicks, this::isFightActive);
         }
-        else if (soundId == MaggotKingIds.SFX_MAGIC_02
-                || MaggotKingIds.RANGED_SOUND_IDS.contains(soundId)
-                || MaggotKingIds.MELEE_SOUND_IDS.contains(soundId))
+        else if (!combatTracker.isInMeleeStance()
+                && (soundId == MaggotKingIds.SFX_MAGIC_02 || MaggotKingIds.RANGED_SOUND_IDS.contains(soundId)))
+        {
+            microAssistController.handleOverheadPrayer(
+                    client, clientThread, config, combatTracker.getOverheadDecision(),
+                    totalTicks, this::isFightActive
+            );
+        }
+        else if (MaggotKingIds.MELEE_SOUND_IDS.contains(soundId))
         {
             microAssistController.handleOverheadPrayer(
                     client, clientThread, config, combatTracker.getOverheadDecision(),
@@ -684,11 +772,19 @@ public class MaggotKingPlugin extends Plugin
             return;
         }
         int projId = projectile.getId();
+        Actor targetActor = projectile.getTargetActor();
+        Player local = client.getLocalPlayer();
+        boolean targetsLocalPlayer = targetActor != null && targetActor == local;
         if (config.showDebugTelemetry() && !MaggotKingIds.KNOWN_PROJECTILE_IDS.contains(projId)
                 && seenUnknownProjectileIds.add(projId))
         {
             log.info("MaggotKing telemetry: unrecognized projectile ID {} (remainingCycles={})",
                     projId, projectile.getRemainingCycles());
+        }
+        if (config.showDebugTelemetry() && combatTracker.isInMeleeStance() && seenMeleeProjectileIds.add(projId))
+        {
+            log.info("MaggotKing telemetry: projectile ID {} during melee stance (targetsPlayer={}, remainingCycles={})",
+                    projId, targetsLocalPlayer, projectile.getRemainingCycles());
         }
         if (MaggotKingIds.CARRION_PROJECTILE_IDS.contains(projId))
         {
@@ -699,7 +795,7 @@ public class MaggotKingPlugin extends Plugin
             else
             {
                 LocalPoint targetLocal = projectile.getTarget();
-                if (targetLocal != null)
+                if (targetLocal != null && client.getWorldView(targetLocal.getWorldView()) != null)
                 {
                     WorldPoint targetWorld = WorldPoint.fromLocal(client, targetLocal);
                     int remainingTicks = Math.max(1, (int) Math.ceil(projectile.getRemainingCycles() / 30.0));
@@ -711,12 +807,48 @@ public class MaggotKingPlugin extends Plugin
                 }
             }
         }
+        else
+        {
+            int lastBileSpit = combatTracker.getLastBileSpitTick();
+            boolean recentMagicSpit = lastBileSpit != Integer.MIN_VALUE
+                    && (totalTicks - lastBileSpit) <= 6
+                    && !combatTracker.isInMeleeStance()
+                    && !combatTracker.isPrayOffActive(totalTicks)
+                    && combatTracker.getLastDistancedOverhead() == MaggotKingCombatTracker.OverheadDecision.PROTECT_MAGIC;
+            boolean isKnownOrMagicBile = projId == MaggotKingIds.SPOT_POISON_PROJECTILE || recentMagicSpit;
+
+            if (projectile.getRemainingCycles() <= 0)
+            {
+                activeBileProjectiles.remove(projectile);
+                if (targetsLocalPlayer && local != null && !combatTracker.isInMeleeStance() && isKnownOrMagicBile)
+                {
+                    pendingSpitOriginTile = local.getWorldLocation();
+                    pendingSpitUntilTick = totalTicks + 3;
+                }
+            }
+            else if (!targetsLocalPlayer && targetActor == null && bossNpc != null && isKnownOrMagicBile)
+            {
+                LocalPoint targetLocal = projectile.getTarget();
+                if (targetLocal != null && client.getWorldView(targetLocal.getWorldView()) != null)
+                {
+                    WorldPoint targetWorld = WorldPoint.fromLocal(client, targetLocal);
+                    WorldPoint bossSw = bossNpc.getWorldLocation();
+                    if (targetWorld != null && bossSw != null && targetWorld.getY() < bossSw.getY())
+                    {
+                        boolean poisonous = projId == MaggotKingIds.SPOT_POISON_PROJECTILE;
+                        activeBileProjectiles.put(projectile, new IncomingBileGlobule(targetWorld, poisonous));
+                    }
+                }
+            }
+        }
         if (!projectileTracker.markHandledIfNew(projectile))
         {
             return;
         }
-        combatTracker.onProjectile(projId, totalTicks);
-        if (projId == MaggotKingIds.SPOT_POISON_PROJECTILE)
+        combatTracker.onProjectile(projId, targetsLocalPlayer, totalTicks);
+        if (projId == MaggotKingIds.SPOT_POISON_PROJECTILE
+                && targetsLocalPlayer
+                && !combatTracker.isInMeleeStance())
         {
             microAssistController.handleOverheadPrayer(
                     client, clientThread, config, combatTracker.getOverheadDecision(),
@@ -892,7 +1024,9 @@ public class MaggotKingPlugin extends Plugin
         microAssistController.handleOffensivePrayer(
                 client, clientThread, config, equippedWeaponName, totalTicks, guard);
 
-        boolean hasPunishGear = config.autoPunishWeaponSwap()
+        boolean allowPunishSwap = config.autoPunishWeaponSwap()
+                && !(playerInImmediateDanger && combatTracker.isMeleeSlamThreatActive(totalTicks));
+        boolean hasPunishGear = allowPunishSwap
                 && MaggotKingMicroAssistController.hasMatchingGear(
                         HelperGearSwitcher.parseConfiguredEntries(config.meleePunishGearNames()),
                         cachedInventory,
@@ -946,15 +1080,51 @@ public class MaggotKingPlugin extends Plugin
         refreshBileImmunities();
 
         boolean crystalSaw = false;
+        boolean inocInInv = false;
         for (HelperGearSwitcher.InventoryItemSnapshot item : cachedInventory)
         {
-            if (item != null && item.getItemId() == MaggotKingIds.ITEM_CRYSTAL_SAW)
+            if (item == null)
+            {
+                continue;
+            }
+            if (item.getItemId() == MaggotKingIds.ITEM_CRYSTAL_SAW)
             {
                 crystalSaw = true;
-                break;
+            }
+            if (item.getItemId() == MaggotKingIds.ITEM_INOCULATION_BRACELET && !item.isNoted())
+            {
+                inocInInv = true;
             }
         }
         hasCrystalSaw = crystalSaw;
+        hasInoculationBraceletInInventory = inocInInv;
+
+        boolean wearingMainHand = false;
+        boolean wearingOffHand = false;
+        if (worn != null)
+        {
+            Item w = worn.getItem(EquipmentInventorySlot.WEAPON.getSlotIdx());
+            wearingMainHand = w != null && w.getId() > 0;
+            Item s = worn.getItem(EquipmentInventorySlot.SHIELD.getSlotIdx());
+            wearingOffHand = s != null && s.getId() > 0;
+        }
+        boolean twoHandedWarning = false;
+        if (wearingMainHand && wearingOffHand && HelperGearSwitcher.countEmptyInventorySlots(cachedInventory) == 0)
+        {
+            List<String> larvaeEntries = HelperGearSwitcher.parseConfiguredEntries(config.larvaeBowGearNames());
+            for (HelperGearSwitcher.InventoryItemSnapshot item : cachedInventory)
+            {
+                if (item != null
+                        && !item.isNoted()
+                        && HelperGearSwitcher.matchesAnyConfiguredEntry(larvaeEntries, item.getItemId(), item.getItemName())
+                        && HelperGearSwitcher.isTwoHandedWeapon(item.getItemId(), item.getItemName()))
+                {
+                    twoHandedWarning = true;
+                    break;
+                }
+            }
+        }
+        preFightTwoHandedBowSlotWarning = twoHandedWarning;
     }
 
     private void rescanScene()
@@ -1092,9 +1262,35 @@ public class MaggotKingPlugin extends Plugin
         activeCarrionProjectiles.entrySet().removeIf(e -> e.getKey() == null || e.getKey().getRemainingCycles() <= 0);
     }
 
+    private void pruneBileProjectiles()
+    {
+        activeBileProjectiles.entrySet().removeIf(e -> e.getKey() == null || e.getKey().getRemainingCycles() <= 0);
+    }
+
     public List<MaggotKingArenaSolver.CarrionHazard> getActiveCarrionHazards()
     {
         return new ArrayList<>(activeCarrionProjectiles.values());
+    }
+
+    public Set<WorldPoint> getActiveIncomingBileTiles()
+    {
+        if (activeBileProjectiles.isEmpty())
+        {
+            return Collections.emptySet();
+        }
+        Set<WorldPoint> tiles = new HashSet<>();
+        for (IncomingBileGlobule globule : activeBileProjectiles.values())
+        {
+            if (globule == null || globule.targetTile == null)
+            {
+                continue;
+            }
+            if ((globule.poisonous && !poisonImmune) || (!globule.poisonous && !stickyImmune))
+            {
+                tiles.add(globule.targetTile);
+            }
+        }
+        return tiles;
     }
 
     private void updateProgressionStep()
@@ -1173,9 +1369,16 @@ public class MaggotKingPlugin extends Plugin
 
     private void refreshBileImmunities()
     {
-        boolean antiVenom = isAntiVenomActive(client.getVarpValue(MaggotKingIds.VARP_POISON));
+        int poisonVarp = client.getVarpValue(MaggotKingIds.VARP_POISON);
+        boolean antiVenom = isAntiVenomActive(poisonVarp);
         poisonImmune = wearingChargedSerp && antiVenom;
         stickyImmune = wearingInoculationBracelet;
+        if (config.showDebugTelemetry() && poisonVarp != lastLoggedPoisonVarp)
+        {
+            lastLoggedPoisonVarp = poisonVarp;
+            log.info("MaggotKing telemetry: VarPlayerID.POISON={} (antiVenomActive={}, wearingSerp={})",
+                    poisonVarp, antiVenom, wearingChargedSerp);
+        }
     }
 
     private Set<WorldPoint> buildWalkableNearbyTiles(WorldPoint playerPos)
@@ -1197,7 +1400,7 @@ public class MaggotKingPlugin extends Plugin
         }
         int[][] flags = maps[plane].getFlags();
         Set<WorldPoint> walkable = new LinkedHashSet<>();
-        int radius = MaggotKingArenaSolver.DEFAULT_SEARCH_RADIUS;
+        int radius = MaggotKingArenaSolver.ARENA_SCAN_RADIUS;
         for (int dx = -radius; dx <= radius; dx++)
         {
             for (int dy = -radius; dy <= radius; dy++)
@@ -1225,8 +1428,10 @@ public class MaggotKingPlugin extends Plugin
         Player local = client.getLocalPlayer();
         if (local == null || bossNpc == null || !isFightActive())
         {
+            recommendedTileRecommendation = null;
             recommendedSafeTile = null;
             playerInImmediateDanger = false;
+            playerInSlamDanger = false;
             return;
         }
         Set<WorldPoint> landed = new HashSet<>();
@@ -1238,22 +1443,44 @@ public class MaggotKingPlugin extends Plugin
             }
         }
         WorldPoint playerPos = local.getWorldLocation();
+        WorldPoint bossSw = bossNpc.getWorldLocation();
+        boolean meleeSlamThreat = combatTracker.isMeleeSlamThreatActive(totalTicks);
+        if (meleeSlamThreat)
+        {
+            MaggotKingArenaSolver.MeleeSlamZones slamZones =
+                    MaggotKingArenaSolver.computeMeleeSlamZones(bossSw, MaggotKingIds.BOSS_SIZE, playerPos);
+            playerInSlamDanger = slamZones.getSlamDangerTiles().contains(playerPos);
+        }
+        else
+        {
+            playerInSlamDanger = false;
+        }
         Set<WorldPoint> walkable = buildWalkableNearbyTiles(playerPos);
+        baitSweepDirection = MaggotKingArenaSolver.updateBaitSweepDirection(
+                baitSweepDirection, playerPos, bossSw, walkable);
+        Set<WorldPoint> incomingBile = getActiveIncomingBileTiles();
         MaggotKingArenaSolver.ArenaSnapshot snapshot = new MaggotKingArenaSolver.ArenaSnapshot(
-                bossNpc.getWorldLocation(),
+                bossSw,
                 MaggotKingIds.BOSS_SIZE,
                 playerPos,
-                combatTracker.isMeleeSlamThreatActive(totalTicks),
+                meleeSlamThreat,
                 activeCarrionProjectiles.values(),
                 poisonousBileTiles,
                 stickyBileTiles,
                 landed,
                 poisonImmune,
                 stickyImmune,
-                walkable
+                walkable,
+                incomingBile,
+                pendingSpitOriginTile,
+                baitSweepDirection,
+                combatTracker.getNextLarvaSide()
         );
         playerInImmediateDanger = MaggotKingArenaSolver.isPlayerInImmediateDanger(snapshot);
-        recommendedSafeTile = MaggotKingArenaSolver.findBestSafeTile(snapshot);
+        MaggotKingArenaSolver.SafeTileRecommendation rec =
+                MaggotKingArenaSolver.recommendTile(snapshot, config.showBileGroupingTile());
+        recommendedTileRecommendation = rec;
+        recommendedSafeTile = rec != null ? rec.getTargetTile() : null;
     }
 
     public boolean isFightActive()

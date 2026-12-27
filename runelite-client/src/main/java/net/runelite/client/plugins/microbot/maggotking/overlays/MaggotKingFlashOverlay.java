@@ -14,6 +14,8 @@ import javax.inject.Inject;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Stroke;
 
@@ -95,6 +97,38 @@ public class MaggotKingFlashOverlay extends Overlay
             }
             finally
             {
+                graphics.setStroke(originalStroke);
+            }
+        }
+
+        // Bold top-center banner when standing inside an active melee slam wind-up
+        if (!prayOff && plugin.isPlayerInSlamDanger() && tracker.isMeleeSlamWindingUp(tick))
+        {
+            String banner = "STEP OUT OF SLAM (" + tracker.getMeleeSlamTicksRemaining(tick) + "t)!";
+            Font originalFont = graphics.getFont();
+            Stroke originalStroke = graphics.getStroke();
+            try
+            {
+                Font bannerFont = new Font(Font.SANS_SERIF, Font.BOLD, 18);
+                graphics.setFont(bannerFont);
+                FontMetrics fm = graphics.getFontMetrics();
+                int textWidth = fm.stringWidth(banner);
+                int padX = 16;
+                int boxW = textWidth + padX * 2;
+                int boxH = fm.getHeight() + 10;
+                int boxX = (dims.width - boxW) / 2;
+                int boxY = 64;
+                graphics.setColor(new Color(20, 10, 10, 210));
+                graphics.fillRoundRect(boxX, boxY, boxW, boxH, 8, 8);
+                graphics.setColor(new Color(255, 70, 70, 240));
+                graphics.setStroke(new BasicStroke(2.5f));
+                graphics.drawRoundRect(boxX, boxY, boxW, boxH, 8, 8);
+                graphics.setColor(Color.WHITE);
+                graphics.drawString(banner, boxX + padX, boxY + fm.getAscent() + 5);
+            }
+            finally
+            {
+                graphics.setFont(originalFont);
                 graphics.setStroke(originalStroke);
             }
         }

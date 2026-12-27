@@ -85,20 +85,27 @@ public class MaggotKingCombatAndArenaTest
         assertFalse(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 16));
         assertEquals(2, tracker.getScreechCount());
 
-        // Drop to <= 20% HP -> NO Pray-OFF, first screech sets fourLarvaeBurstPending once
+        // Drop to <= 20% HP -> screech STILL triggers PRAY_OFF (Run #3 lethal 11+18 dmg + prayer drain)
+        // AND first screech sets fourLarvaeBurstPending once
         tracker.onBossHealthRatio(20, 100);
         assertFalse(tracker.isPrayOffActive(25));
-        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
 
-        assertFalse(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 25));
+        assertTrue(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 25));
         assertTrue(tracker.isFourLarvaeBurstPending());
-        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+        assertTrue(tracker.isPrayOffActive(25));
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PRAY_OFF, tracker.getOverheadDecision());
         tracker.consumeFourLarvaeBurstAlert();
         assertFalse(tracker.isFourLarvaeBurstPending());
 
-        // Subsequent screech <= 20% HP does NOT re-trigger fourLarvaeBurstPending
-        assertFalse(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 35));
+        // After screech expires in MELEE_ONLY, overhead restores to PROTECT_MELEE
+        tracker.setScreechSpotAnimPresent(false);
+        tracker.onGameTick(30);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+
+        // Subsequent screech <= 20% HP triggers PRAY_OFF again and does NOT re-trigger fourLarvaeBurstPending
+        assertTrue(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 35));
         assertFalse(tracker.isFourLarvaeBurstPending());
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PRAY_OFF, tracker.getOverheadDecision());
     }
 
     @Test
@@ -235,17 +242,164 @@ public class MaggotKingCombatAndArenaTest
 
         assertFalse(tracker.isMeleeSlamWindingUp(10));
         assertEquals(0, tracker.getMeleeSlamTicksRemaining(10));
+        assertFalse(tracker.isMeleePunishWindowActive(10));
 
         tracker.onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, 10);
         assertTrue(tracker.isMeleeSlamThreatActive(10));
         assertTrue(tracker.isMeleeSlamWindingUp(10));
-        assertEquals(4, tracker.getMeleeSlamTicksRemaining(10));
-        assertEquals(1, tracker.getMeleeSlamTicksRemaining(13));
+        assertEquals(3, tracker.getMeleeSlamTicksRemaining(10));
+        assertEquals(2, tracker.getMeleeSlamTicksRemaining(11));
+        assertEquals(1, tracker.getMeleeSlamTicksRemaining(12));
+
+        // Punish window waits for head-extend impact tick (T+2..T+3), not dodge wind-up (T+0..T+1)
+        assertFalse(tracker.isMeleePunishWindowActive(10));
+        assertFalse(tracker.isMeleePunishWindowActive(11));
+        assertTrue(tracker.isMeleePunishWindowActive(12));
+        assertTrue(tracker.isMeleePunishWindowActive(13));
 
         // After wind-up expires, threat stays active while walked up, but wind-up countdown clears
-        assertTrue(tracker.isMeleeSlamThreatActive(14));
-        assertFalse(tracker.isMeleeSlamWindingUp(14));
-        assertEquals(0, tracker.getMeleeSlamTicksRemaining(14));
+        assertTrue(tracker.isMeleeSlamThreatActive(13));
+        assertFalse(tracker.isMeleeSlamWindingUp(13));
+        assertEquals(0, tracker.getMeleeSlamTicksRemaining(13));
+        assertFalse(tracker.isMeleePunishWindowActive(14));
+    }
+
+    @Test
+    public void testMeleeStanceGuardsAgainstMidSlamBileProjectilesAndRangedSounds()
+    {
+        MaggotKingCombatTracker tracker = new MaggotKingCombatTracker();
+        tracker.onBossSpawned(0);
+        tracker.onBossHealthRatio(50, 100);
+
+        // Last distanced attack was Ranged
+        tracker.onBossAnimation(MaggotKingIds.ANIM_RANGED_ATTACK, 2);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MISSILES, tracker.getLastDistancedOverhead());
+
+        // Boss walks up for melee slam
+        tracker.onBossAnimation(MaggotKingIds.ANIM_WALK_FORWARD_MELEE, 6);
+        assertTrue(tracker.isInMeleeStance());
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+
+        // Mid-slam bile projectiles and ranged/magic sounds must NOT overwrite PROTECT_MELEE
+        tracker.onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, 8);
+        tracker.onProjectile(MaggotKingIds.SPOT_POISON_PROJECTILE, false, 9);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+        tracker.onProjectile(MaggotKingIds.SPOT_POISON_PROJECTILE, true, 9);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+        tracker.onSoundEffect(MaggotKingIds.SFX_RANGED_01, 9);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+        tracker.onSoundEffect(MaggotKingIds.SFX_MAGIC_02, 9);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+
+        // Walking back out of melee immediately pre-prays the alternating distanced style (MAGIC after RANGED)
+        tracker.onBossAnimation(MaggotKingIds.ANIM_WALK_BACKWARD_MELEE, 15);
+        assertFalse(tracker.isInMeleeStance());
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MAGIC, tracker.getOverheadDecision());
+
+        // Reverse alternation: after MAGIC distanced phase -> melee -> walk back pre-prays MISSILES
+        tracker.onBossAnimation(MaggotKingIds.ANIM_MAGIC_ATTACK, 18);
+        tracker.onBossAnimation(MaggotKingIds.ANIM_WALK_FORWARD_MELEE, 22);
+        tracker.onBossHealthRatio(18, 100);
+        tracker.onProjectile(MaggotKingIds.SPOT_POISON_PROJECTILE, true, 23);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+
+        tracker.onBossHealthRatio(50, 100);
+        tracker.onBossAnimation(MaggotKingIds.ANIM_WALK_BACKWARD_MELEE, 30);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MISSILES, tracker.getOverheadDecision());
+    }
+
+    @Test
+    public void testMeleeSafeTilePrefersDepthOneStraightAdjacentAndCloserEastSide()
+    {
+        WorldPoint bossSw = new WorldPoint(100, 100, 0); // 5x5 -> x:100..104, y:100..104
+
+        // Player on west center depth 1 -> straight West depth 1 (100, 99), NOT SW diagonal (100, 98)
+        MaggotKingArenaSolver.ArenaSnapshot westSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(101, 99, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, null, null, null, 0, null
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation westRec = MaggotKingArenaSolver.recommendTile(westSnap, true);
+        assertNotNull(westRec);
+        assertTrue(westRec.isClean());
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.MELEE_SAFE, westRec.getReason());
+        assertEquals(new WorldPoint(100, 99, 0), westRec.getTargetTile());
+
+        // Player on east center depth 1 -> closer East depth 1 (104, 99), NOT West
+        MaggotKingArenaSolver.ArenaSnapshot eastSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(103, 99, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, null, null, null, 0, null
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation eastRec = MaggotKingArenaSolver.recommendTile(eastSnap, true);
+        assertNotNull(eastRec);
+        assertTrue(eastRec.isClean());
+        assertEquals(new WorldPoint(104, 99, 0), eastRec.getTargetTile());
+
+        // When all nearby walkable candidates are hazardous, clean == false (amber fallback)
+        WorldPoint p = new WorldPoint(101, 99, 0);
+        WorldPoint onlyFallback = new WorldPoint(100, 99, 0);
+        Set<WorldPoint> sticky = new HashSet<>(Arrays.asList(p, onlyFallback));
+        Set<WorldPoint> walkable = new HashSet<>(Arrays.asList(p, onlyFallback));
+        MaggotKingArenaSolver.ArenaSnapshot fallbackSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, p, true,
+                Collections.emptyList(), Collections.emptySet(), sticky,
+                Collections.emptySet(), false, false, walkable, null, null, 0, null
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation fallbackRec = MaggotKingArenaSolver.recommendTile(fallbackSnap, true);
+        assertNotNull(fallbackRec);
+        assertFalse(fallbackRec.isClean());
+        assertEquals(onlyFallback, fallbackRec.getTargetTile());
+    }
+
+    @Test
+    public void testBileGroupingSingleTileAvoidsThreeByThreeSplashAndHugsBackWall()
+    {
+        WorldPoint bossSw = new WorldPoint(100, 100, 0);
+        Set<WorldPoint> walkable = new HashSet<>();
+        for (int x = 98; x <= 108; x++)
+        {
+            for (int y = 96; y <= 99; y++)
+            {
+                walkable.add(new WorldPoint(x, y, 0));
+            }
+        }
+
+        // Standing in front melee lane (depth 1-2) while DISTANCED recommends back row (depth >= 3)
+        MaggotKingArenaSolver.ArenaSnapshot frontLaneSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(102, 99, 0), false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable, null, null, 1, null
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation baitRec = MaggotKingArenaSolver.recommendTile(frontLaneSnap, true);
+        assertNotNull(baitRec);
+        assertTrue(baitRec.isClean());
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.BILE_BAIT_POSITION, baitRec.getReason());
+        assertTrue("Expected back row depth >= 3, got " + baitRec.getTargetTile(),
+                bossSw.getY() - baitRec.getTargetTile().getY() >= 3);
+
+        // Disabled bile grouping returns null when not in immediate danger
+        assertNull(MaggotKingArenaSolver.recommendTile(frontLaneSnap, false));
+
+        // Fresh spit origin at (102, 96) with sweepDir = +1 (East) picks clean tile (104, 96)
+        // at Chebyshev distance 2 along the South wall (outside 3x3 splash)
+        WorldPoint origin = new WorldPoint(102, 96, 0);
+        MaggotKingArenaSolver.ArenaSnapshot dodgeSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, origin, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable, Collections.emptySet(), origin, 1, null
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation dodgeRec = MaggotKingArenaSolver.recommendTile(dodgeSnap, true);
+        assertNotNull(dodgeRec);
+        assertTrue(dodgeRec.isClean());
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.BILE_DODGE, dodgeRec.getReason());
+        assertEquals(new WorldPoint(104, 96, 0), dodgeRec.getTargetTile());
+
+        // Reaching East rock edge reverses sweep direction (+1 -> -1)
+        assertEquals(-1, MaggotKingArenaSolver.updateBaitSweepDirection(
+                1, new WorldPoint(107, 96, 0), bossSw, walkable));
+        assertEquals(1, MaggotKingArenaSolver.updateBaitSweepDirection(
+                -1, new WorldPoint(99, 96, 0), bossSw, walkable));
     }
 
     @Test

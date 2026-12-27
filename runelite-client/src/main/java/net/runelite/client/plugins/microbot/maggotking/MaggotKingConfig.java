@@ -419,7 +419,7 @@ public interface MaggotKingConfig extends Config
     @ConfigItem(
             name = "Auto Pray-OFF on Screech",
             keyName = "autoPrayOffOnScreech",
-            description = "Immediately turns overhead prayers off during Screech above 20% HP to avoid 15-25 damage ticks",
+            description = "Immediately turns overhead prayers off during Screech (including <= 20% HP Melee Only phase) to avoid 15-25 damage ticks and prayer drain",
             position = 3,
             section = microAssistsSection
     )
@@ -774,6 +774,30 @@ public interface MaggotKingConfig extends Config
     default boolean showDebugTelemetry()
     {
         return false;
+    }
+
+    @ConfigItem(
+            name = "Show Bile Grouping Tile",
+            keyName = "showBileGroupingTile",
+            description = "Draws one recommended walk tile during distanced Ranged/Magic spits to avoid the 3-tile splash and group bile pools neatly along the back edge",
+            position = 7,
+            section = overlaysSection
+    )
+    default boolean showBileGroupingTile()
+    {
+        return true;
+    }
+
+    @ConfigItem(
+            name = "Show Safe Tile Guide Line",
+            keyName = "showSafeTileGuideLine",
+            description = "Draws a directional guide line from your tile to the single recommended safe or bile-grouping tile",
+            position = 8,
+            section = overlaysSection
+    )
+    default boolean showSafeTileGuideLine()
+    {
+        return true;
     }
 
     // =========================================================================

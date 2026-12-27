@@ -16,7 +16,9 @@ public class MaggotKingCombatTracker
 {
     public static final int SCREECH_PRAY_OFF_DURATION_TICKS = 4;
     public static final int SCREECH_DEDUP_TICKS = 5;
-    public static final int MELEE_SLAM_ACTIVE_TICKS = 3;
+    public static final int MELEE_SLAM_ACTIVE_TICKS = 2;
+    public static final int MELEE_PUNISH_START_OFFSET_TICKS = 2;
+    public static final int MELEE_PUNISH_END_OFFSET_TICKS = 3;
     public static final int MELEE_PUNISH_WINDOW_TICKS = 1;
     public static final int CARRION_ACTIVE_TICKS = 5;
 
@@ -82,6 +84,8 @@ public class MaggotKingCombatTracker
     @Getter
     private volatile OverheadDecision lastAttackOverhead = OverheadDecision.NONE;
     @Getter
+    private volatile OverheadDecision lastDistancedOverhead = OverheadDecision.NONE;
+    @Getter
     private volatile LarvaSide nextLarvaSide = LarvaSide.WEST;
 
     @Getter
@@ -108,12 +112,17 @@ public class MaggotKingCombatTracker
     @Getter
     private volatile int meleeSlamActiveUntilTick = Integer.MIN_VALUE;
     @Getter
+    private volatile int meleePunishWindowStartTick = Integer.MIN_VALUE;
+    @Getter
     private volatile int meleePunishWindowUntilTick = Integer.MIN_VALUE;
     @Getter
     private volatile int carrionActiveUntilTick = Integer.MIN_VALUE;
     @Getter
+    private volatile int lastBileSpitTick = Integer.MIN_VALUE;
+    @Getter
     private volatile int corpseRespawnTick = Integer.MIN_VALUE;
 
+    @Getter
     private volatile int lastAttackTick = Integer.MIN_VALUE;
     private volatile int lastAnimId = -1;
     private volatile int lastAnimTick = Integer.MIN_VALUE;
@@ -129,6 +138,7 @@ public class MaggotKingCombatTracker
         stance = BossStance.DISTANCED;
         overheadDecision = OverheadDecision.NONE;
         lastAttackOverhead = OverheadDecision.NONE;
+        lastDistancedOverhead = OverheadDecision.NONE;
         nextLarvaSide = LarvaSide.WEST;
         hpPercent = 100;
         screechCount = 0;
@@ -141,8 +151,10 @@ public class MaggotKingCombatTracker
         lastScreechTick = Integer.MIN_VALUE;
         prayOffUntilTick = Integer.MIN_VALUE;
         meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+        meleePunishWindowStartTick = Integer.MIN_VALUE;
         meleePunishWindowUntilTick = Integer.MIN_VALUE;
         carrionActiveUntilTick = Integer.MIN_VALUE;
+        lastBileSpitTick = Integer.MIN_VALUE;
         corpseRespawnTick = Integer.MIN_VALUE;
         lastAttackTick = Integer.MIN_VALUE;
         lastAnimId = -1;
@@ -160,6 +172,7 @@ public class MaggotKingCombatTracker
         // Per OSRS Wiki: Maggot King always starts every kill with a Ranged attack
         overheadDecision = OverheadDecision.PROTECT_MISSILES;
         lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+        lastDistancedOverhead = OverheadDecision.PROTECT_MISSILES;
     }
 
     public void onBossHealthRatio(int healthRatio, int healthScale)
@@ -178,12 +191,6 @@ public class MaggotKingCombatTracker
         {
             phase = BossPhase.MELEE_ONLY;
             stance = BossStance.MELEE_WALKED_UP;
-            // Below ~20% HP, screeches no longer require prayer-off
-            if (overheadDecision == OverheadDecision.PRAY_OFF)
-            {
-                overheadDecision = OverheadDecision.PROTECT_MELEE;
-                prayOffUntilTick = Integer.MIN_VALUE;
-            }
         }
         else if (pct <= 65)
         {
@@ -233,6 +240,8 @@ public class MaggotKingCombatTracker
             recordAttackTiming(currentTick);
             overheadDecision = OverheadDecision.PROTECT_MISSILES;
             lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+            lastDistancedOverhead = OverheadDecision.PROTECT_MISSILES;
+            lastBileSpitTick = currentTick;
             return false;
         }
 
@@ -243,6 +252,8 @@ public class MaggotKingCombatTracker
             recordAttackTiming(currentTick);
             overheadDecision = OverheadDecision.PROTECT_MAGIC;
             lastAttackOverhead = OverheadDecision.PROTECT_MAGIC;
+            lastDistancedOverhead = OverheadDecision.PROTECT_MAGIC;
+            lastBileSpitTick = currentTick;
             return false;
         }
 
@@ -254,7 +265,8 @@ public class MaggotKingCombatTracker
             overheadDecision = OverheadDecision.PROTECT_MELEE;
             lastAttackOverhead = OverheadDecision.PROTECT_MELEE;
             meleeSlamActiveUntilTick = currentTick + MELEE_SLAM_ACTIVE_TICKS;
-            meleePunishWindowUntilTick = currentTick + MELEE_PUNISH_WINDOW_TICKS;
+            meleePunishWindowStartTick = currentTick + MELEE_PUNISH_START_OFFSET_TICKS;
+            meleePunishWindowUntilTick = currentTick + MELEE_PUNISH_END_OFFSET_TICKS;
             return false;
         }
 
@@ -270,9 +282,18 @@ public class MaggotKingCombatTracker
 
         if (animId == MaggotKingIds.ANIM_WALK_BACKWARD_MELEE)
         {
+            if (phase == BossPhase.MELEE_ONLY)
+            {
+                return false;
+            }
             stance = BossStance.DISTANCED;
             meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+            meleePunishWindowStartTick = Integer.MIN_VALUE;
             meleePunishWindowUntilTick = Integer.MIN_VALUE;
+            if (!isPrayOffActive(currentTick))
+            {
+                overheadDecision = resolveNextDistancedOverhead();
+            }
             return false;
         }
 
@@ -310,16 +331,18 @@ public class MaggotKingCombatTracker
         {
             return triggerScreech(currentTick);
         }
-        if (MaggotKingIds.RANGED_SOUND_IDS.contains(soundId) && !isPrayOffActive(currentTick))
+        if (MaggotKingIds.RANGED_SOUND_IDS.contains(soundId) && !isPrayOffActive(currentTick) && !isInMeleeStance())
         {
             overheadDecision = OverheadDecision.PROTECT_MISSILES;
             lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+            lastDistancedOverhead = OverheadDecision.PROTECT_MISSILES;
             return false;
         }
-        if (soundId == MaggotKingIds.SFX_MAGIC_02 && !isPrayOffActive(currentTick))
+        if (soundId == MaggotKingIds.SFX_MAGIC_02 && !isPrayOffActive(currentTick) && !isInMeleeStance())
         {
             overheadDecision = OverheadDecision.PROTECT_MAGIC;
             lastAttackOverhead = OverheadDecision.PROTECT_MAGIC;
+            lastDistancedOverhead = OverheadDecision.PROTECT_MAGIC;
             return false;
         }
         if (MaggotKingIds.MELEE_SOUND_IDS.contains(soundId) && !isPrayOffActive(currentTick))
@@ -332,12 +355,27 @@ public class MaggotKingCombatTracker
         return false;
     }
 
+    public boolean isInMeleeStance()
+    {
+        return stance == BossStance.MELEE_WALKED_UP || phase == BossPhase.MELEE_ONLY;
+    }
+
     public void onProjectile(int projectileId, int currentTick)
     {
-        if (projectileId == MaggotKingIds.SPOT_POISON_PROJECTILE && !isPrayOffActive(currentTick))
+        onProjectile(projectileId, true, currentTick);
+    }
+
+    public void onProjectile(int projectileId, boolean targetsLocalPlayer, int currentTick)
+    {
+        if (projectileId == MaggotKingIds.SPOT_POISON_PROJECTILE
+                && targetsLocalPlayer
+                && !isPrayOffActive(currentTick)
+                && !isInMeleeStance())
         {
             overheadDecision = OverheadDecision.PROTECT_MISSILES;
             lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
+            lastDistancedOverhead = OverheadDecision.PROTECT_MISSILES;
+            lastBileSpitTick = currentTick;
         }
         else if (MaggotKingIds.CARRION_PROJECTILE_IDS.contains(projectileId))
         {
@@ -414,7 +452,9 @@ public class MaggotKingCombatTracker
         prayOffUntilTick = Integer.MIN_VALUE;
         screechSpotAnimActive = false;
         meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+        meleePunishWindowStartTick = Integer.MIN_VALUE;
         meleePunishWindowUntilTick = Integer.MIN_VALUE;
+        lastBileSpitTick = Integer.MIN_VALUE;
         headClickboxPresent = false;
         meleePunishAvailable = false;
         activeLarvaIndices.clear();
@@ -453,24 +493,29 @@ public class MaggotKingCombatTracker
             {
                 overheadDecision = OverheadDecision.PROTECT_MELEE;
             }
-            else if (lastAttackOverhead == OverheadDecision.PROTECT_MISSILES)
-            {
-                overheadDecision = OverheadDecision.PROTECT_MAGIC;
-            }
-            else if (lastAttackOverhead == OverheadDecision.PROTECT_MAGIC)
-            {
-                overheadDecision = OverheadDecision.PROTECT_MISSILES;
-            }
             else
             {
-                overheadDecision = OverheadDecision.PROTECT_MISSILES;
+                overheadDecision = resolveNextDistancedOverhead();
             }
         }
     }
 
+    private OverheadDecision resolveNextDistancedOverhead()
+    {
+        if (lastDistancedOverhead == OverheadDecision.PROTECT_MISSILES)
+        {
+            return OverheadDecision.PROTECT_MAGIC;
+        }
+        if (lastDistancedOverhead == OverheadDecision.PROTECT_MAGIC)
+        {
+            return OverheadDecision.PROTECT_MISSILES;
+        }
+        return OverheadDecision.PROTECT_MISSILES;
+    }
+
     public boolean isPrayOffActive(int currentTick)
     {
-        if (hpPercent <= 20 || phase == BossPhase.MELEE_ONLY || bossDying || phase == BossPhase.CORPSE)
+        if (bossDying || phase == BossPhase.CORPSE)
         {
             return false;
         }
@@ -501,7 +546,10 @@ public class MaggotKingCombatTracker
     public boolean isMeleePunishWindowActive(int currentTick)
     {
         return meleePunishAvailable
-                || (meleePunishWindowUntilTick != Integer.MIN_VALUE && currentTick <= meleePunishWindowUntilTick);
+                || (meleePunishWindowStartTick != Integer.MIN_VALUE
+                && meleePunishWindowUntilTick != Integer.MIN_VALUE
+                && currentTick >= meleePunishWindowStartTick
+                && currentTick <= meleePunishWindowUntilTick);
     }
 
     public boolean isCarrionWaveActive(int currentTick)
@@ -542,12 +590,9 @@ public class MaggotKingCombatTracker
                 fourLarvaeAlerted = true;
                 fourLarvaeBurstPending = true;
             }
-            // During MELEE_ONLY (<= 20% HP), screeches do not require turning prayers off
-            overheadDecision = OverheadDecision.PROTECT_MELEE;
-            return false;
         }
 
-        if (hpPercent <= 84)
+        if (hpPercent <= 84 && hpPercent > 20)
         {
             nextLarvaSide = (nextLarvaSide == LarvaSide.WEST) ? LarvaSide.EAST : LarvaSide.WEST;
         }
