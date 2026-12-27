@@ -147,13 +147,18 @@ public class MaggotKingMicroAssistController
             prayerDebouncer.disableActiveOverheadPrayers(client, currentTick);
             return;
         }
+        // Cancel any queued overhead activation unconditionally so a stale toggle cannot fire during Screech
+        dispatcher.cancelPendingOverheadIfDifferent(null, false);
         for (Rs2PrayerEnum p : overheads)
         {
             if (HelperPrayerDebouncer.isPrayerActive(client, p))
             {
+                if (dispatcher.isPendingOverheadFor(p, false))
+                {
+                    continue;
+                }
                 int delayMs = HelperMicroAssistDispatcher.sampleOverheadDelayMs(
                         humanizer, profile, URGENT_SCREECH_MAX_DELAY_MS);
-                dispatcher.cancelPendingOverheadIfDifferent(null);
                 dispatcher.schedulePrayerToggle(
                         client, clientThread, humanizer, profile,
                         true, p, false, true, delayMs, activeGuard
@@ -205,6 +210,10 @@ public class MaggotKingMicroAssistController
         if (!profile.isEnabled())
         {
             prayerDebouncer.tryToggle(target, true, false, currentTick);
+            return;
+        }
+        if (dispatcher.isPendingOverheadFor(target, true))
+        {
             return;
         }
         dispatcher.cancelPendingOverheadIfDifferent(target);
@@ -761,6 +770,8 @@ public class MaggotKingMicroAssistController
                 .autoBrewRestorePairing(config.autoBrewRestorePairing())
                 .brewSipsPerRestore(config.brewSipsPerRestore())
                 .autoDrinkAntiVenom(config.autoDrinkAntiVenom())
+                .maintainAntiVenomImmunity(config.autoDrinkAntiVenom())
+                .antiVenomImmunityVarpCutoff(MaggotKingPlugin.ANTIVENOM_VARP_CUTOFF)
                 .autoDrinkStamina(false)
                 .extraSolidFoodIds(VAMPYRIUM_EXTRA_SOLID_FOOD_IDS)
                 .build();
@@ -941,6 +952,15 @@ public class MaggotKingMicroAssistController
             }
         }
 
+        // Prioritize Attack Ur-maggot larvae above Attack Maggot King when overlapping
+        if (config.leftClickPrioritizeLarvae())
+        {
+            if (swapLarvaAttackAboveBoss(menu, entries))
+            {
+                return;
+            }
+        }
+
         // Corpse loot preference swap (Open-stomach vs Take-eggs)
         if (config.leftClickCorpseSwap())
         {
@@ -959,6 +979,35 @@ public class MaggotKingMicroAssistController
                 swapOptionToTopByTarget(menu, entries, "aranei", "Sangvesti");
             }
         }
+    }
+
+    public static boolean swapLarvaAttackAboveBoss(Menu menu, MenuEntry[] entries)
+    {
+        if (menu == null || entries == null || entries.length < 2)
+        {
+            return false;
+        }
+        int topIdx = entries.length - 1;
+        MenuEntry top = entries[topIdx];
+        if (top == null || !cleanLower(top.getOption()).equals("attack")
+                || !cleanLower(top.getTarget()).contains("maggot king"))
+        {
+            return false;
+        }
+        for (int i = topIdx - 1; i >= 0; i--)
+        {
+            MenuEntry candidate = entries[i];
+            if (candidate != null
+                    && cleanLower(candidate.getOption()).equals("attack")
+                    && cleanLower(candidate.getTarget()).contains("ur-maggot"))
+            {
+                entries[i] = top;
+                entries[topIdx] = candidate;
+                menu.setMenuEntries(entries);
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean swapWalkHereToTop(Menu menu, MenuEntry[] entries)

@@ -45,6 +45,7 @@ public class MaggotKingPrayerHelperOverlay extends Overlay
         this.plugin = plugin;
         this.config = config;
         setPosition(OverlayPosition.ABOVE_CHATBOX_RIGHT);
+        setMovable(true);
         setLayer(OverlayLayer.ABOVE_WIDGETS);
         setPriority(OverlayPriority.HIGH);
     }
@@ -69,6 +70,10 @@ public class MaggotKingPrayerHelperOverlay extends Overlay
             return null;
         }
 
+        int verticalOffset = (getPreferredLocation() == null && getPreferredPosition() == null)
+                ? Math.max(0, config.prayerHelperVerticalOffset())
+                : 0;
+
         if (prayOff)
         {
             int width = 82;
@@ -81,7 +86,7 @@ public class MaggotKingPrayerHelperOverlay extends Overlay
             graphics.drawRoundRect(0, 0, width, BOX_SIZE, 6, 6);
             graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
             graphics.drawString("PRAY OFF!", 8, 27);
-            return new Dimension(width, BOX_SIZE);
+            return new Dimension(width, BOX_SIZE + verticalOffset);
         }
 
         Prayer prayer = decision.getPrayer();
@@ -111,6 +116,6 @@ public class MaggotKingPrayerHelperOverlay extends Overlay
             }
         }
 
-        return new Dimension(BOX_SIZE, BOX_SIZE);
+        return new Dimension(BOX_SIZE, BOX_SIZE + verticalOffset);
     }
 }

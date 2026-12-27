@@ -136,6 +136,17 @@ public final class HelperConsumableManager
             ItemID.ANTIDOTE__4
     };
 
+    public static final int[] VENOM_IMMUNITY_ONLY_PRIORITY_IDS = {
+            ItemID.EXTENDED_ANTIVENOM_1,
+            ItemID.EXTENDED_ANTIVENOM_2,
+            ItemID.EXTENDED_ANTIVENOM_3,
+            ItemID.EXTENDED_ANTIVENOM_4,
+            ItemID.ANTIVENOM_1,
+            ItemID.ANTIVENOM_2,
+            ItemID.ANTIVENOM_3,
+            ItemID.ANTIVENOM_4
+    };
+
     public static final int[] STAMINA_PRIORITY_IDS = {
             ItemID._1DOSESTAMINA,
             ItemID._2DOSESTAMINA,
@@ -149,6 +160,7 @@ public final class HelperConsumableManager
     private static final Map<Integer, Integer> STAT_RESTORE_RANK = buildRankMap(STAT_RESTORE_PRIORITY_IDS);
     private static final Map<Integer, Integer> PRAYER_RESTORE_RANK = buildRankMap(PRAYER_RESTORE_PRIORITY_IDS);
     private static final Map<Integer, Integer> ANTIVENOM_RANK = buildRankMap(ANTIVENOM_PRIORITY_IDS);
+    private static final Map<Integer, Integer> VENOM_IMMUNITY_ONLY_RANK = buildRankMap(VENOM_IMMUNITY_ONLY_PRIORITY_IDS);
     private static final Map<Integer, Integer> STAMINA_RANK = buildRankMap(STAMINA_PRIORITY_IDS);
 
     @Value
@@ -192,6 +204,10 @@ public final class HelperConsumableManager
         @Builder.Default
         int statDrainRestoreThreshold = DEFAULT_STAT_DRAIN_THRESHOLD;
         boolean autoDrinkAntiVenom;
+        @Builder.Default
+        boolean maintainAntiVenomImmunity = false;
+        @Builder.Default
+        int antiVenomImmunityVarpCutoff = -38;
         boolean autoDrinkStamina;
         int staminaEnergyThreshold;
         int[] extraSolidFoodIds;
@@ -395,11 +411,20 @@ public final class HelperConsumableManager
         if (!potionUsedThisTick
                 && canPotion
                 && input.isAutoDrinkAntiVenom()
-                && input.getPoisonVarp() > 0
                 && currentHp > effectiveComboThreshold)
         {
-            ConsumableAction antiVenom = findBestAction(
-                    inventory, input.getExtraPoisonCureIds(), ANTIVENOM_RANK, ActionType.ANTI_VENOM, "Drink", -1);
+            ConsumableAction antiVenom = null;
+            if (input.getPoisonVarp() > 0)
+            {
+                antiVenom = findBestAction(
+                        inventory, input.getExtraPoisonCureIds(), ANTIVENOM_RANK, ActionType.ANTI_VENOM, "Drink", -1);
+            }
+            else if (input.isMaintainAntiVenomImmunity()
+                    && input.getPoisonVarp() >= input.getAntiVenomImmunityVarpCutoff())
+            {
+                antiVenom = findBestAction(
+                        inventory, null, VENOM_IMMUNITY_ONLY_RANK, ActionType.ANTI_VENOM, "Drink", -1);
+            }
             if (antiVenom != null)
             {
                 planned.add(antiVenom);

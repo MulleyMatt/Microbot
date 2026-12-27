@@ -16,7 +16,7 @@ public class MaggotKingCombatTracker
 {
     public static final int SCREECH_PRAY_OFF_DURATION_TICKS = 4;
     public static final int SCREECH_DEDUP_TICKS = 5;
-    public static final int MELEE_SLAM_ACTIVE_TICKS = 2;
+    public static final int MELEE_SLAM_ACTIVE_TICKS = 1;
     public static final int MELEE_PUNISH_START_OFFSET_TICKS = 2;
     public static final int MELEE_PUNISH_END_OFFSET_TICKS = 3;
     public static final int MELEE_PUNISH_WINDOW_TICKS = 1;
@@ -124,6 +124,8 @@ public class MaggotKingCombatTracker
 
     @Getter
     private volatile int lastAttackTick = Integer.MIN_VALUE;
+    @Getter
+    private volatile int bossDistancedY = Integer.MIN_VALUE;
     private volatile int lastAnimId = -1;
     private volatile int lastAnimTick = Integer.MIN_VALUE;
     @Getter
@@ -157,6 +159,7 @@ public class MaggotKingCombatTracker
         lastBileSpitTick = Integer.MIN_VALUE;
         corpseRespawnTick = Integer.MIN_VALUE;
         lastAttackTick = Integer.MIN_VALUE;
+        bossDistancedY = Integer.MIN_VALUE;
         lastAnimId = -1;
         lastAnimTick = Integer.MIN_VALUE;
         estimatedAttackIntervalTicks = 0;
@@ -365,6 +368,42 @@ public class MaggotKingCombatTracker
         onProjectile(projectileId, true, currentTick);
     }
 
+    public void onBossPosition(int bossWorldY, int currentTick)
+    {
+        if (bossWorldY == Integer.MIN_VALUE
+                || phase == BossPhase.IDLE
+                || phase == BossPhase.CORPSE
+                || bossDying)
+        {
+            return;
+        }
+        if (bossDistancedY == Integer.MIN_VALUE || bossWorldY > bossDistancedY)
+        {
+            bossDistancedY = bossWorldY;
+        }
+        int southDelta = bossDistancedY - bossWorldY;
+        if (southDelta >= 2)
+        {
+            stance = BossStance.MELEE_WALKED_UP;
+            if (!isPrayOffActive(currentTick))
+            {
+                overheadDecision = OverheadDecision.PROTECT_MELEE;
+            }
+        }
+        else if (southDelta == 0 && phase != BossPhase.MELEE_ONLY && stance == BossStance.MELEE_WALKED_UP)
+        {
+            stance = BossStance.DISTANCED;
+            meleeSlamActiveUntilTick = Integer.MIN_VALUE;
+            meleePunishWindowStartTick = Integer.MIN_VALUE;
+            meleePunishWindowUntilTick = Integer.MIN_VALUE;
+            meleePunishAvailable = false;
+            if (!isPrayOffActive(currentTick))
+            {
+                overheadDecision = resolveNextDistancedOverhead();
+            }
+        }
+    }
+
     public void onProjectile(int projectileId, boolean targetsLocalPlayer, int currentTick)
     {
         if (projectileId == MaggotKingIds.SPOT_POISON_PROJECTILE
@@ -375,6 +414,16 @@ public class MaggotKingCombatTracker
             overheadDecision = OverheadDecision.PROTECT_MISSILES;
             lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
             lastDistancedOverhead = OverheadDecision.PROTECT_MISSILES;
+            lastBileSpitTick = currentTick;
+        }
+        else if (projectileId == MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE
+                && targetsLocalPlayer
+                && !isPrayOffActive(currentTick)
+                && !isInMeleeStance())
+        {
+            overheadDecision = OverheadDecision.PROTECT_MAGIC;
+            lastAttackOverhead = OverheadDecision.PROTECT_MAGIC;
+            lastDistancedOverhead = OverheadDecision.PROTECT_MAGIC;
             lastBileSpitTick = currentTick;
         }
         else if (MaggotKingIds.CARRION_PROJECTILE_IDS.contains(projectileId))
@@ -455,6 +504,7 @@ public class MaggotKingCombatTracker
         meleePunishWindowStartTick = Integer.MIN_VALUE;
         meleePunishWindowUntilTick = Integer.MIN_VALUE;
         lastBileSpitTick = Integer.MIN_VALUE;
+        bossDistancedY = Integer.MIN_VALUE;
         headClickboxPresent = false;
         meleePunishAvailable = false;
         activeLarvaIndices.clear();
@@ -540,7 +590,7 @@ public class MaggotKingCombatTracker
         {
             return 0;
         }
-        return Math.max(1, meleeSlamActiveUntilTick - currentTick + 1);
+        return Math.max(0, meleeSlamActiveUntilTick - currentTick);
     }
 
     public boolean isMeleePunishWindowActive(int currentTick)

@@ -211,7 +211,14 @@ public class MaggotKingSceneOverlay extends Overlay
             else if (inSlamDanger)
             {
                 bossColor = COLOR_RED;
-                bossLabel = slamWindingUp ? "DODGE SIDE! (" + slamTicks + "t)" : "DODGE SIDE!";
+                if (slamWindingUp)
+                {
+                    bossLabel = slamTicks > 0 ? "DODGE NOW! (" + slamTicks + "t)" : "SLAM HIT!";
+                }
+                else
+                {
+                    bossLabel = "DODGE SIDE!";
+                }
             }
             else if (punish)
             {
@@ -286,7 +293,7 @@ public class MaggotKingSceneOverlay extends Overlay
         // Priority 3: Active melee slam wind-up
         if (slamZones != null && slamWindingUp)
         {
-            String slamText = "SLAM " + slamTicks + "t";
+            String slamText = slamTicks > 0 ? "SLAM " + slamTicks + "t" : "SLAM HIT!";
             for (WorldPoint wp : slamZones.getSlamDangerTiles())
             {
                 labels.putIfAbsent(wp, new TileLabel(slamText, COLOR_RED));

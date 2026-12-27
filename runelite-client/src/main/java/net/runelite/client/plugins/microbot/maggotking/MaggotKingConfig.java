@@ -548,6 +548,18 @@ public interface MaggotKingConfig extends Config
         return true;
     }
 
+    @ConfigItem(
+            name = "Left-Click Prioritize Larvae",
+            keyName = "leftClickPrioritizeLarvae",
+            description = "Promotes Attack Ur-maggot larvae above Attack Maggot King so overlapping larvae can be left-clicked without right-clicking",
+            position = 14,
+            section = microAssistsSection
+    )
+    default boolean leftClickPrioritizeLarvae()
+    {
+        return true;
+    }
+
     // =========================================================================
     // Section 4: Auto-Consumables
     // =========================================================================
@@ -679,7 +691,7 @@ public interface MaggotKingConfig extends Config
     @ConfigItem(
             name = "Auto-Drink Anti-Venom",
             keyName = "autoDrinkAntiVenom",
-            description = "Automatically cures poison/venom when HP is above combo-eat threshold",
+            description = "Automatically cures poison/venom and proactively maintains Anti-venom+ immunity when poisonVarp >= -38 and HP is above combo-eat threshold",
             position = 10,
             section = consumablesSection
     )
@@ -798,6 +810,19 @@ public interface MaggotKingConfig extends Config
     default boolean showSafeTileGuideLine()
     {
         return true;
+    }
+
+    @Range(min = 0, max = 400)
+    @ConfigItem(
+            name = "Prayer Box Vertical Offset",
+            keyName = "prayerHelperVerticalOffset",
+            description = "Lifts the floating prayer box upward in pixels when docked above a collapsed chatbox (ignored if Alt-dragged or snapped to another corner)",
+            position = 9,
+            section = overlaysSection
+    )
+    default int prayerHelperVerticalOffset()
+    {
+        return 0;
     }
 
     // =========================================================================

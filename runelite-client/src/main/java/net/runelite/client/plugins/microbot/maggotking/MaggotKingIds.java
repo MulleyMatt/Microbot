@@ -163,6 +163,7 @@ public final class MaggotKingIds
     // =========================================================================
 
     public static final int SPOT_POISON_PROJECTILE = SpotanimID.MAGGOT_KING_POISON_PROJECTILE;
+    public static final int SPOT_MAGIC_BILE_PROJECTILE = SpotanimID.VFX_DOOM_BOSS_BLOOD_PROJECTILE;
     public static final int SPOT_SCREECH_01 = SpotanimID.VFX_MAGGOT_KING_SCREECH_01;
     public static final int SPOT_SCREECH_02 = SpotanimID.VFX_MAGGOT_KING_SCREECH_02;
     public static final int SPOT_DEATH_01 = SpotanimID.VFX_MAGGOT_KING_DEATH_01;
@@ -186,6 +187,7 @@ public final class MaggotKingIds
 
     public static final Set<Integer> KNOWN_PROJECTILE_IDS = ImmutableSet.of(
             SPOT_POISON_PROJECTILE,
+            SPOT_MAGIC_BILE_PROJECTILE,
             SPOT_BLOOD_PROJ_BIG,
             SPOT_BLOOD_PROJ_SMALL
     );

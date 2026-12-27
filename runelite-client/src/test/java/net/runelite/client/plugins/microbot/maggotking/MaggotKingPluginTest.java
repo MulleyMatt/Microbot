@@ -15,7 +15,9 @@ import net.runelite.api.Skill;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.AnimationChanged;
+import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GrandExchangeSearched;
 import net.runelite.api.events.InteractingChanged;
 import net.runelite.api.events.NpcDespawned;
@@ -30,6 +32,7 @@ import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetType;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.game.SpriteManager;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.bank.BankSearch;
 import net.runelite.client.plugins.microbot.helpercommon.HelperGearSwitcher;
@@ -44,13 +47,17 @@ import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.ui.overlay.components.LineComponent;
 import org.junit.After;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
+import java.awt.Dimension;
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1198,6 +1205,341 @@ public class MaggotKingPluginTest
                 plugin.getCombatTracker().getOverheadDecision());
         assertTrue("Expected ground-targeted bile landing tile to be tracked",
                 plugin.getActiveIncomingBileTiles().contains(landingWorld));
+    }
+
+    @Test
+    public void testMagicBileProjectile3445TrackedWithoutHeuristicAndTriggersProtectMagic() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        Client client = mockAliveClient(80, 99, 60, 70);
+        MaggotKingConfig config = new MaggotKingConfig() {};
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", mock(ClientThread.class));
+        setField(plugin, "config", config);
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        when(boss.getHealthRatio()).thenReturn(50);
+        when(boss.getHealthScale()).thenReturn(100);
+        when(boss.getWorldLocation()).thenReturn(new WorldPoint(100, 100, 0));
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+
+        // Ground-targeted sticky bile droplet (3445) tracked even without prior ANIM_MAGIC_ATTACK
+        LocalPoint targetLocal = new LocalPoint(6400, 6400);
+        WorldPoint landingWorld = new WorldPoint(102, 97, 0);
+        when(client.getWorldView(anyInt())).thenReturn(mock(WorldView.class));
+        Projectile splash = mock(Projectile.class);
+        when(splash.getId()).thenReturn(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE);
+        when(splash.getTargetActor()).thenReturn(null);
+        when(splash.getTarget()).thenReturn(targetLocal);
+        when(splash.getRemainingCycles()).thenReturn(15);
+
+        ProjectileMoved splashMoved = new ProjectileMoved();
+        splashMoved.setProjectile(splash);
+        splashMoved.setPosition(targetLocal);
+
+        // Player-targeted 3445 switches tracker overhead to PROTECT_MAGIC
+        Player local = client.getLocalPlayer();
+        Projectile direct = mock(Projectile.class);
+        when(direct.getId()).thenReturn(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE);
+        when(direct.getTargetActor()).thenReturn(local);
+        when(direct.getRemainingCycles()).thenReturn(15);
+        ProjectileMoved directMoved = new ProjectileMoved();
+        directMoved.setProjectile(direct);
+        directMoved.setPosition(targetLocal);
+
+        try (MockedStatic<WorldPoint> worldPointMock = Mockito.mockStatic(WorldPoint.class))
+        {
+            worldPointMock.when(() -> WorldPoint.fromLocal(client, targetLocal)).thenReturn(landingWorld);
+            plugin.onProjectileMoved(splashMoved);
+            plugin.onProjectileMoved(directMoved);
+        }
+
+        assertTrue("Expected Magic bile 3445 ground droplet tile to be tracked",
+                plugin.getActiveIncomingBileTiles().contains(landingWorld));
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MAGIC,
+                plugin.getCombatTracker().getOverheadDecision());
+    }
+
+    @Test
+    public void testLocalPlayerDeathImmediatelyDeactivatesFightAndClearsDanger() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        Client client = mockAliveClient(10, 99, 30, 70);
+        WorldView wv = mock(WorldView.class);
+        when(wv.isInstance()).thenReturn(true);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", mock(ClientThread.class));
+        setField(plugin, "config", new MaggotKingConfig() {});
+        setField(plugin, "supplyCalculator", mock(MaggotKingSupplyCalculator.class));
+        setField(plugin, "bankInterface", mock(MaggotKingBankInterface.class));
+        setField(plugin, "recommendedSafeTile", new WorldPoint(100, 99, 0));
+        setField(plugin, "playerInImmediateDanger", true);
+        setField(plugin, "playerInSlamDanger", true);
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+        assertTrue(plugin.isFightActive());
+
+        plugin.onActorDeath(new ActorDeath(client.getLocalPlayer()));
+        assertFalse(plugin.isFightActive());
+        assertEquals(null, plugin.getRecommendedSafeTile());
+        assertFalse(plugin.isPlayerInImmediateDanger());
+        assertFalse(plugin.isPlayerInSlamDanger());
+
+        // Also verify 0 HP on onGameTick sets isFightActive() false even without ActorDeath
+        setField(plugin, "recentlyDiedInLair", false);
+        setField(plugin, "localPlayerAlive", true);
+        assertTrue(plugin.isFightActive());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(0);
+        when(client.getLocalPlayer().isDead()).thenReturn(true);
+        plugin.onGameTick(new GameTick());
+        assertFalse(plugin.isFightActive());
+
+        // LOADING resets bossDistancedY in combatTracker
+        plugin.getCombatTracker().onBossPosition(15655, 5);
+        assertEquals(15655, plugin.getCombatTracker().getBossDistancedY());
+        net.runelite.api.events.GameStateChanged loading = new net.runelite.api.events.GameStateChanged();
+        loading.setGameState(GameState.LOADING);
+        plugin.onGameStateChanged(loading);
+        assertEquals(Integer.MIN_VALUE, plugin.getCombatTracker().getBossDistancedY());
+    }
+
+    @Test
+    public void testLarvaLeftClickPriorityAndSameTargetOverheadNotReset() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        MaggotKingMicroAssistController controller = plugin.getMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(false);
+
+        Client client = mockAliveClient(80, 99, 60, 70);
+        Menu menu = mock(Menu.class);
+        when(client.getMenu()).thenReturn(menu);
+        when(client.isMenuOpen()).thenReturn(false);
+        when(client.isWidgetSelected()).thenReturn(false);
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.BALANCED;
+            }
+        };
+
+        // Without Shift/Ctrl, Attack Ur-maggot larvae swaps above Attack Maggot King
+        when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(false);
+        when(client.isKeyPressed(KeyCode.KC_CONTROL)).thenReturn(false);
+        MenuEntry larvaAtk = menuEntry("Attack", "Ur-maggot larvae (level-65)", MenuAction.NPC_SECOND_OPTION);
+        MenuEntry bossAtk = menuEntry("Attack", "Maggot King (level-741)", MenuAction.NPC_SECOND_OPTION);
+        MenuEntry[] entries = {menuEntry("Cancel", "", MenuAction.CANCEL), larvaAtk, bossAtk};
+        when(menu.getMenuEntries()).thenReturn(entries);
+        controller.applyMenuSwaps(client, config);
+        assertSame(larvaAtk, entries[entries.length - 1]);
+
+        // With Shift held, Walk here still takes precedence over larva attack swap
+        when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+        MenuEntry walk = menuEntry("Walk here", "", MenuAction.WALK);
+        MenuEntry larvaAtk2 = menuEntry("Attack", "Ur-maggot larvae (level-65)", MenuAction.NPC_SECOND_OPTION);
+        MenuEntry bossAtk2 = menuEntry("Attack", "Maggot King (level-741)", MenuAction.NPC_SECOND_OPTION);
+        MenuEntry[] shiftEntries = {walk, larvaAtk2, bossAtk2};
+        when(menu.getMenuEntries()).thenReturn(shiftEntries);
+        controller.applyMenuSwaps(client, config);
+        assertSame(walk, shiftEntries[shiftEntries.length - 1]);
+
+        // Same-target pending overhead prayer must NOT be cancelled/reset; different prayer MUST cancel it
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MELEE.getVarbit())).thenReturn(0);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_RANGE.getVarbit())).thenReturn(0);
+        HelperMicroAssistDispatcher dispatcher = controller.getDispatcher();
+        Field overheadFuturesField = HelperMicroAssistDispatcher.class.getDeclaredField("overheadFutures");
+        overheadFuturesField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<java.util.concurrent.ScheduledFuture<?>> overheadFutures =
+                (List<java.util.concurrent.ScheduledFuture<?>>) overheadFuturesField.get(dispatcher);
+
+        controller.handleOverheadPrayer(
+                client, mock(ClientThread.class), config,
+                MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, 10, () -> true);
+        assertEquals(1, overheadFutures.size());
+        java.util.concurrent.ScheduledFuture<?> firstOverheadFuture = overheadFutures.get(0);
+
+        controller.handleOverheadPrayer(
+                client, mock(ClientThread.class), config,
+                MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, 11, () -> true);
+        assertFalse("Same-target overhead retry must not cancel pending toggle", firstOverheadFuture.isCancelled());
+        assertSame(firstOverheadFuture, overheadFutures.get(0));
+
+        controller.handleOverheadPrayer(
+                client, mock(ClientThread.class), config,
+                MaggotKingCombatTracker.OverheadDecision.PROTECT_MISSILES, 12, () -> true);
+        assertTrue("Different overhead target must cancel prior pending toggle", firstOverheadFuture.isCancelled());
+
+        // Screech Pray-OFF cancels a pending overhead activation even when no overhead is active on client
+        assertEquals(1, overheadFutures.size());
+        java.util.concurrent.ScheduledFuture<?> missilesFuture = overheadFutures.get(0);
+        controller.handleUrgentScreechPrayOff(client, mock(ClientThread.class), config, 13, () -> true);
+        assertTrue("Urgent screech pray-off must cancel queued overhead activation", missilesFuture.isCancelled());
+    }
+
+    @Test
+    public void testProactiveAntiVenomPlusMaintenanceIgnoresSanfewOnlyAtMinusTwenty()
+    {
+        MaggotKingMicroAssistController controller = new MaggotKingMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        List<Long> sleeps = new ArrayList<>();
+        setupDispatcherSeams(controller, dispatched, sleeps);
+
+        Client client = mockAliveClient(90, 99, 70, 99);
+        when(client.getVarpValue(MaggotKingIds.VARP_POISON)).thenReturn(-20);
+        when(client.getRealSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.RANGED)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.RANGED)).thenReturn(99);
+
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.OFF;
+            }
+        };
+
+        // At poisonVarp = -20 with Sanfew + Anti-venom+(3), sip Anti-venom+(3)
+        List<HelperGearSwitcher.InventoryItemSnapshot> invWithAv = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", false, new String[]{"Drink"}, new String[]{"Drink"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.ANTIVENOM_3, "Anti-venom+(3)", false, new String[]{"Drink"}, new String[]{"Drink"})
+        );
+        controller.handleConsumables(client, null, config, invWithAv, 10, false, () -> true);
+        assertEquals(1, dispatched.size());
+        assertEquals(ItemID.ANTIVENOM_3, dispatched.get(0).getItemId());
+
+        // At poisonVarp = -20 with ONLY Sanfew serum(4), do NOT waste Sanfew
+        dispatched.clear();
+        List<HelperGearSwitcher.InventoryItemSnapshot> invSanfewOnly = Collections.singletonList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", false, new String[]{"Drink"}, new String[]{"Drink"})
+        );
+        controller.handleConsumables(client, null, config, invSanfewOnly, 20, false, () -> true);
+        assertTrue(dispatched.isEmpty());
+    }
+
+    @Test
+    public void testPrayerHelperVerticalOffsetAndHudBraceletWarnings() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        Client client = mockAliveClient(90, 99, 70, 99);
+        SpriteManager spriteManager = mock(SpriteManager.class);
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public int prayerHelperVerticalOffset()
+            {
+                return 120;
+            }
+
+            @Override
+            public boolean bringInoculationBracelet()
+            {
+                return true;
+            }
+        };
+        setField(plugin, "client", client);
+        setField(plugin, "config", config);
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+
+        MaggotKingPrayerHelperOverlay prayerOverlay = new MaggotKingPrayerHelperOverlay(client, spriteManager, plugin, config);
+        assertTrue(prayerOverlay.isMovable());
+        BufferedImage img = new BufferedImage(200, 200, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        try
+        {
+            assertEquals(new Dimension(44, 164), prayerOverlay.render(g));
+            // Snapped to another corner -> offset disabled
+            prayerOverlay.setPreferredPosition(net.runelite.client.ui.overlay.OverlayPosition.TOP_RIGHT);
+            assertEquals(new Dimension(44, 44), prayerOverlay.render(g));
+            prayerOverlay.setPreferredPosition(null);
+            assertEquals(new Dimension(44, 164), prayerOverlay.render(g));
+            // Pray-OFF banner keeps offset when docked at default corner
+            plugin.getCombatTracker().onBossAnimation(MaggotKingIds.ANIM_SCREECH, 1);
+            assertEquals(new Dimension(82, 164), prayerOverlay.render(g));
+            // Alt-dragged custom location -> offset disabled
+            prayerOverlay.setPreferredLocation(new java.awt.Point(200, 200));
+            assertEquals(new Dimension(82, 44), prayerOverlay.render(g));
+        }
+        finally
+        {
+            g.dispose();
+        }
+
+        // HUD: in-fight missing bracelet -> NO BRACELET!
+        MaggotKingHudOverlay hud = new MaggotKingHudOverlay(plugin, config);
+        hud.setClearChildren(false);
+        setField(plugin, "stickyImmune", false);
+        setField(plugin, "hasInoculationBraceletInInventory", false);
+        Graphics2D g2 = img.createGraphics();
+        try
+        {
+            hud.render(g2);
+            assertTrue(hudContainsLine(hud, "Sticky Bile:", "NO BRACELET!"));
+
+            // In inventory -> EQUIP BRACELET
+            setField(plugin, "hasInoculationBraceletInInventory", true);
+            hud.render(g2);
+            assertTrue(hudContainsLine(hud, "Sticky Bile:", "EQUIP BRACELET"));
+
+            // Sticky immune -> hidden
+            setField(plugin, "stickyImmune", true);
+            hud.render(g2);
+            assertFalse(hudContainsLine(hud, "Sticky Bile:", "NO BRACELET!"));
+            assertFalse(hudContainsLine(hud, "Sticky Bile:", "EQUIP BRACELET"));
+
+            // Pre-fight BOSS_SUPPLIES missing bracelet -> NO BRACELET!
+            setField(plugin, "bossNpc", null);
+            setField(plugin, "stickyImmune", false);
+            setField(plugin, "hasInoculationBraceletInInventory", false);
+            setField(plugin, "effectivePrepStage", MaggotKingSupplyCalculator.PrepStage.BOSS_SUPPLIES);
+            hud.render(g2);
+            assertTrue(hudContainsLine(hud, "Sticky Bile:", "NO BRACELET!"));
+        }
+        finally
+        {
+            g2.dispose();
+        }
+    }
+
+    private static boolean hudContainsLine(MaggotKingHudOverlay hud, String left, String right)
+    {
+        try
+        {
+            Field leftField = LineComponent.class.getDeclaredField("left");
+            Field rightField = LineComponent.class.getDeclaredField("right");
+            leftField.setAccessible(true);
+            rightField.setAccessible(true);
+            for (Object child : hud.getPanelComponent().getChildren())
+            {
+                if (child instanceof LineComponent)
+                {
+                    if (left.equals(leftField.get(child)) && right.equals(rightField.get(child)))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        catch (ReflectiveOperationException e)
+        {
+            throw new RuntimeException(e);
+        }
     }
 
     private static Client mockAliveClient(int hp, int maxHp, int prayer, int maxPrayer)

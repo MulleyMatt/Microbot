@@ -188,8 +188,12 @@ public class HelperMicroAssistDispatcherTest
         dispatcher.schedulePrayerToggle(
                 client, null, humanizer, HelperHumanizationProfile.BALANCED,
                 true, Rs2PrayerEnum.PROTECT_RANGE, true, false, 5_000, () -> true);
+        assertTrue(dispatcher.isPendingOverheadFor(Rs2PrayerEnum.PROTECT_RANGE, true));
+        assertFalse(dispatcher.isPendingOverheadFor(Rs2PrayerEnum.PROTECT_RANGE, false));
+        assertFalse(dispatcher.isPendingOverheadFor(Rs2PrayerEnum.PROTECT_MELEE, true));
         assertFalse(dispatcher.cancelPendingOverheadIfDifferent(Rs2PrayerEnum.PROTECT_RANGE));
         assertTrue(dispatcher.cancelPendingOverheadIfDifferent(Rs2PrayerEnum.PROTECT_MELEE));
+        assertFalse(dispatcher.isPendingOverheadFor(Rs2PrayerEnum.PROTECT_RANGE, true));
     }
 
     @Test

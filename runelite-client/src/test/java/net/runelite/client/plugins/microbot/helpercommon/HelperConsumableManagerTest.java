@@ -214,4 +214,64 @@ public class HelperConsumableManagerTest
         assertEquals(HelperConsumableManager.ActionType.STAMINA, staminaSip.get(0).getType());
         assertEquals(ItemID._1DOSESTAMINA, staminaSip.get(0).getItemId());
     }
+
+    @Test
+    public void testMaintainAntiVenomImmunitySipsOnlyAntiVenomPlusAndNeverSanfew()
+    {
+        List<HelperGearSwitcher.InventoryItemSnapshot> invWithAv = Arrays.asList(
+                item(0, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", "Drink"),
+                item(1, ItemID.ANTIDOTE__4, "Antidote++(4)", "Drink"),
+                item(2, ItemID.ANTIVENOM_3, "Anti-venom+(3)", "Drink"),
+                item(3, ItemID.EXTENDED_ANTIVENOM_1, "Extended anti-venom+(1)", "Drink")
+        );
+
+        // Opt-in enabled at poisonVarp = -20 (plain antipoison from Sanfew) -> sips lowest-dose Extended anti-venom+
+        List<HelperConsumableManager.ConsumableAction> sipExtended = HelperConsumableManager.planTickActions(
+                baseInput(invWithAv, 10)
+                        .currentHp(80)
+                        .poisonVarp(-20)
+                        .maintainAntiVenomImmunity(true)
+                        .antiVenomImmunityVarpCutoff(-38)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertEquals(1, sipExtended.size());
+        assertEquals(HelperConsumableManager.ActionType.ANTI_VENOM, sipExtended.get(0).getType());
+        assertEquals(ItemID.EXTENDED_ANTIVENOM_1, sipExtended.get(0).getItemId());
+
+        // Already venom-immune (< -38) -> no sip
+        List<HelperConsumableManager.ConsumableAction> alreadyImmune = HelperConsumableManager.planTickActions(
+                baseInput(invWithAv, 10)
+                        .currentHp(80)
+                        .poisonVarp(-39)
+                        .maintainAntiVenomImmunity(true)
+                        .antiVenomImmunityVarpCutoff(-38)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertTrue(alreadyImmune.isEmpty());
+
+        // Only Sanfew / Antidote++ present at poisonVarp = -20 -> never wastes them
+        List<HelperGearSwitcher.InventoryItemSnapshot> sanfewOnly = Arrays.asList(
+                item(0, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", "Drink"),
+                item(1, ItemID.ANTIDOTE__4, "Antidote++(4)", "Drink")
+        );
+        List<HelperConsumableManager.ConsumableAction> noWaste = HelperConsumableManager.planTickActions(
+                baseInput(sanfewOnly, 10)
+                        .currentHp(80)
+                        .poisonVarp(-20)
+                        .maintainAntiVenomImmunity(true)
+                        .antiVenomImmunityVarpCutoff(-38)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertTrue(noWaste.isEmpty());
+
+        // Default backwards compatibility (maintainAntiVenomImmunity = false) at poisonVarp = 0 -> no sip
+        List<HelperConsumableManager.ConsumableAction> defaultOff = HelperConsumableManager.planTickActions(
+                baseInput(invWithAv, 10).currentHp(80).poisonVarp(0).build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertTrue(defaultOff.isEmpty());
+    }
 }

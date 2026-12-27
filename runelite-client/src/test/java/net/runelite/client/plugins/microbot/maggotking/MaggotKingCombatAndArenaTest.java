@@ -247,9 +247,11 @@ public class MaggotKingCombatAndArenaTest
         tracker.onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, 10);
         assertTrue(tracker.isMeleeSlamThreatActive(10));
         assertTrue(tracker.isMeleeSlamWindingUp(10));
-        assertEquals(3, tracker.getMeleeSlamTicksRemaining(10));
-        assertEquals(2, tracker.getMeleeSlamTicksRemaining(11));
-        assertEquals(1, tracker.getMeleeSlamTicksRemaining(12));
+        assertEquals(1, tracker.getMeleeSlamTicksRemaining(10));
+        assertTrue(tracker.isMeleeSlamWindingUp(11));
+        assertEquals(0, tracker.getMeleeSlamTicksRemaining(11));
+        assertFalse(tracker.isMeleeSlamWindingUp(12));
+        assertEquals(0, tracker.getMeleeSlamTicksRemaining(12));
 
         // Punish window waits for head-extend impact tick (T+2..T+3), not dodge wind-up (T+0..T+1)
         assertFalse(tracker.isMeleePunishWindowActive(10));
@@ -262,6 +264,84 @@ public class MaggotKingCombatAndArenaTest
         assertFalse(tracker.isMeleeSlamWindingUp(13));
         assertEquals(0, tracker.getMeleeSlamTicksRemaining(13));
         assertFalse(tracker.isMeleePunishWindowActive(14));
+    }
+
+    @Test
+    public void testBossYPositionDetectsStanceTransitionsDuringScreech()
+    {
+        MaggotKingCombatTracker tracker = new MaggotKingCombatTracker();
+        tracker.onBossSpawned(0);
+        tracker.onBossHealthRatio(55, 100);
+        tracker.onBossPosition(15655, 0);
+        assertEquals(15655, tracker.getBossDistancedY());
+        assertEquals(MaggotKingCombatTracker.BossStance.DISTANCED, tracker.getStance());
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MISSILES, tracker.getLastDistancedOverhead());
+
+        // Screech at tick 10 masks walk-forward animation while boss Y drops 15655 -> 15654 -> 15653
+        assertTrue(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 10));
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PRAY_OFF, tracker.getOverheadDecision());
+        tracker.onBossPosition(15654, 13);
+        assertEquals(MaggotKingCombatTracker.BossStance.DISTANCED, tracker.getStance());
+        tracker.onBossPosition(15653, 14);
+        assertEquals(MaggotKingCombatTracker.BossStance.MELEE_WALKED_UP, tracker.getStance());
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PRAY_OFF, tracker.getOverheadDecision());
+
+        // After screech expires, overhead restores directly to PROTECT_MELEE
+        tracker.setScreechSpotAnimPresent(false);
+        tracker.onGameTick(16);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+
+        // Reverse transition: Screech at tick 25 masks walk-back while Y rises 15653 -> 15654 -> 15655
+        tracker.onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, 20);
+        assertTrue(tracker.isMeleeSlamWindingUp(20));
+        assertTrue(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 25));
+        tracker.onBossPosition(15654, 28);
+        assertEquals(MaggotKingCombatTracker.BossStance.MELEE_WALKED_UP, tracker.getStance());
+        tracker.onBossPosition(15655, 29);
+        assertEquals(MaggotKingCombatTracker.BossStance.DISTANCED, tracker.getStance());
+        assertFalse(tracker.isMeleeSlamWindingUp(29));
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PRAY_OFF, tracker.getOverheadDecision());
+
+        // After screech expires, strict RANGED <-> MAGIC alternation pre-prays PROTECT_MAGIC
+        tracker.setScreechSpotAnimPresent(false);
+        tracker.onGameTick(31);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MAGIC, tracker.getOverheadDecision());
+
+        // In MELEE_ONLY (<=20% HP), Y returning to distancedY must not leave MELEE_WALKED_UP
+        tracker.onBossHealthRatio(18, 100);
+        tracker.onBossPosition(15655, 35);
+        assertEquals(MaggotKingCombatTracker.BossStance.MELEE_WALKED_UP, tracker.getStance());
+
+        // Corpse spawn resets bossDistancedY so a subsequent instance cannot inherit stale Y
+        tracker.onCorpseSpawned();
+        assertEquals(Integer.MIN_VALUE, tracker.getBossDistancedY());
+    }
+
+    @Test
+    public void testMagicBileProjectile3445UpdatesOverheadInDistancedAndIgnoredInMelee()
+    {
+        assertEquals(3445, MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE);
+        assertTrue(MaggotKingIds.KNOWN_PROJECTILE_IDS.contains(3445));
+
+        MaggotKingCombatTracker tracker = new MaggotKingCombatTracker();
+        tracker.onBossSpawned(0);
+        tracker.onBossHealthRatio(50, 100);
+
+        // Non-targeted splash droplet must not change overhead
+        tracker.onProjectile(3445, false, 5);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MISSILES, tracker.getOverheadDecision());
+
+        // Targeted Magic bile projectile in DISTANCED sets PROTECT_MAGIC
+        tracker.onProjectile(3445, true, 6);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MAGIC, tracker.getOverheadDecision());
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MAGIC, tracker.getLastDistancedOverhead());
+        assertEquals(6, tracker.getLastBileSpitTick());
+
+        // Ignored while in MELEE_WALKED_UP
+        tracker.onBossAnimation(MaggotKingIds.ANIM_WALK_FORWARD_MELEE, 10);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
+        tracker.onProjectile(3445, true, 12);
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PROTECT_MELEE, tracker.getOverheadDecision());
     }
 
     @Test

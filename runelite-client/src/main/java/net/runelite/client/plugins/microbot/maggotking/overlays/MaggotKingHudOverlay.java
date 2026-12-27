@@ -105,6 +105,17 @@ public class MaggotKingHudOverlay extends OverlayPanel
                         .rightColor(COLOR_DANGER)
                         .build());
             }
+            if (config.bringInoculationBracelet()
+                    && !plugin.isStickyImmune()
+                    && plugin.getEffectivePrepStage() == MaggotKingSupplyCalculator.PrepStage.BOSS_SUPPLIES)
+            {
+                boolean inInv = plugin.isHasInoculationBraceletInInventory();
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Sticky Bile:")
+                        .right(inInv ? "EQUIP BRACELET" : "NO BRACELET!")
+                        .rightColor(inInv ? COLOR_WARN : COLOR_DANGER)
+                        .build());
+            }
 
             // Missing supply preview for active prep stage
             MaggotKingSupplyCalculator.PrepStage stage = plugin.getEffectivePrepStage();
@@ -224,6 +235,14 @@ public class MaggotKingHudOverlay extends OverlayPanel
                         .left("Sticky Bile:")
                         .right("EQUIP BRACELET")
                         .rightColor(COLOR_WARN)
+                        .build());
+            }
+            else if (!plugin.isStickyImmune() && config.bringInoculationBracelet())
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Sticky Bile:")
+                        .right("NO BRACELET!")
+                        .rightColor(COLOR_DANGER)
                         .build());
             }
         }

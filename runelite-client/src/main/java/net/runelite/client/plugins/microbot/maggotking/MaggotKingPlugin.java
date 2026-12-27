@@ -54,6 +54,7 @@ import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.helpercommon.HelperGearSwitcher;
+import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.helpercommon.HelperProjectileTracker;
 import net.runelite.client.plugins.microbot.maggotking.overlays.MaggotKingFlashOverlay;
 import net.runelite.client.plugins.microbot.maggotking.overlays.MaggotKingHudOverlay;
@@ -152,6 +153,7 @@ public class MaggotKingPlugin extends Plugin
     private volatile boolean observedBankChestBuilt = false;
     @Getter
     private volatile boolean recentlyDiedInLair = false;
+    private volatile boolean localPlayerAlive = true;
     @Getter
     private volatile int realConstructionLevel = 1;
     @Getter
@@ -343,6 +345,7 @@ public class MaggotKingPlugin extends Plugin
         observedScoutUnlocked = false;
         observedBankChestBuilt = false;
         recentlyDiedInLair = false;
+        localPlayerAlive = true;
         pendingSpitOriginTile = null;
         pendingSpitUntilTick = Integer.MIN_VALUE;
         baitSweepDirection = 1;
@@ -409,8 +412,10 @@ public class MaggotKingPlugin extends Plugin
         loggedIn = event.getGameState() == GameState.LOGGED_IN;
         if (event.getGameState() == GameState.LOADING || event.getGameState() == GameState.HOPPING)
         {
+            combatTracker.reset();
             projectileTracker.clear();
             clearSceneCaches();
+            localPlayerAlive = true;
             pendingSpitOriginTile = null;
             pendingSpitUntilTick = Integer.MIN_VALUE;
             recommendedTileRecommendation = null;
@@ -432,6 +437,10 @@ public class MaggotKingPlugin extends Plugin
         if (!loggedIn)
         {
             return;
+        }
+        if (client.getLocalPlayer() != null)
+        {
+            localPlayerAlive = HelperPrayerDebouncer.isPlayerAlive(client);
         }
 
         projectileTracker.pruneExpired();
@@ -457,6 +466,11 @@ public class MaggotKingPlugin extends Plugin
                 }
             }
             combatTracker.setScreechSpotAnimPresent(screechSpotPresent);
+            WorldPoint bossWp = bossNpc.getWorldLocation();
+            if (bossWp != null)
+            {
+                combatTracker.onBossPosition(bossWp.getY(), totalTicks);
+            }
         }
 
         if (combatTracker.isFourLarvaeBurstPending())
@@ -492,9 +506,21 @@ public class MaggotKingPlugin extends Plugin
         {
             bossNpc = npc;
             corpseNpc = null;
-            recentlyDiedInLair = false;
+            if (client.getLocalPlayer() != null)
+            {
+                localPlayerAlive = HelperPrayerDebouncer.isPlayerAlive(client);
+            }
+            if (localPlayerAlive)
+            {
+                recentlyDiedInLair = false;
+            }
             combatTracker.onBossSpawned(totalTicks);
             combatTracker.onBossHealthRatio(npc.getHealthRatio(), npc.getHealthScale());
+            WorldPoint bossWp = npc.getWorldLocation();
+            if (bossWp != null)
+            {
+                combatTracker.onBossPosition(bossWp.getY(), totalTicks);
+            }
         }
         else if (id == MaggotKingIds.NPC_MAGGOT_KING_CORPSE)
         {
@@ -506,7 +532,7 @@ public class MaggotKingPlugin extends Plugin
             combatTracker.onCorpseSpawned();
             microAssistController.handlePostKillDisablePrayers(
                     client, clientThread, config, totalTicks,
-                    () -> client.getGameState() == GameState.LOGGED_IN && !isFightActive()
+                    () -> loggedIn && !isFightActive()
             );
         }
         else if (id == MaggotKingIds.NPC_UR_MAGGOT_LARVAE)
@@ -560,9 +586,21 @@ public class MaggotKingPlugin extends Plugin
             corpseNpc = null;
             if (wasInactive)
             {
-                recentlyDiedInLair = false;
+                if (client.getLocalPlayer() != null)
+                {
+                    localPlayerAlive = HelperPrayerDebouncer.isPlayerAlive(client);
+                }
+                if (localPlayerAlive)
+                {
+                    recentlyDiedInLair = false;
+                }
                 combatTracker.onBossSpawned(totalTicks);
                 combatTracker.onBossHealthRatio(npc.getHealthRatio(), npc.getHealthScale());
+                WorldPoint bossWp = npc.getWorldLocation();
+                if (bossWp != null)
+                {
+                    combatTracker.onBossPosition(bossWp.getY(), totalTicks);
+                }
             }
         }
         else if (id == MaggotKingIds.NPC_MAGGOT_KING_CORPSE)
@@ -575,7 +613,7 @@ public class MaggotKingPlugin extends Plugin
             combatTracker.onCorpseSpawned();
             microAssistController.handlePostKillDisablePrayers(
                     client, clientThread, config, totalTicks,
-                    () -> client.getGameState() == GameState.LOGGED_IN && !isFightActive()
+                    () -> loggedIn && !isFightActive()
             );
         }
         else if (MaggotKingIds.WEST_SCOUT_NPC_IDS.contains(id))
@@ -605,7 +643,7 @@ public class MaggotKingPlugin extends Plugin
             {
                 microAssistController.handlePostKillDisablePrayers(
                         client, clientThread, config, totalTicks,
-                        () -> client.getGameState() == GameState.LOGGED_IN && !isFightActive()
+                        () -> loggedIn && !isFightActive()
                 );
             }
         }
@@ -809,24 +847,20 @@ public class MaggotKingPlugin extends Plugin
         }
         else
         {
-            int lastBileSpit = combatTracker.getLastBileSpitTick();
-            boolean recentMagicSpit = lastBileSpit != Integer.MIN_VALUE
-                    && (totalTicks - lastBileSpit) <= 6
-                    && !combatTracker.isInMeleeStance()
-                    && !combatTracker.isPrayOffActive(totalTicks)
-                    && combatTracker.getLastDistancedOverhead() == MaggotKingCombatTracker.OverheadDecision.PROTECT_MAGIC;
-            boolean isKnownOrMagicBile = projId == MaggotKingIds.SPOT_POISON_PROJECTILE || recentMagicSpit;
+            boolean isPoisonBileProj = projId == MaggotKingIds.SPOT_POISON_PROJECTILE;
+            boolean isMagicBileProj = projId == MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE;
+            boolean isKnownBile = isPoisonBileProj || isMagicBileProj;
 
             if (projectile.getRemainingCycles() <= 0)
             {
                 activeBileProjectiles.remove(projectile);
-                if (targetsLocalPlayer && local != null && !combatTracker.isInMeleeStance() && isKnownOrMagicBile)
+                if (targetsLocalPlayer && local != null && !combatTracker.isInMeleeStance() && isKnownBile)
                 {
                     pendingSpitOriginTile = local.getWorldLocation();
                     pendingSpitUntilTick = totalTicks + 3;
                 }
             }
-            else if (!targetsLocalPlayer && targetActor == null && bossNpc != null && isKnownOrMagicBile)
+            else if (!targetsLocalPlayer && targetActor == null && bossNpc != null && isKnownBile)
             {
                 LocalPoint targetLocal = projectile.getTarget();
                 if (targetLocal != null && client.getWorldView(targetLocal.getWorldView()) != null)
@@ -835,8 +869,7 @@ public class MaggotKingPlugin extends Plugin
                     WorldPoint bossSw = bossNpc.getWorldLocation();
                     if (targetWorld != null && bossSw != null && targetWorld.getY() < bossSw.getY())
                     {
-                        boolean poisonous = projId == MaggotKingIds.SPOT_POISON_PROJECTILE;
-                        activeBileProjectiles.put(projectile, new IncomingBileGlobule(targetWorld, poisonous));
+                        activeBileProjectiles.put(projectile, new IncomingBileGlobule(targetWorld, isPoisonBileProj));
                     }
                 }
             }
@@ -846,7 +879,7 @@ public class MaggotKingPlugin extends Plugin
             return;
         }
         combatTracker.onProjectile(projId, targetsLocalPlayer, totalTicks);
-        if (projId == MaggotKingIds.SPOT_POISON_PROJECTILE
+        if ((projId == MaggotKingIds.SPOT_POISON_PROJECTILE || projId == MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE)
                 && targetsLocalPlayer
                 && !combatTracker.isInMeleeStance())
         {
@@ -913,13 +946,21 @@ public class MaggotKingPlugin extends Plugin
     public void onActorDeath(ActorDeath event)
     {
         Actor actor = event.getActor();
-        if (actor == client.getLocalPlayer() && isInLairInstance())
+        if (actor != null && actor == client.getLocalPlayer())
         {
-            recentlyDiedInLair = true;
-            microAssistController.handlePostKillDisablePrayers(
-                    client, clientThread, config, totalTicks,
-                    () -> client.getGameState() == GameState.LOGGED_IN
-            );
+            localPlayerAlive = false;
+            recommendedTileRecommendation = null;
+            recommendedSafeTile = null;
+            playerInImmediateDanger = false;
+            playerInSlamDanger = false;
+            if (isInLairInstance())
+            {
+                recentlyDiedInLair = true;
+                microAssistController.handlePostKillDisablePrayers(
+                        client, clientThread, config, totalTicks,
+                        () -> loggedIn && !isFightActive()
+                );
+            }
         }
     }
 
@@ -1485,7 +1526,11 @@ public class MaggotKingPlugin extends Plugin
 
     public boolean isFightActive()
     {
-        return bossNpc != null && !combatTracker.isBossDying() && corpseNpc == null;
+        return bossNpc != null
+                && !combatTracker.isBossDying()
+                && corpseNpc == null
+                && localPlayerAlive
+                && !recentlyDiedInLair;
     }
 
     private boolean isInLairInstance()

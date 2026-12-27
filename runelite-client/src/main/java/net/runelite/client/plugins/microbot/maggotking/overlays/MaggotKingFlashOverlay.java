@@ -104,7 +104,10 @@ public class MaggotKingFlashOverlay extends Overlay
         // Bold top-center banner when standing inside an active melee slam wind-up
         if (!prayOff && plugin.isPlayerInSlamDanger() && tracker.isMeleeSlamWindingUp(tick))
         {
-            String banner = "STEP OUT OF SLAM (" + tracker.getMeleeSlamTicksRemaining(tick) + "t)!";
+            int dodgeTicks = tracker.getMeleeSlamTicksRemaining(tick);
+            String banner = dodgeTicks > 0
+                    ? "DODGE NOW (" + dodgeTicks + "t)!"
+                    : "SLAM HIT (LATE)!";
             Font originalFont = graphics.getFont();
             Stroke originalStroke = graphics.getStroke();
             try

@@ -37,6 +37,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
@@ -134,8 +135,21 @@ public final class HelperMicroAssistDispatcher
     private volatile ScheduledExecutorService consumableExecutor;
     private volatile ScheduledExecutorService equipmentExecutor;
 
-    private volatile Rs2PrayerEnum pendingOverheadPrayer;
-    private volatile AtomicBoolean pendingOverheadExecuted;
+    private static final class PendingOverhead
+    {
+        final Rs2PrayerEnum prayer;
+        final boolean desiredActive;
+        final AtomicBoolean executed;
+
+        PendingOverhead(Rs2PrayerEnum prayer, boolean desiredActive, AtomicBoolean executed)
+        {
+            this.prayer = prayer;
+            this.desiredActive = desiredActive;
+            this.executed = executed;
+        }
+    }
+
+    private final AtomicReference<PendingOverhead> pendingOverhead = new AtomicReference<>();
 
     private final Map<Integer, Rectangle> cachedPrayerBounds = new ConcurrentHashMap<>();
     private final Map<Integer, Rectangle> cachedInventorySlotBounds = new ConcurrentHashMap<>();
@@ -1249,22 +1263,46 @@ public final class HelperMicroAssistDispatcher
     // Cancellation & Shutdown
     // =========================================================================
 
-    public boolean cancelPendingOverheadIfDifferent(Rs2PrayerEnum nextPrayer)
+    public boolean isPendingOverheadFor(Rs2PrayerEnum prayer, boolean desiredActive)
     {
-        Rs2PrayerEnum pending = pendingOverheadPrayer;
-        AtomicBoolean executed = pendingOverheadExecuted;
-        if (pending == null || (executed != null && executed.get()))
+        PendingOverhead pending = pendingOverhead.get();
+        if (prayer == null
+                || pending == null
+                || pending.prayer != prayer
+                || pending.desiredActive != desiredActive
+                || pending.executed.get())
         {
             return false;
         }
-        if (pending == nextPrayer)
+        for (ScheduledFuture<?> future : overheadFutures)
+        {
+            if (future != null && !future.isDone())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean cancelPendingOverheadIfDifferent(Rs2PrayerEnum nextPrayer)
+    {
+        return cancelPendingOverheadIfDifferent(nextPrayer, true);
+    }
+
+    public boolean cancelPendingOverheadIfDifferent(Rs2PrayerEnum nextPrayer, boolean desiredActive)
+    {
+        PendingOverhead pending = pendingOverhead.get();
+        if (pending == null || pending.executed.get())
+        {
+            return false;
+        }
+        if (nextPrayer != null && pending.prayer == nextPrayer && pending.desiredActive == desiredActive)
         {
             return false;
         }
         overheadGeneration.incrementAndGet();
         cancelFutures(overheadFutures);
-        pendingOverheadPrayer = null;
-        pendingOverheadExecuted = null;
+        pendingOverhead.compareAndSet(pending, null);
         return true;
     }
 
@@ -1283,8 +1321,7 @@ public final class HelperMicroAssistDispatcher
         spellGeneration.incrementAndGet();
         specGeneration.incrementAndGet();
         equipmentGeneration.incrementAndGet();
-        pendingOverheadPrayer = null;
-        pendingOverheadExecuted = null;
+        pendingOverhead.set(null);
 
         cancelFutures(overheadFutures);
         cancelFutures(offensiveFutures);
@@ -1360,10 +1397,10 @@ public final class HelperMicroAssistDispatcher
         cancelFutures(list);
 
         AtomicBoolean executedFlag = urgentOverhead ? new AtomicBoolean(false) : null;
-        if (urgentOverhead)
+        PendingOverhead pendingEntry = urgentOverhead ? new PendingOverhead(prayer, desiredActive, executedFlag) : null;
+        if (pendingEntry != null)
         {
-            pendingOverheadPrayer = prayer;
-            pendingOverheadExecuted = executedFlag;
+            pendingOverhead.set(pendingEntry);
         }
 
         scheduleOnLane(
@@ -1378,10 +1415,9 @@ public final class HelperMicroAssistDispatcher
                         desiredActive, allowZeroPrayerPoints, genCounter, myGen, activeGuard, executedFlag),
                 () ->
                 {
-                    if (executedFlag != null && pendingOverheadExecuted == executedFlag)
+                    if (pendingEntry != null)
                     {
-                        pendingOverheadPrayer = null;
-                        pendingOverheadExecuted = null;
+                        pendingOverhead.compareAndSet(pendingEntry, null);
                     }
                 }
         );
