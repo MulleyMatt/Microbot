@@ -1271,9 +1271,53 @@ public class MaggotKingPluginTest
         when(client.getTopLevelWorldView()).thenReturn(wv);
         setField(plugin, "client", client);
         setField(plugin, "clientThread", mock(ClientThread.class));
-        setField(plugin, "config", new MaggotKingConfig() {});
+        setField(plugin, "config", new MaggotKingConfig()
+        {
+            @Override
+            public boolean autoSwitchOverheadPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoGearSwitch()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSpecialAttackOrb()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoEatFood()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoRestorePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoCastThralls()
+            {
+                return false;
+            }
+        });
         setField(plugin, "supplyCalculator", mock(MaggotKingSupplyCalculator.class));
         setField(plugin, "bankInterface", mock(MaggotKingBankInterface.class));
+        setField(plugin, "geInterface", mock(MaggotKingGrandExchangeInterface.class));
         setField(plugin, "recommendedSafeTile", new WorldPoint(100, 99, 0));
         setField(plugin, "playerInImmediateDanger", true);
         setField(plugin, "playerInSlamDanger", true);
@@ -1513,6 +1557,552 @@ public class MaggotKingPluginTest
         finally
         {
             g2.dispose();
+        }
+    }
+
+    @Test
+    public void testSlamAnimationBeforeGameTickAlignsCountdownAndPunishWindow() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        Client client = mockAliveClient(80, 99, 60, 70);
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", mock(ClientThread.class));
+        setField(plugin, "config", new MaggotKingConfig()
+        {
+            @Override
+            public boolean autoSwitchOverheadPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoGearSwitch()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSpecialAttackOrb()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoEatFood()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoRestorePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoCastThralls()
+            {
+                return false;
+            }
+        });
+        setField(plugin, "supplyCalculator", mock(MaggotKingSupplyCalculator.class));
+        setField(plugin, "bankInterface", mock(MaggotKingBankInterface.class));
+        setField(plugin, "geInterface", mock(MaggotKingGrandExchangeInterface.class));
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        when(boss.getHealthRatio()).thenReturn(50);
+        when(boss.getHealthScale()).thenReturn(100);
+        when(boss.getWorldLocation()).thenReturn(new WorldPoint(100, 100, 0));
+        when(boss.getAnimation()).thenReturn(MaggotKingIds.ANIM_MELEE_ATTACK);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+
+        // Previous tick completed at cycle 300 (totalTicks == 1)
+        when(client.getGameCycle()).thenReturn(300);
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, plugin.getTotalTicks());
+
+        // Server tick T+0 packet batch: boss is walked up at Y=98 and onAnimationChanged fires at cycle 330 BEFORE onGameTick
+        when(boss.getWorldLocation()).thenReturn(new WorldPoint(100, 98, 0));
+        when(client.getGameCycle()).thenReturn(330);
+        AnimationChanged slam = new AnimationChanged();
+        slam.setActor(boss);
+        plugin.onAnimationChanged(slam);
+        plugin.onGameTick(new GameTick());
+        int t0 = plugin.getTotalTicks();
+        assertEquals(2, t0);
+        assertTrue(plugin.getCombatTracker().isMeleeSlamWindingUp(t0));
+        assertEquals("T+0 must show 1t remaining (DODGE NOW (1t)!)",
+                1, plugin.getCombatTracker().getMeleeSlamTicksRemaining(t0));
+        assertFalse(plugin.getCombatTracker().isMeleePunishWindowActive(t0));
+
+        // T+1 snapshot tick: winding up with 0t remaining (SLAM HIT (LATE)!)
+        when(client.getGameCycle()).thenReturn(360);
+        plugin.onGameTick(new GameTick());
+        int t1 = plugin.getTotalTicks();
+        assertTrue(plugin.getCombatTracker().isMeleeSlamWindingUp(t1));
+        assertEquals(0, plugin.getCombatTracker().getMeleeSlamTicksRemaining(t1));
+        assertFalse(plugin.getCombatTracker().isMeleePunishWindowActive(t1));
+
+        // T+2 and T+3: wind-up cleared, punish window active
+        when(client.getGameCycle()).thenReturn(390);
+        plugin.onGameTick(new GameTick());
+        int t2 = plugin.getTotalTicks();
+        assertFalse(plugin.getCombatTracker().isMeleeSlamWindingUp(t2));
+        assertTrue(plugin.getCombatTracker().isMeleePunishWindowActive(t2));
+
+        when(client.getGameCycle()).thenReturn(420);
+        plugin.onGameTick(new GameTick());
+        int t3 = plugin.getTotalTicks();
+        assertTrue(plugin.getCombatTracker().isMeleePunishWindowActive(t3));
+    }
+
+    @Test
+    public void testDeathAnimationImmediatelyCancelsFightAndDisablesPrayers() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        MaggotKingMicroAssistController controller = plugin.getMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        List<Long> sleeps = new ArrayList<>();
+        setupDispatcherSeams(controller, dispatched, sleeps);
+
+        Client client = mockAliveClient(80, 99, 60, 70);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MELEE.getVarbit())).thenReturn(1);
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", mock(ClientThread.class));
+        setField(plugin, "loggedIn", true);
+        setField(plugin, "config", new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.BALANCED;
+            }
+        });
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        when(boss.getHealthRatio()).thenReturn(1);
+        when(boss.getHealthScale()).thenReturn(120);
+        when(boss.getAnimation()).thenReturn(MaggotKingIds.ANIM_DEATH_01);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+        assertTrue(plugin.isFightActive());
+
+        // Death animation triggers immediate deactivation and prayer-off without waiting for corpse spawn
+        AnimationChanged deathAnim = new AnimationChanged();
+        deathAnim.setActor(boss);
+        plugin.onAnimationChanged(deathAnim);
+
+        assertTrue(plugin.getCombatTracker().isBossDying());
+        assertFalse(plugin.isFightActive());
+        assertEquals(1, dispatched.size());
+        assertEquals("Deactivate", dispatched.get(0).getOption());
+        assertEquals(Rs2PrayerEnum.PROTECT_MELEE.getIndex(), dispatched.get(0).getParam1());
+    }
+
+    @Test
+    public void testProactiveAntiVenomSipsAtMinusThirtyNineAndHudAntiVenomWarnings() throws Exception
+    {
+        MaggotKingMicroAssistController controller = new MaggotKingMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        List<Long> sleeps = new ArrayList<>();
+        setupDispatcherSeams(controller, dispatched, sleeps);
+
+        Client client = mockAliveClient(90, 99, 70, 99);
+        when(client.getRealSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.RANGED)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.RANGED)).thenReturn(99);
+
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.OFF;
+            }
+        };
+        List<HelperGearSwitcher.InventoryItemSnapshot> invWithAv = Collections.singletonList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.ANTIVENOM_3, "Anti-venom+(3)", false, new String[]{"Drink"}, new String[]{"Drink"})
+        );
+
+        // At -42, do not sip proactively
+        when(client.getVarpValue(MaggotKingIds.VARP_POISON)).thenReturn(-42);
+        controller.handleConsumables(client, null, config, invWithAv, 10, false, () -> true);
+        assertTrue(dispatched.isEmpty());
+
+        // At -41, sip proactively even though isAntiVenomActive(-41) is still true
+        assertTrue(MaggotKingPlugin.isAntiVenomActive(-41));
+        assertTrue(MaggotKingPlugin.isAntiVenomActive(-39));
+        assertFalse(MaggotKingPlugin.isAntiVenomActive(-38));
+        when(client.getVarpValue(MaggotKingIds.VARP_POISON)).thenReturn(-41);
+        controller.handleConsumables(client, null, config, invWithAv, 20, false, () -> true);
+        assertEquals(1, dispatched.size());
+        assertEquals(ItemID.ANTIVENOM_3, dispatched.get(0).getItemId());
+
+        // At -41 with prayer=25 (>15) and Sanfew + Medal + Anti-venom+(3), sip Anti-venom+(3) ahead of Sanfew/Medal
+        dispatched.clear();
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(25);
+        when(client.getVarbitValue(MaggotKingIds.VARBIT_MEDAL_PRAYER_TIMER)).thenReturn(0);
+        List<HelperGearSwitcher.InventoryItemSnapshot> invWithSanfewAndMedal = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, MaggotKingIds.ITEM_DULL_ANCIENT_MEDAL, "Dull ancient medal", false, new String[]{"Activate"}, new String[]{"Activate"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", false, new String[]{"Drink"}, new String[]{"Drink"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(2, ItemID.ANTIVENOM_3, "Anti-venom+(3)", false, new String[]{"Drink"}, new String[]{"Drink"})
+        );
+        controller.handleConsumables(client, null, config, invWithSanfewAndMedal, 30, false, () -> true);
+        assertEquals(1, dispatched.size());
+        assertEquals(ItemID.ANTIVENOM_3, dispatched.get(0).getItemId());
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(70);
+
+        // HUD warnings
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        setField(plugin, "client", client);
+        setField(plugin, "config", config);
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+
+        MaggotKingHudOverlay hud = new MaggotKingHudOverlay(plugin, config);
+        hud.setClearChildren(false);
+        BufferedImage img = new BufferedImage(220, 220, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        try
+        {
+            setField(plugin, "currentPoisonVarp", -38);
+            setField(plugin, "hasAntiVenomPlusInInventory", false);
+            hud.render(g);
+            assertTrue(hudContainsLine(hud, "Anti-Venom:", "EXPIRED (0 DOSES)"));
+
+            setField(plugin, "hasAntiVenomPlusInInventory", true);
+            hud.render(g);
+            assertTrue(hudContainsLine(hud, "Anti-Venom:", "EXPIRED (SIP!)"));
+
+            setField(plugin, "currentPoisonVarp", -45);
+            setField(plugin, "hasAntiVenomPlusInInventory", false);
+            hud.render(g);
+            assertTrue(hudContainsLine(hud, "Anti-Venom:", "ACTIVE (0 DOSES)"));
+
+            setField(plugin, "hasAntiVenomPlusInInventory", true);
+            hud.render(g);
+            assertFalse(hudContainsLine(hud, "Anti-Venom:", "ACTIVE (0 DOSES)"));
+            assertFalse(hudContainsLine(hud, "Anti-Venom:", "EXPIRED (SIP!)"));
+            assertFalse(hudContainsLine(hud, "Anti-Venom:", "EXPIRED (0 DOSES)"));
+        }
+        finally
+        {
+            g.dispose();
+        }
+    }
+
+    @Test
+    public void testHudLandedLarvaWarningAndCompactLootCorpseHud() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        Client client = mockAliveClient(90, 99, 70, 99);
+        MaggotKingConfig config = new MaggotKingConfig() {};
+        setField(plugin, "client", client);
+        setField(plugin, "config", config);
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+        setField(plugin, "landedLarvaCount", 2);
+        setField(plugin, "currentPoisonVarp", -45);
+        setField(plugin, "hasAntiVenomPlusInInventory", true);
+        setField(plugin, "stickyImmune", true);
+
+        MaggotKingHudOverlay hud = new MaggotKingHudOverlay(plugin, config);
+        hud.setClearChildren(false);
+        BufferedImage img = new BufferedImage(220, 220, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        try
+        {
+            hud.render(g);
+            assertTrue(hudContainsLine(hud, "Larvae Heal:", "2 ACTIVE / KILL"));
+
+            // LOOT_CORPSE hides both pre-fight checklist AND combat rows, showing compact Loot Pref + Respawn
+            setField(plugin, "bossNpc", null);
+            setField(plugin, "currentStep", MaggotKingStep.LOOT_CORPSE);
+            setField(plugin, "currentPoisonVarp", -38);
+            setField(plugin, "hasAntiVenomPlusInInventory", false);
+            setField(plugin, "stickyImmune", false);
+            setField(plugin, "hasInoculationBraceletInInventory", false);
+            plugin.getCombatTracker().onCorpseSpawned();
+            plugin.getCombatTracker().onCorpseInteracted(0);
+            hud.render(g);
+            assertTrue(hudContainsLine(hud, "Loot Pref:", "Open-stomach"));
+            assertTrue(hudContainsLine(hud, "Respawn:", "9t"));
+            assertFalse(hudContainsLine(hud, "Aranei Scout:", "RESCUE SE"));
+            assertFalse(hudContainsLine(hud, "Aranei Scout:", "UNLOCKED"));
+            assertFalse(hudContainsLine(hud, "Phase / HP:", "Corpse (100%)"));
+            assertFalse(hudContainsLine(hud, "Overhead:", "NONE"));
+            int stickyWarnCount = hudCountLines(hud, "Sticky Bile:", "NO BRACELET!");
+            int avWarnCount = hudCountLines(hud, "Anti-Venom:", "EXPIRED (0 DOSES)");
+            assertEquals("Sticky Bile warning must render once in LOOT_CORPSE", 1, stickyWarnCount);
+            assertEquals("Anti-Venom warning must render once in LOOT_CORPSE", 1, avWarnCount);
+        }
+        finally
+        {
+            g.dispose();
+        }
+    }
+
+    @Test
+    public void testSlamDodgeWindowCancelsAndDefersNonSurvivalAssistsButKeepsOverheadAndCriticalComboEat() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        MaggotKingMicroAssistController controller = plugin.getMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        List<Long> sleeps = new ArrayList<>();
+        setupDispatcherSeams(controller, dispatched, sleeps);
+
+        Client client = mockAliveClient(55, 99, 25, 99);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MELEE.getVarbit())).thenReturn(0);
+        when(client.getVarbitValue(Rs2PrayerEnum.PIETY.getVarbit())).thenReturn(0);
+        when(client.getRealSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.RANGED)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.RANGED)).thenReturn(99);
+        when(client.getVarpValue(MaggotKingIds.VARP_POISON)).thenReturn(-38);
+        when(client.getGameCycle()).thenReturn(300);
+
+        Player local = client.getLocalPlayer();
+        WorldPoint bossSw = new WorldPoint(100, 98, 0);
+        // Center column directly south of boss -> inside 3x4 melee slam danger zone
+        WorldPoint dangerPos = new WorldPoint(102, 97, 0);
+        // West outer safe column (depth 1)
+        WorldPoint safePos = new WorldPoint(100, 97, 0);
+        when(local.getWorldLocation()).thenReturn(dangerPos);
+
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.BALANCED;
+            }
+
+            @Override
+            public boolean autoCastThralls()
+            {
+                return false;
+            }
+        };
+
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", mock(ClientThread.class));
+        setField(plugin, "config", config);
+        setField(plugin, "loggedIn", true);
+        setField(plugin, "supplyCalculator", mock(MaggotKingSupplyCalculator.class));
+        setField(plugin, "bankInterface", mock(MaggotKingBankInterface.class));
+        setField(plugin, "geInterface", mock(MaggotKingGrandExchangeInterface.class));
+
+        List<HelperGearSwitcher.InventoryItemSnapshot> inv = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.ZOMBIE_AXE, "Zombie axe", false, new String[]{"Wield"}, new String[]{"Wield"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, ItemID.ANGLERFISH, "Anglerfish", false, new String[]{"Eat"}, new String[]{"Eat"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(2, ItemID._4DOSEPOTIONOFSARADOMIN, "Saradomin brew(4)", false, new String[]{"Drink"}, new String[]{"Drink"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(3, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", false, new String[]{"Drink"}, new String[]{"Drink"})
+        );
+        List<HelperGearSwitcher.WornItemSnapshot> worn = Collections.singletonList(
+                new HelperGearSwitcher.WornItemSnapshot(3, ItemID.XBOWS_CROSSBOW_DRAGON, "Dragon crossbow")
+        );
+        setField(plugin, "cachedInventory", inv);
+        setField(plugin, "cachedWorn", worn);
+        setField(plugin, "equippedWeaponId", ItemID.XBOWS_CROSSBOW_DRAGON);
+        setField(plugin, "equippedWeaponName", "Dragon crossbow");
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        when(boss.getHealthRatio()).thenReturn(50);
+        when(boss.getHealthScale()).thenReturn(100);
+        // Spawn boss at its distanced Y (100), then walk south 2 tiles to Y=98 for melee slam
+        when(boss.getWorldLocation()).thenReturn(new WorldPoint(100, 100, 0));
+        when(boss.getAnimation()).thenReturn(MaggotKingIds.ANIM_MELEE_ATTACK);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+        when(boss.getWorldLocation()).thenReturn(bossSw);
+
+        try (MockedStatic<Rs2Prayer> rs2Prayer = Mockito.mockStatic(Rs2Prayer.class))
+        {
+            rs2Prayer.when(Rs2Prayer::getBestRangePrayer).thenReturn(Rs2PrayerEnum.RIGOUR);
+            rs2Prayer.when(Rs2Prayer::getBestMeleePrayer).thenReturn(Rs2PrayerEnum.PIETY);
+            rs2Prayer.when(Rs2Prayer::getBestMagePrayer).thenReturn(Rs2PrayerEnum.AUGURY);
+
+            // Trigger slam wind-up on tick T+0 while standing inside 3x4 danger zone
+            AnimationChanged slam = new AnimationChanged();
+            slam.setActor(boss);
+            plugin.onAnimationChanged(slam);
+            dispatched.clear();
+
+            plugin.onGameTick(new GameTick());
+            assertTrue("Expected slam dodge window while in danger during T+0", plugin.isInSlamDodgeWindow());
+            // Overhead prayer runs, while offensive prayer / gear swap / normal food / brew / sanfew are all deferred
+            assertEquals(1, dispatched.size());
+            assertEquals(Rs2PrayerEnum.PROTECT_MELEE.getIndex(), dispatched.get(0).getParam1());
+
+            // Below critical HP (30 <= 35%), combo-eat STILL fires immediately while gear/Sanfew remain deferred
+            dispatched.clear();
+            when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(30);
+            when(client.getGameCycle()).thenReturn(330);
+            plugin.onGameTick(new GameTick());
+            assertTrue(dispatched.stream().anyMatch(e -> e.getItemId() == ItemID.ANGLERFISH));
+            assertTrue(dispatched.stream().anyMatch(e -> e.getItemId() == ItemID._4DOSEPOTIONOFSARADOMIN));
+            assertFalse(dispatched.stream().anyMatch(e -> e.getItemId() == ItemID.SANFEW_SALVE_4_DOSE));
+            assertFalse(dispatched.stream().anyMatch(e -> e.getItemId() == ItemID.ZOMBIE_AXE));
+            assertFalse(dispatched.stream().anyMatch(e -> e.getParam1() == Rs2PrayerEnum.RIGOUR.getIndex()));
+
+            // Stepping out onto safe tile immediately resumes gear swap + consumables (debounce was cleared)
+            dispatched.clear();
+            controller.getGearSwitcher().markDispatched(MaggotKingCombatTracker.CombatRole.MELEE_CRUSH, plugin.getTotalTicks());
+            controller.getGearSwitcher().clearDebounce();
+            when(local.getWorldLocation()).thenReturn(safePos);
+            when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(80);
+            when(client.getGameCycle()).thenReturn(360);
+            plugin.onGameTick(new GameTick());
+            assertFalse(plugin.isInSlamDodgeWindow());
+            assertTrue("Gear swap should resume once safe",
+                    dispatched.stream().anyMatch(e -> e.getItemId() == ItemID.ZOMBIE_AXE));
+            // Combo-eat drank Saradomin brew on tick 2, so Sanfew obeys the 3-tick potion cooldown until tick 5
+            assertFalse("Sanfew must respect 3-tick potion cooldown on tick 3",
+                    dispatched.stream().anyMatch(e -> e.getItemId() == ItemID.SANFEW_SALVE_4_DOSE));
+
+            when(client.getGameCycle()).thenReturn(390);
+            plugin.onGameTick(new GameTick());
+            assertFalse("Sanfew must still respect 3-tick potion cooldown on tick 4",
+                    dispatched.stream().anyMatch(e -> e.getItemId() == ItemID.SANFEW_SALVE_4_DOSE));
+
+            when(client.getGameCycle()).thenReturn(420);
+            plugin.onGameTick(new GameTick());
+            assertTrue("Sanfew restore should resume once safe and off potion cooldown",
+                    dispatched.stream().anyMatch(e -> e.getItemId() == ItemID.SANFEW_SALVE_4_DOSE));
+        }
+    }
+
+    @Test
+    public void testDodgeCancelRollsBackConsumableCooldownAndRespectsMedalPotionCooldownAndPrayerFloor15()
+    {
+        MaggotKingMicroAssistController controller = new MaggotKingMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(false);
+
+        List<NewMenuEntry> dispatched = Collections.synchronizedList(new ArrayList<>());
+        HelperMicroAssistDispatcher dispatcher = controller.getDispatcher();
+        dispatcher.setPausedSupplierForTest(() -> false);
+        dispatcher.setCursorPosSupplierForTest(() -> new Point(620, 340));
+        dispatcher.setQuickMenuInvokerForTest((entry, rect) -> dispatched.add(entry));
+
+        Client client = mockAliveClient(55, 99, 70, 99);
+        when(client.getRealSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.ATTACK)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.STRENGTH)).thenReturn(99);
+        when(client.getRealSkillLevel(Skill.RANGED)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.RANGED)).thenReturn(99);
+        when(client.getVarpValue(MaggotKingIds.VARP_POISON)).thenReturn(-50);
+
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.CAREFUL;
+            }
+
+            @Override
+            public int prayerRestoreThreshold()
+            {
+                return 15;
+            }
+        };
+
+        List<HelperGearSwitcher.InventoryItemSnapshot> inv = Arrays.asList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.ANGLERFISH, "Anglerfish", false, new String[]{"Eat"}, new String[]{"Eat"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(1, MaggotKingIds.ITEM_DULL_ANCIENT_MEDAL, "Dull ancient medal", false, new String[]{"Activate"}, new String[]{"Activate"}),
+                new HelperGearSwitcher.InventoryItemSnapshot(2, ItemID.ANTIVENOM_3, "Anti-venom+(3)", false, new String[]{"Drink"}, new String[]{"Drink"})
+        );
+
+        // 1. Schedule delayed normal Anglerfish eat (records tick 10), then cancel for slam dodge -> rolls back tick
+        controller.handleConsumables(client, mock(ClientThread.class), config, inv, 10, false, false, () -> true);
+        assertEquals(10, controller.getConsumableManager().getLastHardFoodTick());
+        assertTrue(dispatcher.isConsumableInFlight());
+        controller.cancelNonSurvivalPendingForDodge();
+        assertEquals("Cancelled consumable must roll back lastHardFoodTick",
+                Integer.MIN_VALUE, controller.getConsumableManager().getLastHardFoodTick());
+        assertFalse(dispatcher.isConsumableInFlight());
+
+        // 2. With poisonVarp=-41, prayer=15 (threshold=15), Anti-venom+ must NOT preempt Dull ancient medal
+        dispatched.clear();
+        when(client.getVarpValue(MaggotKingIds.VARP_POISON)).thenReturn(-41);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(90);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(15);
+        when(client.getVarbitValue(MaggotKingIds.VARBIT_MEDAL_PRAYER_TIMER)).thenReturn(0);
+        controller.setSynchronousTestModeForTest(true);
+        controller.handleConsumables(client, null, config, inv, 20, false, false, () -> true);
+        assertEquals("At prayer == 15, medal must run instead of AV+",
+                MaggotKingIds.ITEM_DULL_ANCIENT_MEDAL, dispatched.get(0).getItemId());
+
+        // 3. With prayer=20 (>15) and potion on cooldown (lastPotionTick=29, currentTick=30), medal is NOT blocked
+        dispatched.clear();
+        controller.cancelNonSurvivalPendingForDodge();
+        controller.getConsumableManager().restoreState(Integer.MIN_VALUE, Integer.MIN_VALUE, 29, 0);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(20);
+        MaggotKingConfig threshold30Config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.OFF;
+            }
+
+            @Override
+            public int prayerRestoreThreshold()
+            {
+                return 30;
+            }
+        };
+        controller.handleConsumables(client, null, threshold30Config, inv, 30, false, false, () -> true);
+        assertEquals("Medal must not be starved while potion is on cooldown",
+                MaggotKingIds.ITEM_DULL_ANCIENT_MEDAL, dispatched.get(0).getItemId());
+    }
+
+    private static int hudCountLines(MaggotKingHudOverlay hud, String left, String right)
+    {
+        try
+        {
+            Field leftField = LineComponent.class.getDeclaredField("left");
+            Field rightField = LineComponent.class.getDeclaredField("right");
+            leftField.setAccessible(true);
+            rightField.setAccessible(true);
+            int count = 0;
+            for (Object child : hud.getPanelComponent().getChildren())
+            {
+                if (child instanceof LineComponent
+                        && left.equals(leftField.get(child))
+                        && right.equals(rightField.get(child)))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+        catch (ReflectiveOperationException e)
+        {
+            throw new RuntimeException(e);
         }
     }
 

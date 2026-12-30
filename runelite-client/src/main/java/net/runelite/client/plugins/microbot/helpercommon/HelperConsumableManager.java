@@ -208,6 +208,10 @@ public final class HelperConsumableManager
         boolean maintainAntiVenomImmunity = false;
         @Builder.Default
         int antiVenomImmunityVarpCutoff = -38;
+        @Builder.Default
+        boolean prioritizeAntiVenomImmunityMaintenance = false;
+        @Builder.Default
+        int antiVenomPreemptPrayerFloor = 15;
         boolean autoDrinkStamina;
         int staminaEnergyThreshold;
         int[] extraSolidFoodIds;
@@ -242,6 +246,18 @@ public final class HelperConsumableManager
         lastKarambwanTick = Integer.MIN_VALUE;
         lastPotionTick = Integer.MIN_VALUE;
         brewSipsSinceRestore = 0;
+    }
+
+    public void restoreState(
+            int lastHardFoodTick,
+            int lastKarambwanTick,
+            int lastPotionTick,
+            int brewSipsSinceRestore)
+    {
+        this.lastHardFoodTick = lastHardFoodTick;
+        this.lastKarambwanTick = lastKarambwanTick;
+        this.lastPotionTick = lastPotionTick;
+        this.brewSipsSinceRestore = Math.max(0, brewSipsSinceRestore);
     }
 
     public static int percentToHp(int percent, int maxHp)
@@ -318,8 +334,21 @@ public final class HelperConsumableManager
         boolean potionUsedThisTick = false;
         int currentHp = input.getCurrentHp();
 
+        boolean isCritical = input.isAutoEatFood()
+                && currentHp > 0
+                && effectiveComboThreshold > 0
+                && currentHp <= effectiveComboThreshold;
+        boolean needsPrayer = input.isAutoRestorePrayer()
+                && input.getCurrentPrayer() >= 0
+                && input.getCurrentPrayer() < effectivePrayerThreshold
+                && (input.getMaxPrayer() <= 0 || input.getCurrentPrayer() < input.getMaxPrayer());
+        boolean emergencyPrayer = input.isAutoRestorePrayer()
+                && input.getCurrentPrayer() >= 0
+                && input.getCurrentPrayer() <= Math.max(0, input.getAntiVenomPreemptPrayerFloor())
+                && (input.getMaxPrayer() <= 0 || input.getCurrentPrayer() < input.getMaxPrayer());
+
         // 1. Critical HP: queue Hard Food + Brew + Karambwan combo in a single tick
-        if (input.isAutoEatFood() && currentHp > 0 && effectiveComboThreshold > 0 && currentHp <= effectiveComboThreshold)
+        if (isCritical)
         {
             if (hardFood != null)
             {
@@ -335,12 +364,34 @@ public final class HelperConsumableManager
                 planned.add(karambwan);
             }
         }
+
+        // 1b. Priority proactive Anti-Venom+ immunity maintenance (never preempts critical HP or emergency prayer)
+        if (!isCritical
+                && !potionUsedThisTick
+                && canPotion
+                && input.isAutoDrinkAntiVenom()
+                && input.isMaintainAntiVenomImmunity()
+                && input.isPrioritizeAntiVenomImmunityMaintenance()
+                && currentHp > effectiveComboThreshold
+                && !emergencyPrayer
+                && input.getPoisonVarp() >= input.getAntiVenomImmunityVarpCutoff())
+        {
+            ConsumableAction priorityAntiVenom = input.getPoisonVarp() > 0
+                    ? findBestAction(inventory, input.getExtraPoisonCureIds(), ANTIVENOM_RANK, ActionType.ANTI_VENOM, "Drink", -1)
+                    : findBestAction(inventory, null, VENOM_IMMUNITY_ONLY_RANK, ActionType.ANTI_VENOM, "Drink", -1);
+            if (priorityAntiVenom != null)
+            {
+                planned.add(priorityAntiVenom);
+                potionUsedThisTick = true;
+            }
+        }
+
         // 2. Normal HP healing
-        else if (input.isAutoEatFood() && currentHp > 0 && currentHp <= effectiveEatThreshold)
+        if (!isCritical && input.isAutoEatFood() && currentHp > 0 && currentHp <= effectiveEatThreshold)
         {
             if (input.isPreferBrewsFirst() && input.isUseSaradominBrews())
             {
-                if (brew != null)
+                if (!potionUsedThisTick && brew != null)
                 {
                     planned.add(brew);
                     potionUsedThisTick = true;
@@ -360,7 +411,7 @@ public final class HelperConsumableManager
                 {
                     planned.add(hardFood);
                 }
-                else if (brew != null)
+                else if (!potionUsedThisTick && brew != null)
                 {
                     planned.add(brew);
                     potionUsedThisTick = true;
@@ -371,11 +422,6 @@ public final class HelperConsumableManager
                 }
             }
         }
-
-        boolean needsPrayer = input.isAutoRestorePrayer()
-                && input.getCurrentPrayer() >= 0
-                && input.getCurrentPrayer() < effectivePrayerThreshold
-                && (input.getMaxPrayer() <= 0 || input.getCurrentPrayer() < input.getMaxPrayer());
 
         // 3. Brew-to-Restore pairing (sip count, combat stat drain, or prayer needed after brewing)
         if (!potionUsedThisTick && canPotion && input.isAutoBrewRestorePairing())

@@ -72,8 +72,8 @@ public class MaggotKingHudOverlay extends OverlayPanel
                     .build());
         }
 
-        // Unlock checklist outside active boss combat
-        if (!plugin.isFightActive())
+        // Unlock checklist outside active boss combat, death animation, and corpse/respawn states
+        if (!plugin.isFightActive() && step != MaggotKingStep.LOOT_CORPSE && !tracker.isBossDying())
         {
             boolean scoutOk = plugin.isScoutUnlocked();
             boolean chestOk = plugin.isBankChestBuilt();
@@ -153,7 +153,7 @@ public class MaggotKingHudOverlay extends OverlayPanel
                         .build());
             }
         }
-        else
+        else if (plugin.isFightActive())
         {
             int tick = plugin.getTotalTicks();
             boolean prayOff = tracker.isPrayOffActive(tick);
@@ -205,7 +205,16 @@ public class MaggotKingHudOverlay extends OverlayPanel
                         .rightColor(Color.CYAN)
                         .build());
             }
-            if (tracker.getActiveLarvaCount() > 0)
+            int landedLarvae = plugin.getLandedLarvaCount();
+            if (landedLarvae > 0)
+            {
+                panelComponent.getChildren().add(LineComponent.builder()
+                        .left("Larvae Heal:")
+                        .right(landedLarvae + " ACTIVE / KILL")
+                        .rightColor(COLOR_DANGER)
+                        .build());
+            }
+            if (tracker.hasAirborneLarva() || tracker.getActiveLarvaCount() > landedLarvae)
             {
                 panelComponent.getChildren().add(LineComponent.builder()
                         .left("Active Larvae:")
@@ -229,22 +238,8 @@ public class MaggotKingHudOverlay extends OverlayPanel
                         .rightColor(COLOR_DANGER)
                         .build());
             }
-            if (!plugin.isStickyImmune() && plugin.isHasInoculationBraceletInInventory())
-            {
-                panelComponent.getChildren().add(LineComponent.builder()
-                        .left("Sticky Bile:")
-                        .right("EQUIP BRACELET")
-                        .rightColor(COLOR_WARN)
-                        .build());
-            }
-            else if (!plugin.isStickyImmune() && config.bringInoculationBracelet())
-            {
-                panelComponent.getChildren().add(LineComponent.builder()
-                        .left("Sticky Bile:")
-                        .right("NO BRACELET!")
-                        .rightColor(COLOR_DANGER)
-                        .build());
-            }
+            addBraceletWarningIfNeeded();
+            addAntiVenomWarningIfNeeded();
         }
 
         if (step == MaggotKingStep.LOOT_CORPSE)
@@ -263,6 +258,8 @@ public class MaggotKingHudOverlay extends OverlayPanel
                         .rightColor(COLOR_WARN)
                         .build());
             }
+            addBraceletWarningIfNeeded();
+            addAntiVenomWarningIfNeeded();
         }
 
         HelperHumanizationProfile profile = config.humanizationProfile();
@@ -282,6 +279,46 @@ public class MaggotKingHudOverlay extends OverlayPanel
         }
 
         return super.render(graphics);
+    }
+
+    private void addBraceletWarningIfNeeded()
+    {
+        if (!plugin.isStickyImmune() && plugin.isHasInoculationBraceletInInventory())
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Sticky Bile:")
+                    .right("EQUIP BRACELET")
+                    .rightColor(COLOR_WARN)
+                    .build());
+        }
+        else if (!plugin.isStickyImmune() && config.bringInoculationBracelet())
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Sticky Bile:")
+                    .right("NO BRACELET!")
+                    .rightColor(COLOR_DANGER)
+                    .build());
+        }
+    }
+
+    private void addAntiVenomWarningIfNeeded()
+    {
+        if (!MaggotKingPlugin.isAntiVenomActive(plugin.getCurrentPoisonVarp()))
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Anti-Venom:")
+                    .right(plugin.isHasAntiVenomPlusInInventory() ? "EXPIRED (SIP!)" : "EXPIRED (0 DOSES)")
+                    .rightColor(COLOR_DANGER)
+                    .build());
+        }
+        else if (!plugin.isHasAntiVenomPlusInInventory())
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Anti-Venom:")
+                    .right("ACTIVE (0 DOSES)")
+                    .rightColor(COLOR_WARN)
+                    .build());
+        }
     }
 
     private static String formatPhase(MaggotKingCombatTracker.BossPhase phase)

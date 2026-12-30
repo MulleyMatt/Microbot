@@ -80,6 +80,10 @@ public enum MaggotKingStep
         boolean inLairRegion;
         boolean bossAlive;
         boolean corpsePresent;
+        @Builder.Default
+        boolean bossDying = false;
+        @Builder.Default
+        boolean waitingForRespawn = false;
         boolean bankOpen;
         boolean scoutSavedVarbit;
         boolean scoutTalkedAfterVarbit;
@@ -123,9 +127,11 @@ public enum MaggotKingStep
                 && pos.distanceTo2D(MaggotKingIds.CASTLE_DRAKAN_PORTAL) <= 25;
 
         // Instanced lair states always take top priority while inside the arena
-        if (ctx.isInInstance() && (ctx.isBossAlive() || ctx.isCorpsePresent() || ctx.isInLairRegion()))
+        if (ctx.isInInstance() && (ctx.isBossAlive() || ctx.isCorpsePresent() || ctx.isBossDying() || ctx.isWaitingForRespawn() || ctx.isInLairRegion()))
         {
-            return ctx.isCorpsePresent() && !ctx.isBossAlive() ? LOOT_CORPSE : FIGHT_MAGGOT_KING;
+            return (!ctx.isBossAlive() && (ctx.isCorpsePresent() || ctx.isBossDying() || ctx.isWaitingForRespawn()))
+                    ? LOOT_CORPSE
+                    : FIGHT_MAGGOT_KING;
         }
 
         if (ctx.isRecentlyDiedInLair())
@@ -239,6 +245,16 @@ public enum MaggotKingStep
                 return "Take NORTH bush (64 Agil) — skip South bush (Ancient feral vyre)";
             case FOLLOW_WEST_ARANEI_SCOUT:
                 return "Click Follow on West Aranei scout (2577, 7818) -> East entrance";
+            case LOOT_CORPSE:
+                if (ctx.isBossDying())
+                {
+                    return "Boss defeated — wait for corpse to spawn";
+                }
+                if (!ctx.isCorpsePresent() && ctx.isWaitingForRespawn())
+                {
+                    return "Boss respawning — prep prayers & gear";
+                }
+                return step.getDefaultInstruction();
             default:
                 return step.getDefaultInstruction();
         }

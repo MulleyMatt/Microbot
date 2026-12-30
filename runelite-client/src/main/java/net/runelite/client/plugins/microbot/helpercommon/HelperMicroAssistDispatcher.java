@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -161,6 +162,8 @@ public final class HelperMicroAssistDispatcher
     private Point lastGlobalClickPoint;
 
     private volatile boolean synchronousTestMode;
+    private volatile boolean customQuickMenuInvokerForTest;
+    private volatile Predicate<NewMenuEntry> leakedTargetMenuCleanerForTest;
     private volatile BiConsumer<NewMenuEntry, Rectangle> quickMenuInvoker = Microbot::doInvokeQuick;
     private volatile BooleanSupplier pausedSupplier = ScriptPauseController::isPaused;
     private volatile Supplier<Point> cursorPosSupplier = () ->
@@ -221,7 +224,13 @@ public final class HelperMicroAssistDispatcher
         if (quickMenuInvoker != null)
         {
             this.quickMenuInvoker = quickMenuInvoker;
+            this.customQuickMenuInvokerForTest = true;
         }
+    }
+
+    public void setLeakedTargetMenuCleanerForTest(Predicate<NewMenuEntry> cleaner)
+    {
+        this.leakedTargetMenuCleanerForTest = cleaner;
     }
 
     public void setSleeperForTest(LongConsumer sleeper)
@@ -634,6 +643,39 @@ public final class HelperMicroAssistDispatcher
                 humanizer,
                 targetKey + ":scene",
                 clearScene != null ? clearScene : canvasSafeFallbackRect(client),
+                profile,
+                cw,
+                ch
+        );
+    }
+
+    /**
+     * Resolves click bounds for off-tab prayers and spells without landing on the live cursor
+     * or center 3D scene over the boss. Uses the top-left corner margin of the clear scene.
+     */
+    private Rectangle resolveOffTabSafeCornerClickRect(
+            Client client,
+            Rectangle liveVisibleBounds,
+            HelperHumanizer humanizer,
+            String targetKey,
+            HelperHumanizationProfile profile)
+    {
+        int cw = client != null ? client.getCanvasWidth() : 0;
+        int ch = client != null ? client.getCanvasHeight() : 0;
+        if (liveVisibleBounds != null)
+        {
+            return sampleClickBounds(humanizer, targetKey, liveVisibleBounds, profile, cw, ch);
+        }
+        Rectangle clearScene = resolveClearSceneViewportBounds(client);
+        Rectangle base = clearScene != null ? clearScene : canvasSafeFallbackRect(client);
+        int marginW = Math.min(base.width, Math.max(8, Math.min(48, base.width / 8)));
+        int marginH = Math.min(base.height, Math.max(8, Math.min(36, base.height / 8)));
+        Rectangle corner = new Rectangle(base.x, base.y, marginW, marginH);
+        Rectangle clipped = clipIfCanvasKnown(client, corner);
+        return sampleClickBounds(
+                humanizer,
+                targetKey + ":corner",
+                clipped != null ? clipped : base,
                 profile,
                 cw,
                 ch
@@ -1312,6 +1354,26 @@ public final class HelperMicroAssistDispatcher
         cancelFutures(equipmentFutures);
     }
 
+    /**
+     * Cancels queued non-survival combat micro-assists (offensive prayers, gear switches,
+     * scheduled non-critical consumables, utility spells, and spec orb clicks) while leaving
+     * urgent overhead prayer toggles and post-kill disables untouched.
+     */
+    public void cancelNonUrgentFightPending()
+    {
+        offensiveGeneration.incrementAndGet();
+        gearGeneration.incrementAndGet();
+        consumableGeneration.incrementAndGet();
+        spellGeneration.incrementAndGet();
+        specGeneration.incrementAndGet();
+
+        cancelFutures(offensiveFutures);
+        cancelFutures(gearFutures);
+        cancelFutures(consumableFutures);
+        cancelFutures(spellFutures);
+        cancelFutures(specFutures);
+    }
+
     public void cancelFightPending()
     {
         overheadGeneration.incrementAndGet();
@@ -1332,11 +1394,16 @@ public final class HelperMicroAssistDispatcher
         cancelFutures(equipmentFutures);
     }
 
+    public void cancelPostKillPending()
+    {
+        postKillGeneration.incrementAndGet();
+        cancelFutures(postKillFutures);
+    }
+
     public void cancelAllPending()
     {
         cancelFightPending();
-        postKillGeneration.incrementAndGet();
-        cancelFutures(postKillFutures);
+        cancelPostKillPending();
         coreInput.cancelPending(false);
     }
 
@@ -1403,8 +1470,11 @@ public final class HelperMicroAssistDispatcher
             pendingOverhead.set(pendingEntry);
         }
 
+        ScheduledExecutorService targetExecutor = urgentOverhead
+                ? getOrCreatePrayerExecutor()
+                : getOrCreateActionExecutor();
         scheduleOnLane(
-                getOrCreatePrayerExecutor(),
+                targetExecutor,
                 list,
                 genCounter,
                 myGen,
@@ -1475,7 +1545,7 @@ public final class HelperMicroAssistDispatcher
                 return null;
             }
             Rectangle liveBounds = resolveVisiblePrayerBounds(client, prayer);
-            return resolveDispatchClickRect(client, liveBounds, humanizer, "prayer:" + prayer.name(), profile);
+            return resolveOffTabSafeCornerClickRect(client, liveBounds, humanizer, "prayer:" + prayer.name(), profile);
         });
         if (clickRect == null || !isStillValid(genCounter, expectedGen, activeGuard))
         {
@@ -1492,11 +1562,80 @@ public final class HelperMicroAssistDispatcher
                 .identifier(1)
                 .itemId(-1)
                 .option(desiredActive ? "Activate" : "Deactivate");
-        if (executedFlag != null)
+        try
         {
-            executedFlag.set(true);
+            boolean leaked = invokeQuickAndCleanLeakedMenu(client, clientThread, entry, clickRect);
+            if (executedFlag != null && leaked && isStillValid(genCounter, expectedGen, activeGuard))
+            {
+                Boolean stillNeeded = coreInput.runOnClientThread(client, clientThread, () ->
+                        isPrayerStateEligible(client, prayer, desiredActive, allowZeroPrayerPoints));
+                if (Boolean.TRUE.equals(stillNeeded) && isStillValid(genCounter, expectedGen, activeGuard))
+                {
+                    if (!synchronousTestMode)
+                    {
+                        sleeper.accept(55L);
+                    }
+                    if (isStillValid(genCounter, expectedGen, activeGuard))
+                    {
+                        invokeQuickAndCleanLeakedMenu(client, clientThread, entry, clickRect);
+                    }
+                }
+            }
         }
+        finally
+        {
+            if (executedFlag != null)
+            {
+                executedFlag.set(true);
+            }
+        }
+    }
+
+    private boolean invokeQuickAndCleanLeakedMenu(
+            Client client,
+            ClientThread clientThread,
+            NewMenuEntry entry,
+            Rectangle clickRect)
+    {
         quickMenuInvoker.accept(entry, clickRect);
+        Predicate<NewMenuEntry> testCleaner = leakedTargetMenuCleanerForTest;
+        if (testCleaner != null)
+        {
+            return testCleaner.test(entry);
+        }
+        if (customQuickMenuInvokerForTest || client == null || client.isClientThread())
+        {
+            return false;
+        }
+        // Skip client-thread round-trip entirely if targetMenu already drained or was cleared
+        if (Microbot.targetMenu != entry)
+        {
+            return false;
+        }
+        // Allow a short settle grace period so a stuttered client thread can drain a live click
+        if (!synchronousTestMode)
+        {
+            sleeper.accept(80L);
+        }
+        if (Microbot.targetMenu != entry)
+        {
+            return false;
+        }
+        ClientThread effectiveClientThread = resolveEffectiveClientThread(clientThread);
+        if (effectiveClientThread == null && !synchronousTestMode)
+        {
+            return false;
+        }
+        Boolean leaked = coreInput.runOnClientThread(client, effectiveClientThread, () ->
+        {
+            if (Microbot.targetMenu == entry)
+            {
+                Microbot.targetMenu = null;
+                return Boolean.TRUE;
+            }
+            return Boolean.FALSE;
+        });
+        return Boolean.TRUE.equals(leaked);
     }
 
     private static boolean isPrayerStateEligible(
@@ -1520,9 +1659,24 @@ public final class HelperMicroAssistDispatcher
         return HelperPrayerDebouncer.isPrayerActive(client, prayer) != desiredActive;
     }
 
-    public boolean isGearSwitchInFlight()
+    public boolean isConsumableInFlight()
     {
-        for (ScheduledFuture<?> future : gearFutures)
+        return hasPendingFuture(consumableFutures);
+    }
+
+    public boolean isSpellInFlight()
+    {
+        return hasPendingFuture(spellFutures);
+    }
+
+    public boolean isSpecInFlight()
+    {
+        return hasPendingFuture(specFutures);
+    }
+
+    private static boolean hasPendingFuture(List<ScheduledFuture<?>> list)
+    {
+        for (ScheduledFuture<?> future : list)
         {
             if (future != null && !future.isDone())
             {
@@ -1530,6 +1684,11 @@ public final class HelperMicroAssistDispatcher
             }
         }
         return false;
+    }
+
+    public boolean isGearSwitchInFlight()
+    {
+        return hasPendingFuture(gearFutures);
     }
 
     public void scheduleGearSwitch(
@@ -1598,7 +1757,7 @@ public final class HelperMicroAssistDispatcher
                         ));
                 if (prepared != null && isStillValid(gearGeneration, myGen, activeGuard))
                 {
-                    quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+                    invokeQuickAndCleanLeakedMenu(client, clientThread, prepared.entry, prepared.clickRect);
                 }
             }
         }, null);
@@ -1656,7 +1815,7 @@ public final class HelperMicroAssistDispatcher
                     ));
             if (prepared != null && isStillValid(consumableGeneration, myGen, activeGuard))
             {
-                quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+                invokeQuickAndCleanLeakedMenu(client, clientThread, prepared.entry, prepared.clickRect);
             }
         }, null);
     }
@@ -1696,7 +1855,7 @@ public final class HelperMicroAssistDispatcher
                     prepareSpellClickOnClientThread(client, humanizer, profile, componentId, spellName));
             if (prepared != null && isStillValid(spellGeneration, myGen, activeGuard))
             {
-                quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+                invokeQuickAndCleanLeakedMenu(client, clientThread, prepared.entry, prepared.clickRect);
             }
         }, null);
     }
@@ -1779,7 +1938,7 @@ public final class HelperMicroAssistDispatcher
             return null;
         }
         Rectangle liveBounds = resolveVisibleWidgetBounds(client, componentId);
-        Rectangle clickRect = resolveDispatchClickRect(
+        Rectangle clickRect = resolveOffTabSafeCornerClickRect(
                 client, liveBounds, humanizer, "spell:" + componentId, profile);
         NewMenuEntry entry = new NewMenuEntry()
                 .option("Cast")
@@ -1841,7 +2000,7 @@ public final class HelperMicroAssistDispatcher
                             client, humanizer, profile, slot, expectedItemId, componentId, option, recheckOnClientThread));
             if (prepared != null && isStillValid(equipmentGeneration, myGen, activeGuard))
             {
-                quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+                invokeQuickAndCleanLeakedMenu(client, effectiveClientThread, prepared.entry, prepared.clickRect);
             }
         }, null);
     }
@@ -1912,7 +2071,7 @@ public final class HelperMicroAssistDispatcher
         long myGen = specGeneration.incrementAndGet();
         cancelFutures(specFutures);
 
-        scheduleOnLane(getOrCreatePrayerExecutor(), specFutures, specGeneration, myGen, delayMs, activeGuard, () ->
+        scheduleOnLane(getOrCreateActionExecutor(), specFutures, specGeneration, myGen, delayMs, activeGuard, () ->
         {
             Object[] prepared = coreInput.runOnClientThread(client, clientThread, () ->
             {
@@ -1939,7 +2098,7 @@ public final class HelperMicroAssistDispatcher
             });
             if (prepared != null && isStillValid(specGeneration, myGen, activeGuard))
             {
-                quickMenuInvoker.accept((NewMenuEntry) prepared[0], (Rectangle) prepared[1]);
+                invokeQuickAndCleanLeakedMenu(client, clientThread, (NewMenuEntry) prepared[0], (Rectangle) prepared[1]);
             }
         }, null);
     }
@@ -1980,7 +2139,7 @@ public final class HelperMicroAssistDispatcher
                 .param0(slot)
                 .param1(InterfaceID.Inventory.ITEMS)
                 .itemId(itemId);
-        quickMenuInvoker.accept(entry, clickRect);
+        invokeQuickAndCleanLeakedMenu(client, null, entry, clickRect);
         return true;
     }
 

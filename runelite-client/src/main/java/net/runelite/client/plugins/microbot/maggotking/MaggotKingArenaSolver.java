@@ -2,12 +2,15 @@ package net.runelite.client.plugins.microbot.maggotking;
 
 import lombok.AllArgsConstructor;
 import lombok.Value;
+import net.runelite.api.CollisionDataFlag;
 import net.runelite.api.coords.WorldPoint;
 
+import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -24,6 +27,9 @@ public final class MaggotKingArenaSolver
     public static final int BILE_GROUPING_SEARCH_RADIUS = 6;
     public static final int ARENA_SCAN_RADIUS = 8;
     public static final int MELEE_SLAM_DEPTH = 4;
+    public static final int ARENA_FLOOR_ROWS = 4;
+    public static final int DISTANCED_BOSS_TO_FRONT_ROW_OFFSET = 3;
+    public static final int LARVA_COMFORTABLE_BOW_X_RANGE = 7;
 
     private MaggotKingArenaSolver()
     {
@@ -72,6 +78,8 @@ public final class MaggotKingArenaSolver
         WorldPoint pendingSpitOriginTile;
         int baitSweepDirection;
         MaggotKingCombatTracker.LarvaSide preferredSide;
+        int bossDistancedY;
+        Set<WorldPoint> airborneLarvae;
 
         public ArenaSnapshot(
                 WorldPoint bossSw,
@@ -86,7 +94,7 @@ public final class MaggotKingArenaSolver
         {
             this(bossSw, bossSize, playerPos, meleeSlamThreat, carrionHazards,
                     poisonousBile, stickyBile, landedLarvae, poisonImmune, false, null,
-                    null, null, 0, null);
+                    null, null, 0, null, Integer.MIN_VALUE, Collections.emptySet());
         }
 
         public ArenaSnapshot(
@@ -104,8 +112,193 @@ public final class MaggotKingArenaSolver
         {
             this(bossSw, bossSize, playerPos, meleeSlamThreat, carrionHazards,
                     poisonousBile, stickyBile, landedLarvae, poisonImmune, stickyImmune, walkableTiles,
-                    null, null, 0, null);
+                    null, null, 0, null, Integer.MIN_VALUE, Collections.emptySet());
         }
+
+        public ArenaSnapshot(
+                WorldPoint bossSw,
+                int bossSize,
+                WorldPoint playerPos,
+                boolean meleeSlamThreat,
+                Collection<CarrionHazard> carrionHazards,
+                Set<WorldPoint> poisonousBile,
+                Set<WorldPoint> stickyBile,
+                Set<WorldPoint> landedLarvae,
+                boolean poisonImmune,
+                boolean stickyImmune,
+                Set<WorldPoint> walkableTiles,
+                Set<WorldPoint> incomingBileTiles,
+                WorldPoint pendingSpitOriginTile,
+                int baitSweepDirection,
+                MaggotKingCombatTracker.LarvaSide preferredSide)
+        {
+            this(bossSw, bossSize, playerPos, meleeSlamThreat, carrionHazards,
+                    poisonousBile, stickyBile, landedLarvae, poisonImmune, stickyImmune, walkableTiles,
+                    incomingBileTiles, pendingSpitOriginTile, baitSweepDirection, preferredSide,
+                    Integer.MIN_VALUE, Collections.emptySet());
+        }
+    }
+
+    /**
+     * Computes tiles truly reachable from {@code (startSx, startSy)} within {@code maxRadius}
+     * Chebyshev distance using directional wall and corner collision flags (plus full-block flags).
+     */
+    public static Set<WorldPoint> computeReachableTiles(
+            int[][] flags,
+            int startSx,
+            int startSy,
+            WorldPoint startWorld,
+            int maxRadius)
+    {
+        if (flags == null || startWorld == null || maxRadius < 0)
+        {
+            return Collections.emptySet();
+        }
+        if (!isInFlagsBounds(flags, startSx, startSy))
+        {
+            return Collections.emptySet();
+        }
+
+        int size = maxRadius * 2 + 1;
+        boolean[][] visited = new boolean[size][size];
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        Set<WorldPoint> reachable = new LinkedHashSet<>();
+
+        visited[maxRadius][maxRadius] = true;
+        queue.add(new int[]{startSx, startSy});
+        reachable.add(startWorld);
+
+        int[] dxs = {1, -1, 0, 0, 1, -1, 1, -1};
+        int[] dys = {0, 0, 1, -1, 1, 1, -1, -1};
+
+        while (!queue.isEmpty())
+        {
+            int[] cur = queue.poll();
+            int sx = cur[0];
+            int sy = cur[1];
+            for (int i = 0; i < dxs.length; i++)
+            {
+                int dx = dxs[i];
+                int dy = dys[i];
+                int nx = sx + dx;
+                int ny = sy + dy;
+                int relX = nx - startSx;
+                int relY = ny - startSy;
+                if (Math.abs(relX) > maxRadius || Math.abs(relY) > maxRadius)
+                {
+                    continue;
+                }
+                int vx = relX + maxRadius;
+                int vy = relY + maxRadius;
+                if (visited[vx][vy])
+                {
+                    continue;
+                }
+                boolean canStep = (dx == 0 || dy == 0)
+                        ? canStepCardinal(flags, sx, sy, dx, dy)
+                        : canStepDiagonal(flags, sx, sy, dx, dy);
+                if (!canStep)
+                {
+                    continue;
+                }
+                visited[vx][vy] = true;
+                queue.add(new int[]{nx, ny});
+                reachable.add(new WorldPoint(
+                        startWorld.getX() + relX,
+                        startWorld.getY() + relY,
+                        startWorld.getPlane()
+                ));
+            }
+        }
+        return reachable;
+    }
+
+    private static boolean isInFlagsBounds(int[][] flags, int sx, int sy)
+    {
+        return sx >= 0 && sy >= 0 && sx < flags.length && flags[sx] != null && sy < flags[sx].length;
+    }
+
+    private static boolean canStepCardinal(int[][] flags, int sx, int sy, int dx, int dy)
+    {
+        int nx = sx + dx;
+        int ny = sy + dy;
+        if (!isInFlagsBounds(flags, nx, ny))
+        {
+            return false;
+        }
+        int src = flags[sx][sy];
+        int dst = flags[nx][ny];
+        if ((dst & CollisionDataFlag.BLOCK_MOVEMENT_FULL) != 0)
+        {
+            return false;
+        }
+        if (dx == 1)
+        {
+            return (src & CollisionDataFlag.BLOCK_MOVEMENT_EAST) == 0
+                    && (dst & CollisionDataFlag.BLOCK_MOVEMENT_WEST) == 0;
+        }
+        if (dx == -1)
+        {
+            return (src & CollisionDataFlag.BLOCK_MOVEMENT_WEST) == 0
+                    && (dst & CollisionDataFlag.BLOCK_MOVEMENT_EAST) == 0;
+        }
+        if (dy == 1)
+        {
+            return (src & CollisionDataFlag.BLOCK_MOVEMENT_NORTH) == 0
+                    && (dst & CollisionDataFlag.BLOCK_MOVEMENT_SOUTH) == 0;
+        }
+        if (dy == -1)
+        {
+            return (src & CollisionDataFlag.BLOCK_MOVEMENT_SOUTH) == 0
+                    && (dst & CollisionDataFlag.BLOCK_MOVEMENT_NORTH) == 0;
+        }
+        return false;
+    }
+
+    private static boolean canStepDiagonal(int[][] flags, int sx, int sy, int dx, int dy)
+    {
+        int nx = sx + dx;
+        int ny = sy + dy;
+        if (!isInFlagsBounds(flags, nx, ny))
+        {
+            return false;
+        }
+        int src = flags[sx][sy];
+        int dst = flags[nx][ny];
+        if ((dst & CollisionDataFlag.BLOCK_MOVEMENT_FULL) != 0)
+        {
+            return false;
+        }
+        int srcDiag;
+        int dstDiag;
+        if (dx == 1 && dy == 1)
+        {
+            srcDiag = CollisionDataFlag.BLOCK_MOVEMENT_NORTH_EAST;
+            dstDiag = CollisionDataFlag.BLOCK_MOVEMENT_SOUTH_WEST;
+        }
+        else if (dx == -1 && dy == 1)
+        {
+            srcDiag = CollisionDataFlag.BLOCK_MOVEMENT_NORTH_WEST;
+            dstDiag = CollisionDataFlag.BLOCK_MOVEMENT_SOUTH_EAST;
+        }
+        else if (dx == 1 && dy == -1)
+        {
+            srcDiag = CollisionDataFlag.BLOCK_MOVEMENT_SOUTH_EAST;
+            dstDiag = CollisionDataFlag.BLOCK_MOVEMENT_NORTH_WEST;
+        }
+        else
+        {
+            srcDiag = CollisionDataFlag.BLOCK_MOVEMENT_SOUTH_WEST;
+            dstDiag = CollisionDataFlag.BLOCK_MOVEMENT_NORTH_EAST;
+        }
+        if ((src & srcDiag) != 0 || (dst & dstDiag) != 0)
+        {
+            return false;
+        }
+        return canStepCardinal(flags, sx, sy, dx, 0)
+                && canStepCardinal(flags, sx + dx, sy, 0, dy)
+                && canStepCardinal(flags, sx, sy, 0, dy)
+                && canStepCardinal(flags, sx, sy + dy, dx, 0);
     }
 
     @Value
@@ -387,6 +580,16 @@ public final class MaggotKingArenaSolver
                 }
             }
         }
+        int frontY = resolveArenaFrontY(snapshot);
+        boolean inFrontLane = frontY != Integer.MIN_VALUE && (frontY - playerPos.getY()) <= 1;
+        if (!activeSpit && !adjacentIncoming && !inFrontLane)
+        {
+            WorldPoint nearestLarva = findNearestAirborneLarva(snapshot, playerPos);
+            if (nearestLarva != null && Math.abs(best.getX() - nearestLarva.getX()) >= Math.abs(playerPos.getX() - nearestLarva.getX()))
+            {
+                return null;
+            }
+        }
         return new SafeTileRecommendation(
                 best,
                 clean,
@@ -404,11 +607,53 @@ public final class MaggotKingArenaSolver
             WorldPoint bossSw,
             Set<WorldPoint> walkableTiles)
     {
+        return updateBaitSweepDirection(
+                currentDirection, playerPos, bossSw, walkableTiles, Integer.MIN_VALUE, null);
+    }
+
+    /**
+     * Updates the back-row sweep direction, prioritizing the spawning/preferred larva side when
+     * at least 2 walkable tiles remain on that side before reversing at arena edges.
+     */
+    public static int updateBaitSweepDirection(
+            int currentDirection,
+            WorldPoint playerPos,
+            WorldPoint bossSw,
+            Set<WorldPoint> walkableTiles,
+            int bossDistancedY,
+            MaggotKingCombatTracker.LarvaSide preferredSide)
+    {
         int dir = currentDirection == 0 ? 1 : (currentDirection > 0 ? 1 : -1);
         if (playerPos == null || walkableTiles == null || walkableTiles.isEmpty())
         {
-            return dir;
+            return preferredSide != null
+                    ? (preferredSide == MaggotKingCombatTracker.LarvaSide.WEST ? -1 : 1)
+                    : dir;
         }
+        int backRowY = (bossDistancedY != Integer.MIN_VALUE)
+                ? (bossDistancedY - DISTANCED_BOSS_TO_FRONT_ROW_OFFSET - (ARENA_FLOOR_ROWS - 1))
+                : (bossSw != null ? bossSw.getY() - 3 : playerPos.getY());
+        if (preferredSide != null)
+        {
+            int desiredDir = preferredSide == MaggotKingCombatTracker.LarvaSide.WEST ? -1 : 1;
+            if (countWalkableAhead(desiredDir, playerPos, backRowY, walkableTiles) >= 2)
+            {
+                return desiredDir;
+            }
+        }
+        if (countWalkableAhead(dir, playerPos, backRowY, walkableTiles) < 2)
+        {
+            return -dir;
+        }
+        return dir;
+    }
+
+    private static int countWalkableAhead(
+            int dir,
+            WorldPoint playerPos,
+            int backRowY,
+            Set<WorldPoint> walkableTiles)
+    {
         int ahead = 0;
         int y = playerPos.getY();
         int plane = playerPos.getPlane();
@@ -419,20 +664,16 @@ public final class MaggotKingArenaSolver
             {
                 ahead++;
             }
-            else if (bossSw != null && y > bossSw.getY() - 3)
+            else if (y > backRowY)
             {
-                WorldPoint southBack = new WorldPoint(playerPos.getX() + dir * step, bossSw.getY() - 3, plane);
+                WorldPoint southBack = new WorldPoint(playerPos.getX() + dir * step, backRowY, plane);
                 if (walkableTiles.contains(southBack))
                 {
                     ahead++;
                 }
             }
         }
-        if (ahead < 2)
-        {
-            return -dir;
-        }
-        return dir;
+        return ahead;
     }
 
     private static boolean shouldRecommendBileGroupingTile(ArenaSnapshot snapshot, WorldPoint playerPos)
@@ -453,8 +694,13 @@ public final class MaggotKingArenaSolver
                 }
             }
         }
-        int depth = snapshot.getBossSw().getY() - playerPos.getY();
-        return depth <= 2;
+        int frontY = resolveArenaFrontY(snapshot);
+        if (frontY != Integer.MIN_VALUE && (frontY - playerPos.getY()) <= 1)
+        {
+            return true;
+        }
+        WorldPoint nearestLarva = findNearestAirborneLarva(snapshot, playerPos);
+        return nearestLarva != null && Math.abs(playerPos.getX() - nearestLarva.getX()) > LARVA_COMFORTABLE_BOW_X_RANGE;
     }
 
     private static WorldPoint findBestEmergencyTile(
@@ -483,7 +729,7 @@ public final class MaggotKingArenaSolver
                 {
                     continue;
                 }
-                if (!isOnPlayerSideOfBoss(candidate, playerPos, snapshot.getBossSw(), snapshot.getBossSize()))
+                if (!isWithinArenaFloorY(candidate, snapshot))
                 {
                     continue;
                 }
@@ -533,7 +779,7 @@ public final class MaggotKingArenaSolver
                 {
                     continue;
                 }
-                if (!isOnPlayerSideOfBoss(candidate, playerPos, bossSw, snapshot.getBossSize()))
+                if (!isWithinArenaFloorY(candidate, snapshot))
                 {
                     continue;
                 }
@@ -561,12 +807,13 @@ public final class MaggotKingArenaSolver
                     }
                 }
 
-                int depth = bossSw.getY() - candidate.getY();
-                if (depth >= 3)
+                int frontY = resolveArenaFrontY(snapshot);
+                int rowFromFront = frontY - candidate.getY();
+                if (rowFromFront >= 2)
                 {
                     score -= 220;
-                    if (checkWalkable
-                            && !walkableTiles.contains(new WorldPoint(candidate.getX(), candidate.getY() - 1, plane)))
+                    if (rowFromFront == ARENA_FLOOR_ROWS - 1
+                            || (checkWalkable && !walkableTiles.contains(new WorldPoint(candidate.getX(), candidate.getY() - 1, plane))))
                     {
                         score -= 70;
                     }
@@ -579,6 +826,17 @@ public final class MaggotKingArenaSolver
                 if (sweepDir != 0 && Integer.signum(dx) == sweepDir)
                 {
                     score -= 80;
+                }
+
+                int targetX = resolveLarvaTargetX(snapshot, playerPos);
+                if (targetX != Integer.MIN_VALUE)
+                {
+                    boolean hasAirborne = findNearestAirborneLarva(snapshot, playerPos) != null;
+                    int candDistX = Math.abs(candidate.getX() - targetX);
+                    int playerDistX = Math.abs(playerPos.getX() - targetX);
+                    int progress = Math.max(-4, Math.min(4, playerDistX - candDistX));
+                    score -= progress * (hasAirborne ? 45 : 30);
+                    score += Math.min(12, candDistX) * (hasAirborne ? 18 : 12);
                 }
 
                 boolean clean = isTileClean(candidate, snapshot, carrion, slam);
@@ -625,18 +883,23 @@ public final class MaggotKingArenaSolver
 
         score += countAdjacentHazards(candidate, snapshot, carrion, slam) * 12;
 
-        if (snapshot.getPreferredSide() != null && snapshot.getBossSw() != null && snapshot.getBossSize() > 0)
+        int targetX = resolveLarvaTargetX(snapshot, playerPos);
+        if (targetX != Integer.MIN_VALUE)
         {
-            int bossCenterX = snapshot.getBossSw().getX() + (snapshot.getBossSize() / 2);
-            if (snapshot.getPreferredSide() == MaggotKingCombatTracker.LarvaSide.WEST
-                    && candidate.getX() <= bossCenterX)
+            boolean hasAirborne = findNearestAirborneLarva(snapshot, playerPos) != null;
+            int candDistX = Math.abs(candidate.getX() - targetX);
+            int playerDistX = Math.abs(playerPos.getX() - targetX);
+            int progress = Math.max(-2, Math.min(2, playerDistX - candDistX));
+            int stepWeight = (hasAirborne && !snapshot.isMeleeSlamThreat()) ? 24 : 18;
+            score -= progress * stepWeight;
+            if (snapshot.getBossSw() != null && snapshot.getBossSize() > 0)
             {
-                score -= 8;
-            }
-            else if (snapshot.getPreferredSide() == MaggotKingCombatTracker.LarvaSide.EAST
-                    && candidate.getX() >= bossCenterX)
-            {
-                score -= 8;
+                int bossCenterX = snapshot.getBossSw().getX() + (snapshot.getBossSize() / 2);
+                if ((targetX <= bossCenterX && candidate.getX() <= bossCenterX)
+                        || (targetX >= bossCenterX && candidate.getX() >= bossCenterX))
+                {
+                    score -= 16;
+                }
             }
         }
 
@@ -764,13 +1027,87 @@ public final class MaggotKingArenaSolver
                 && point.getY() < bossSw.getY() + bossSize;
     }
 
-    private static boolean isOnPlayerSideOfBoss(WorldPoint candidate, WorldPoint playerPos, WorldPoint bossSw, int bossSize)
+    private static int resolveArenaFrontY(ArenaSnapshot snapshot)
     {
-        if (bossSw == null || bossSize <= 0)
+        if (snapshot == null || snapshot.getBossSw() == null)
+        {
+            return Integer.MIN_VALUE;
+        }
+        int bossSouthBound = snapshot.getBossSw().getY() - 1;
+        if (snapshot.getBossDistancedY() != Integer.MIN_VALUE)
+        {
+            int frontY = snapshot.getBossDistancedY() - DISTANCED_BOSS_TO_FRONT_ROW_OFFSET;
+            if (snapshot.getPlayerPos() != null && snapshot.getPlayerPos().getY() > frontY)
+            {
+                frontY = snapshot.getPlayerPos().getY();
+            }
+            return Math.min(bossSouthBound, frontY);
+        }
+        return bossSouthBound;
+    }
+
+    private static boolean isWithinArenaFloorY(WorldPoint candidate, ArenaSnapshot snapshot)
+    {
+        if (snapshot == null || snapshot.getBossSw() == null || snapshot.getBossSize() <= 0)
         {
             return true;
         }
-        return candidate.getY() < bossSw.getY();
+        int frontY = resolveArenaFrontY(snapshot);
+        if (candidate.getY() > frontY)
+        {
+            return false;
+        }
+        if (snapshot.getBossDistancedY() != Integer.MIN_VALUE)
+        {
+            int expectedFrontY = snapshot.getBossDistancedY() - DISTANCED_BOSS_TO_FRONT_ROW_OFFSET;
+            int backY = expectedFrontY - (ARENA_FLOOR_ROWS - 1);
+            if (candidate.getY() < backY)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static WorldPoint findNearestAirborneLarva(ArenaSnapshot snapshot, WorldPoint from)
+    {
+        Set<WorldPoint> airborne = snapshot.getAirborneLarvae();
+        if (airborne == null || airborne.isEmpty() || from == null)
+        {
+            return null;
+        }
+        WorldPoint nearest = null;
+        int bestDist = Integer.MAX_VALUE;
+        for (WorldPoint wp : airborne)
+        {
+            if (wp == null)
+            {
+                continue;
+            }
+            int d = chebyshev(from, wp);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                nearest = wp;
+            }
+        }
+        return nearest;
+    }
+
+    private static int resolveLarvaTargetX(ArenaSnapshot snapshot, WorldPoint playerPos)
+    {
+        WorldPoint nearest = findNearestAirborneLarva(snapshot, playerPos);
+        if (nearest != null)
+        {
+            return nearest.getX();
+        }
+        if (snapshot.getPreferredSide() != null && snapshot.getBossSw() != null && snapshot.getBossSize() > 0)
+        {
+            return snapshot.getPreferredSide() == MaggotKingCombatTracker.LarvaSide.WEST
+                    ? snapshot.getBossSw().getX()
+                    : snapshot.getBossSw().getX() + snapshot.getBossSize() - 1;
+        }
+        return Integer.MIN_VALUE;
     }
 
     private static boolean containsPoint(Set<WorldPoint> set, WorldPoint point)

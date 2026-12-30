@@ -68,10 +68,22 @@ public class MaggotKingMicroAssistController
     @Getter
     private final HelperClientInvoker clientInvoker = new HelperClientInvoker();
 
+    private enum PendingConsumableKind
+    {
+        NONE,
+        MEDAL,
+        CONSUMABLE
+    }
+
     private volatile List<Integer> capturedBaseArmourIds;
     private volatile int lastThrallCastTick = Integer.MIN_VALUE;
+    private volatile int prevThrallCastTick = Integer.MIN_VALUE;
     private volatile int lastSpecOrbTick = Integer.MIN_VALUE;
+    private volatile int prevSpecOrbTick = Integer.MIN_VALUE;
     private volatile int lastMedalUseTick = Integer.MIN_VALUE;
+    private volatile int prevMedalUseTick = Integer.MIN_VALUE;
+    private volatile PendingConsumableKind pendingConsumableKind = PendingConsumableKind.NONE;
+    private volatile int[] prevConsumableState;
     @Getter
     private volatile boolean lastSwitchBlockedTwoHanded = false;
     private volatile MaggotKingCombatTracker.CombatRole inFlightRole;
@@ -84,8 +96,13 @@ public class MaggotKingMicroAssistController
         consumableManager.reset();
         capturedBaseArmourIds = null;
         lastThrallCastTick = Integer.MIN_VALUE;
+        prevThrallCastTick = Integer.MIN_VALUE;
         lastSpecOrbTick = Integer.MIN_VALUE;
+        prevSpecOrbTick = Integer.MIN_VALUE;
         lastMedalUseTick = Integer.MIN_VALUE;
+        prevMedalUseTick = Integer.MIN_VALUE;
+        pendingConsumableKind = PendingConsumableKind.NONE;
+        prevConsumableState = null;
         lastSwitchBlockedTwoHanded = false;
         inFlightRole = null;
     }
@@ -107,6 +124,50 @@ public class MaggotKingMicroAssistController
         dispatcher.cancelAllPending();
         capturedBaseArmourIds = null;
         inFlightRole = null;
+        pendingConsumableKind = PendingConsumableKind.NONE;
+        prevConsumableState = null;
+    }
+
+    /**
+     * Cancels in-flight non-survival micro-assists (gear switches, offensive prayers,
+     * scheduled non-critical consumables, spells, spec orb) during a slam dodge window
+     * while clearing gear-switch debounce so switching resumes cleanly once safe.
+     */
+    public void cancelNonSurvivalPendingForDodge()
+    {
+        boolean gearWasInFlight = dispatcher.isGearSwitchInFlight();
+        boolean consumableWasInFlight = dispatcher.isConsumableInFlight();
+        boolean spellWasInFlight = dispatcher.isSpellInFlight();
+        boolean specWasInFlight = dispatcher.isSpecInFlight();
+        dispatcher.cancelNonUrgentFightPending();
+        inFlightRole = null;
+        if (gearWasInFlight)
+        {
+            gearSwitcher.clearDebounce();
+        }
+        if (consumableWasInFlight)
+        {
+            PendingConsumableKind kind = pendingConsumableKind;
+            int[] prevState = prevConsumableState;
+            if (kind == PendingConsumableKind.MEDAL)
+            {
+                lastMedalUseTick = prevMedalUseTick;
+            }
+            else if (kind == PendingConsumableKind.CONSUMABLE && prevState != null)
+            {
+                consumableManager.restoreState(prevState[0], prevState[1], prevState[2], prevState[3]);
+            }
+        }
+        pendingConsumableKind = PendingConsumableKind.NONE;
+        prevConsumableState = null;
+        if (spellWasInFlight)
+        {
+            lastThrallCastTick = prevThrallCastTick;
+        }
+        if (specWasInFlight)
+        {
+            lastSpecOrbTick = prevSpecOrbTick;
+        }
     }
 
     public void refreshBoundsCache(Client client)
@@ -237,6 +298,7 @@ public class MaggotKingMicroAssistController
             return;
         }
         dispatcher.cancelFightPending();
+        dispatcher.cancelPostKillPending();
         HelperHumanizationProfile profile = resolveProfile(config);
         if (!profile.isEnabled())
         {
@@ -667,6 +729,7 @@ public class MaggotKingMicroAssistController
         {
             return;
         }
+        prevSpecOrbTick = lastSpecOrbTick;
         lastSpecOrbTick = currentTick;
         HelperHumanizationProfile profile = resolveProfile(config);
         int delayMs = HelperMicroAssistDispatcher.sampleOverheadDelayMs(humanizer, profile, 95);
@@ -695,6 +758,19 @@ public class MaggotKingMicroAssistController
             boolean blockingUiOpen,
             BooleanSupplier activeGuard)
     {
+        handleConsumables(client, clientThread, config, inventory, currentTick, blockingUiOpen, false, activeGuard);
+    }
+
+    public void handleConsumables(
+            Client client,
+            ClientThread clientThread,
+            MaggotKingConfig config,
+            List<HelperGearSwitcher.InventoryItemSnapshot> inventory,
+            int currentTick,
+            boolean blockingUiOpen,
+            boolean criticalOnly,
+            BooleanSupplier activeGuard)
+    {
         if (client == null || config == null || inventory == null || inventory.isEmpty())
         {
             return;
@@ -710,9 +786,23 @@ public class MaggotKingMicroAssistController
         int currentPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
         int maxPrayer = client.getRealSkillLevel(Skill.PRAYER);
         boolean critical = currentHp > 0 && currentHp <= HelperConsumableManager.percentToHp(config.comboEatAtHpPercent(), maxHp);
+        if (criticalOnly && !critical)
+        {
+            return;
+        }
+
+        int lastPotionTick = consumableManager.getLastPotionTick();
+        boolean canPotion = lastPotionTick == Integer.MIN_VALUE
+                || (currentTick - lastPotionTick) >= HelperConsumableManager.POTION_COOLDOWN_TICKS;
+        boolean needsPriorityAntiVenom = config.autoDrinkAntiVenom()
+                && canPotion
+                && currentPrayer > 15
+                && client.getVarpValue(MaggotKingIds.VARP_POISON) >= MaggotKingPlugin.ANTIVENOM_PROACTIVE_SIP_CUTOFF
+                && hasAntiVenomPlusInSnapshot(inventory);
 
         // Prefer Dull ancient medal over prayer pots when regen timer is idle and HP is not critical
         if (!critical
+                && !needsPriorityAntiVenom
                 && config.autoUseDullAncientMedal()
                 && config.autoRestorePrayer()
                 && currentPrayer <= config.prayerRestoreThreshold()
@@ -722,7 +812,10 @@ public class MaggotKingMicroAssistController
             HelperGearSwitcher.InventoryItemSnapshot medal = findItemById(inventory, MaggotKingIds.ITEM_DULL_ANCIENT_MEDAL);
             if (medal != null)
             {
+                prevMedalUseTick = lastMedalUseTick;
                 lastMedalUseTick = currentTick;
+                pendingConsumableKind = PendingConsumableKind.MEDAL;
+                prevConsumableState = null;
                 HelperHumanizationProfile profile = resolveProfile(config);
                 int delayMs = HelperMicroAssistDispatcher.sampleConsumableDelayMs(humanizer, profile, false);
                 dispatcher.scheduleInventoryAction(
@@ -765,13 +858,14 @@ public class MaggotKingMicroAssistController
                 .preferredFoodId(config.foodType() != null ? config.foodType().getPrimaryItemId() : ItemID.ANGLERFISH)
                 .useSaradominBrews(config.useSaradominBrews())
                 .preferBrewsFirst(config.preferBrewsFirst())
-                .autoRestorePrayer(config.autoRestorePrayer())
+                .autoRestorePrayer(!criticalOnly && config.autoRestorePrayer())
                 .prayerThreshold(config.prayerRestoreThreshold())
-                .autoBrewRestorePairing(config.autoBrewRestorePairing())
+                .autoBrewRestorePairing(!criticalOnly && config.autoBrewRestorePairing())
                 .brewSipsPerRestore(config.brewSipsPerRestore())
-                .autoDrinkAntiVenom(config.autoDrinkAntiVenom())
-                .maintainAntiVenomImmunity(config.autoDrinkAntiVenom())
-                .antiVenomImmunityVarpCutoff(MaggotKingPlugin.ANTIVENOM_VARP_CUTOFF)
+                .autoDrinkAntiVenom(!criticalOnly && config.autoDrinkAntiVenom())
+                .maintainAntiVenomImmunity(!criticalOnly && config.autoDrinkAntiVenom())
+                .prioritizeAntiVenomImmunityMaintenance(!criticalOnly && config.autoDrinkAntiVenom())
+                .antiVenomImmunityVarpCutoff(MaggotKingPlugin.ANTIVENOM_PROACTIVE_SIP_CUTOFF)
                 .autoDrinkStamina(false)
                 .extraSolidFoodIds(VAMPYRIUM_EXTRA_SOLID_FOOD_IDS)
                 .build();
@@ -799,6 +893,13 @@ public class MaggotKingMicroAssistController
         {
             // Schedule only the highest-priority single action per tick so a second call never cancels the first
             HelperConsumableManager.ConsumableAction action = actions.get(0);
+            prevConsumableState = new int[]{
+                    consumableManager.getLastHardFoodTick(),
+                    consumableManager.getLastKarambwanTick(),
+                    consumableManager.getLastPotionTick(),
+                    consumableManager.getBrewSipsSinceRestore()
+            };
+            pendingConsumableKind = PendingConsumableKind.CONSUMABLE;
             consumableManager.recordExecutedAction(action, currentTick);
             int delayMs = HelperMicroAssistDispatcher.sampleConsumableDelayMs(humanizer, profile, false);
             dispatcher.scheduleInventoryAction(
@@ -848,6 +949,7 @@ public class MaggotKingMicroAssistController
             return;
         }
 
+        prevThrallCastTick = lastThrallCastTick;
         lastThrallCastTick = currentTick;
         HelperHumanizationProfile profile = resolveProfile(config);
         int delayMs = HelperMicroAssistDispatcher.sampleUtilityDelayMs(humanizer, profile);
@@ -1162,5 +1264,28 @@ public class MaggotKingMicroAssistController
             }
         }
         return null;
+    }
+
+    private static boolean hasAntiVenomPlusInSnapshot(List<HelperGearSwitcher.InventoryItemSnapshot> inventory)
+    {
+        if (inventory == null || inventory.isEmpty())
+        {
+            return false;
+        }
+        for (HelperGearSwitcher.InventoryItemSnapshot item : inventory)
+        {
+            if (item == null || item.isNoted())
+            {
+                continue;
+            }
+            for (int avId : HelperConsumableManager.VENOM_IMMUNITY_ONLY_PRIORITY_IDS)
+            {
+                if (item.getItemId() == avId)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

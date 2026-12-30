@@ -87,6 +87,7 @@ public class MaggotKingCombatTracker
     private volatile OverheadDecision lastDistancedOverhead = OverheadDecision.NONE;
     @Getter
     private volatile LarvaSide nextLarvaSide = LarvaSide.WEST;
+    private volatile LarvaSide currentSpawningLarvaSide = null;
 
     @Getter
     private volatile int hpPercent = 100;
@@ -142,6 +143,7 @@ public class MaggotKingCombatTracker
         lastAttackOverhead = OverheadDecision.NONE;
         lastDistancedOverhead = OverheadDecision.NONE;
         nextLarvaSide = LarvaSide.WEST;
+        currentSpawningLarvaSide = null;
         hpPercent = 100;
         screechCount = 0;
         fourLarvaeAlerted = false;
@@ -509,6 +511,7 @@ public class MaggotKingCombatTracker
         meleePunishAvailable = false;
         activeLarvaIndices.clear();
         airborneLarvaIndices.clear();
+        currentSpawningLarvaSide = null;
     }
 
     public void onCorpseInteracted(int currentTick)
@@ -548,6 +551,31 @@ public class MaggotKingCombatTracker
                 overheadDecision = resolveNextDistancedOverhead();
             }
         }
+        if (currentSpawningLarvaSide != null
+                && !isPrayOffActive(currentTick)
+                && lastScreechTick != Integer.MIN_VALUE
+                && currentTick > lastScreechTick + 8
+                && !hasAirborneLarva())
+        {
+            currentSpawningLarvaSide = null;
+        }
+    }
+
+    public LarvaSide getPreferredLarvaSide(int currentTick)
+    {
+        if (phase == BossPhase.MELEE_ONLY || hpPercent <= 20)
+        {
+            return null;
+        }
+        LarvaSide spawningSide = currentSpawningLarvaSide;
+        if (spawningSide != null
+                && (isPrayOffActive(currentTick)
+                || hasAirborneLarva()
+                || (lastScreechTick != Integer.MIN_VALUE && currentTick <= lastScreechTick + 8)))
+        {
+            return spawningSide;
+        }
+        return nextLarvaSide;
     }
 
     private OverheadDecision resolveNextDistancedOverhead()
@@ -635,6 +663,7 @@ public class MaggotKingCombatTracker
 
         if (hpPercent <= 20)
         {
+            currentSpawningLarvaSide = null;
             if (!fourLarvaeAlerted)
             {
                 fourLarvaeAlerted = true;
@@ -644,6 +673,7 @@ public class MaggotKingCombatTracker
 
         if (hpPercent <= 84 && hpPercent > 20)
         {
+            currentSpawningLarvaSide = nextLarvaSide;
             nextLarvaSide = (nextLarvaSide == LarvaSide.WEST) ? LarvaSide.EAST : LarvaSide.WEST;
         }
 

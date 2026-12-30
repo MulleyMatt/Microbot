@@ -242,10 +242,18 @@ public final class HelperGearSwitcher
 
     public void reset()
     {
+        clearDebounce();
+        clearRoleLock();
+    }
+
+    /**
+     * Clears same-style retry debounce without disturbing any active sub-target role lock.
+     */
+    public void clearDebounce()
+    {
         lastTargetStyleKey = null;
         lastAttemptTick = Integer.MIN_VALUE;
         lastAttemptMs = Long.MIN_VALUE;
-        clearRoleLock();
     }
 
     // =========================================================================

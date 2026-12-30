@@ -1,5 +1,6 @@
 package net.runelite.client.plugins.microbot.maggotking;
 
+import net.runelite.api.CollisionDataFlag;
 import net.runelite.api.coords.WorldPoint;
 import org.junit.Test;
 
@@ -560,5 +561,224 @@ public class MaggotKingCombatAndArenaTest
                 southSlam.getOuterSafeTiles().contains(slamEscape));
         assertEquals(100, slamEscape.getX());
         assertEquals(1, Math.max(Math.abs(slamEscape.getX() - 101), Math.abs(slamEscape.getY() - 99)));
+    }
+
+    @Test
+    public void testReachableTilesBfsBlocksDirectionalWallsLedgesAndDiagonalCorners()
+    {
+        // Scene grid: walkable arena floor is x=4..14, y=7..10 (4 rows)
+        // North bone wall at y=10 (BLOCK_MOVEMENT_NORTH), South trees at y=7 (BLOCK_MOVEMENT_SOUTH),
+        // West edge at x=4 (BLOCK_MOVEMENT_WEST), East edge at x=14 (BLOCK_MOVEMENT_EAST).
+        // Tiles outside those walls intentionally have flag == 0 to mimic ledge/tree tiles.
+        int[][] flags = new int[20][20];
+        for (int x = 4; x <= 14; x++)
+        {
+            flags[x][10] |= CollisionDataFlag.BLOCK_MOVEMENT_NORTH;
+            flags[x][7] |= CollisionDataFlag.BLOCK_MOVEMENT_SOUTH;
+        }
+        for (int y = 7; y <= 10; y++)
+        {
+            flags[4][y] |= CollisionDataFlag.BLOCK_MOVEMENT_WEST;
+            flags[14][y] |= CollisionDataFlag.BLOCK_MOVEMENT_EAST;
+        }
+        // Add an interior diagonal corner blocker at (10, 9) -> NE corner blocked
+        flags[10][9] |= CollisionDataFlag.BLOCK_MOVEMENT_NORTH_EAST;
+        // Completely isolate (11, 10) from orthogonal routes too (east of (10,10) blocked, north of (11,9) blocked)
+        flags[10][10] |= CollisionDataFlag.BLOCK_MOVEMENT_EAST;
+        flags[11][9] |= CollisionDataFlag.BLOCK_MOVEMENT_NORTH;
+
+        WorldPoint start = new WorldPoint(12830, 7587, 0); // maps to scene (10, 9)
+        Set<WorldPoint> reachable = MaggotKingArenaSolver.computeReachableTiles(flags, 10, 9, start, 8);
+
+        assertTrue(reachable.contains(start));
+        // Interior 4-row floor tiles within radius 8 are reachable
+        assertTrue(reachable.contains(new WorldPoint(12824, 7585, 0))); // scene (4, 7)
+        assertTrue(reachable.contains(new WorldPoint(12834, 7588, 0))); // scene (14, 10)
+        // Tiles on northern ledge (flag == 0!) and south trees (flag == 0!) must be excluded
+        assertFalse("Ledge north of bone wall must be unreachable", reachable.contains(new WorldPoint(12830, 7589, 0)));
+        assertFalse("Far ledge must be unreachable", reachable.contains(new WorldPoint(12830, 7590, 0)));
+        assertFalse("South forest edge must be unreachable", reachable.contains(new WorldPoint(12830, 7584, 0)));
+        assertFalse("West outside wall must be unreachable", reachable.contains(new WorldPoint(12823, 7587, 0)));
+        assertFalse("East outside wall must be unreachable", reachable.contains(new WorldPoint(12835, 7587, 0)));
+        // Blocked NE diagonal tile (11, 10) might be reached from (12, 10) unless walled off; verify direct corner logic
+        flags[11][10] |= CollisionDataFlag.BLOCK_MOVEMENT_EAST;
+        Set<WorldPoint> tightReachable = MaggotKingArenaSolver.computeReachableTiles(flags, 10, 9, start, 1);
+        assertFalse("Blocked NE diagonal corner must be excluded at radius 1",
+                tightReachable.contains(new WorldPoint(12831, 7588, 0)));
+    }
+
+    @Test
+    public void testBossDistancedYClampsArenaFloorBandAndFixesBackRowDepth()
+    {
+        WorldPoint bossSw = new WorldPoint(12829, 7591, 0);
+        int bossDistancedY = 7591;
+        // Include bogus ledge tiles (7589, 7590) and south forest (7584) in walkable
+        Set<WorldPoint> walkable = new HashSet<>();
+        for (int x = 12824; x <= 12838; x++)
+        {
+            for (int y = 7584; y <= 7590; y++)
+            {
+                walkable.add(new WorldPoint(x, y, 0));
+            }
+        }
+
+        // Front row (7588) while DISTANCED must trigger BILE_BAIT_POSITION to back row (7585..7586),
+        // and must NEVER pick 7589, 7590, or 7584
+        WorldPoint frontPlayer = new WorldPoint(12831, 7588, 0);
+        MaggotKingArenaSolver.ArenaSnapshot frontSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, frontPlayer, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 1, null, bossDistancedY, Collections.emptySet()
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation baitRec = MaggotKingArenaSolver.recommendTile(frontSnap, true);
+        assertNotNull(baitRec);
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.BILE_BAIT_POSITION, baitRec.getReason());
+        assertTrue("Expected back row Y in 7585..7586, got " + baitRec.getTargetTile(),
+                baitRec.getTargetTile().getY() >= 7585 && baitRec.getTargetTile().getY() <= 7586);
+
+        // Emergency carrion dodge at front row must NEVER step north onto ledge (7589..7590) or south to 7584
+        MaggotKingArenaSolver.CarrionHazard bigFront = new MaggotKingArenaSolver.CarrionHazard(frontPlayer, 2, true);
+        MaggotKingArenaSolver.ArenaSnapshot emergencySnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, frontPlayer, false,
+                Collections.singletonList(bigFront), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, MaggotKingCombatTracker.LarvaSide.WEST, bossDistancedY, Collections.emptySet()
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation emergencyRec = MaggotKingArenaSolver.recommendTile(emergencySnap, true);
+        assertNotNull(emergencyRec);
+        assertTrue("Emergency tile Y must stay inside 7585..7588, got " + emergencyRec.getTargetTile(),
+                emergencyRec.getTargetTile().getY() >= 7585 && emergencyRec.getTargetTile().getY() <= 7588);
+
+        // Back row (7585) with no bile/larva pressure must NOT ask player to move south to 7584
+        WorldPoint backPlayer = new WorldPoint(12831, 7585, 0);
+        MaggotKingArenaSolver.ArenaSnapshot backSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, backPlayer, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 1, null, bossDistancedY, Collections.emptySet()
+        );
+        assertNull(MaggotKingArenaSolver.recommendTile(backSnap, true));
+    }
+
+    @Test
+    public void testPreferredLarvaSideHoldsSpawningSideDuringScreechAndResetsAfter()
+    {
+        MaggotKingCombatTracker tracker = new MaggotKingCombatTracker();
+        tracker.onBossSpawned(0);
+        tracker.onBossHealthRatio(75, 100);
+        assertEquals(MaggotKingCombatTracker.LarvaSide.WEST, tracker.getNextLarvaSide());
+        assertEquals(MaggotKingCombatTracker.LarvaSide.WEST, tracker.getPreferredLarvaSide(1));
+
+        // Screech at tick 10 spawns WEST larva and flips HUD nextLarvaSide to EAST immediately,
+        // while getPreferredLarvaSide must HOLD WEST during the screech/spawning window.
+        assertTrue(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 10));
+        assertEquals(MaggotKingCombatTracker.LarvaSide.EAST, tracker.getNextLarvaSide());
+        assertEquals(MaggotKingCombatTracker.LarvaSide.WEST, tracker.getPreferredLarvaSide(10));
+        assertEquals(MaggotKingCombatTracker.LarvaSide.WEST, tracker.getPreferredLarvaSide(15));
+
+        // Active airborne larva extends hold even past tick 18
+        tracker.onLarvaSpawned(99, MaggotKingIds.ANIM_LARVA_FLY);
+        assertEquals(MaggotKingCombatTracker.LarvaSide.WEST, tracker.getPreferredLarvaSide(22));
+
+        // Once larva despawns after tick 18, preferred side advances to EAST
+        tracker.onLarvaDespawned(99);
+        tracker.setScreechSpotAnimPresent(false);
+        tracker.onGameTick(23);
+        assertEquals(MaggotKingCombatTracker.LarvaSide.EAST, tracker.getPreferredLarvaSide(23));
+
+        // At <= 20% HP (MELEE_ONLY), 4-larvae phase spawns both sides -> preferred side is null
+        tracker.onBossHealthRatio(20, 100);
+        assertNull(tracker.getPreferredLarvaSide(25));
+    }
+
+    @Test
+    public void testSafeTileRecommendationsPrioritizeSpawningAndAirborneLarvaSide()
+    {
+        WorldPoint bossSw = new WorldPoint(100, 100, 0); // 5x5 -> x:100..104, centerX=102
+        Set<WorldPoint> walkable = new HashSet<>();
+        for (int x = 94; x <= 112; x++)
+        {
+            for (int y = 96; y <= 99; y++)
+            {
+                walkable.add(new WorldPoint(x, y, 0));
+            }
+        }
+
+        // 1. Center melee slam (102, 99): symmetric distance -> picks WEST when preferredSide=WEST, EAST when EAST
+        MaggotKingArenaSolver.ArenaSnapshot centerWest = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(102, 99, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, MaggotKingCombatTracker.LarvaSide.WEST,
+                102, Collections.emptySet()
+        );
+        assertEquals(new WorldPoint(100, 99, 0), MaggotKingArenaSolver.recommendTile(centerWest, true).getTargetTile());
+
+        MaggotKingArenaSolver.ArenaSnapshot centerEast = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(102, 99, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, MaggotKingCombatTracker.LarvaSide.EAST,
+                102, Collections.emptySet()
+        );
+        assertEquals(new WorldPoint(104, 99, 0), MaggotKingArenaSolver.recommendTile(centerEast, true).getTargetTile());
+
+        // 2. Off-center melee slam (103, 99): safety wins — closer 1-tile East (104, 99) beats 3-tile West (100, 99)
+        MaggotKingArenaSolver.ArenaSnapshot offCenter = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(103, 99, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, MaggotKingCombatTracker.LarvaSide.WEST,
+                102, Collections.emptySet()
+        );
+        assertEquals(new WorldPoint(104, 99, 0), MaggotKingArenaSolver.recommendTile(offCenter, true).getTargetTile());
+
+        // 3. Bile dodge on back row (102, 96) with preferredSide=WEST picks West side even when sweepDir=+1
+        WorldPoint origin = new WorldPoint(102, 96, 0);
+        int westDir = MaggotKingArenaSolver.updateBaitSweepDirection(
+                1, origin, bossSw, walkable, 102, MaggotKingCombatTracker.LarvaSide.WEST);
+        assertEquals(-1, westDir);
+        MaggotKingArenaSolver.ArenaSnapshot bileWest = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, origin, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), origin, westDir, MaggotKingCombatTracker.LarvaSide.WEST,
+                102, Collections.emptySet()
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation bileWestRec = MaggotKingArenaSolver.recommendTile(bileWest, true);
+        assertNotNull(bileWestRec);
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.BILE_DODGE, bileWestRec.getReason());
+        assertTrue("Expected bile dodge to move WEST toward larva, got " + bileWestRec.getTargetTile(),
+                bileWestRec.getTargetTile().getX() < origin.getX());
+
+        // 4. Far airborne larva (> 7 tiles away horizontally) on back row triggers repositioning toward larva
+        WorldPoint farPlayer = new WorldPoint(109, 96, 0);
+        WorldPoint westAirborne = new WorldPoint(97, 100, 0); // dx = 12 > 7
+        MaggotKingArenaSolver.ArenaSnapshot farLarvaSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, farPlayer, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, -1, MaggotKingCombatTracker.LarvaSide.WEST,
+                102, Collections.singleton(westAirborne)
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation larvaRec = MaggotKingArenaSolver.recommendTile(farLarvaSnap, true);
+        assertNotNull(larvaRec);
+        assertTrue("Expected reposition tile closer to airborne larva, got " + larvaRec.getTargetTile(),
+                larvaRec.getTargetTile().getX() < farPlayer.getX());
+
+        // 5. Emergency sticky-bile dodge with active airborne larva steps toward the larva
+        WorldPoint stickyTile = new WorldPoint(102, 96, 0);
+        MaggotKingArenaSolver.ArenaSnapshot emergencyLarva = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, stickyTile, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.singleton(stickyTile),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, MaggotKingCombatTracker.LarvaSide.EAST,
+                102, Collections.singleton(new WorldPoint(96, 100, 0))
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation emRec = MaggotKingArenaSolver.recommendTile(emergencyLarva, true);
+        assertNotNull(emRec);
+        assertTrue("Emergency dodge should prefer live airborne larva side (WEST), got " + emRec.getTargetTile(),
+                emRec.getTargetTile().getX() < stickyTile.getX());
     }
 }

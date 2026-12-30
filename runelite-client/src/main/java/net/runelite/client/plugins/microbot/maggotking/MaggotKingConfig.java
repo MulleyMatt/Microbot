@@ -691,7 +691,7 @@ public interface MaggotKingConfig extends Config
     @ConfigItem(
             name = "Auto-Drink Anti-Venom",
             keyName = "autoDrinkAntiVenom",
-            description = "Automatically cures poison/venom and proactively maintains Anti-venom+ immunity when poisonVarp >= -38 and HP is above combo-eat threshold",
+            description = "Automatically cures poison/venom and proactively maintains Anti-venom+ immunity when poisonVarp >= -41 and HP is above combo-eat threshold",
             position = 10,
             section = consumablesSection
     )

@@ -248,6 +248,9 @@ public class MaggotKingSceneOverlay extends Overlay
         WorldPoint safeTile = rec != null ? rec.getTargetTile() : plugin.getRecommendedSafeTile();
         boolean singleMeleeTarget = rec != null
                 && rec.getReason() == MaggotKingArenaSolver.RecommendationReason.MELEE_SAFE;
+        Set<WorldPoint> walkableTiles = plugin.getWalkableArenaTiles();
+        boolean filterWalkable = walkableTiles != null && !walkableTiles.isEmpty();
+        Set<WorldPoint> landedLarvae = plugin.getLandedLarvaTiles();
 
         Color recColor = COLOR_GREEN;
         String recLabel = "MOVE HERE";
@@ -290,20 +293,43 @@ public class MaggotKingSceneOverlay extends Overlay
         {
             labels.putIfAbsent(safeTile, new TileLabel(recLabel, recColor));
         }
-        // Priority 3: Active melee slam wind-up
-        if (slamZones != null && slamWindingUp)
+        // Priority 3: Active melee slam wind-up (draw label once on player or center tile)
+        if (slamZones != null && slamWindingUp && !slamZones.getSlamDangerTiles().isEmpty())
         {
             String slamText = slamTicks > 0 ? "SLAM " + slamTicks + "t" : "SLAM HIT!";
-            for (WorldPoint wp : slamZones.getSlamDangerTiles())
+            Set<WorldPoint> slamDangerTiles = slamZones.getSlamDangerTiles();
+            WorldPoint slamLabelTile = null;
+            if (local != null && local.getWorldLocation() != null && slamDangerTiles.contains(local.getWorldLocation()))
             {
-                labels.putIfAbsent(wp, new TileLabel(slamText, COLOR_RED));
+                slamLabelTile = local.getWorldLocation();
             }
+            else if (boss != null && boss.getWorldLocation() != null)
+            {
+                WorldPoint center = new WorldPoint(
+                        boss.getWorldLocation().getX() + (MaggotKingIds.BOSS_SIZE / 2),
+                        boss.getWorldLocation().getY() - 2,
+                        boss.getWorldLocation().getPlane());
+                slamLabelTile = slamDangerTiles.contains(center) ? center : slamDangerTiles.iterator().next();
+            }
+            else
+            {
+                slamLabelTile = slamDangerTiles.iterator().next();
+            }
+            labels.putIfAbsent(slamLabelTile, new TileLabel(slamText, COLOR_RED));
         }
         // Priority 4: Outer melee safe columns (de-cluttered when guiding to ONE SAFE TILE)
         if (slamZones != null && !singleMeleeTarget)
         {
             for (WorldPoint wp : slamZones.getMeleeAttackSafeTiles())
             {
+                if (filterWalkable && !walkableTiles.contains(wp))
+                {
+                    continue;
+                }
+                if (landedLarvae != null && landedLarvae.contains(wp))
+                {
+                    continue;
+                }
                 labels.putIfAbsent(wp, new TileLabel("MELEE SAFE", COLOR_GREEN));
             }
         }
@@ -374,6 +400,14 @@ public class MaggotKingSceneOverlay extends Overlay
             Set<WorldPoint> meleeDepth1 = slamZones.getMeleeAttackSafeTiles();
             for (WorldPoint wp : slamZones.getOuterSafeTiles())
             {
+                if (filterWalkable && !walkableTiles.contains(wp))
+                {
+                    continue;
+                }
+                if (landedLarvae != null && landedLarvae.contains(wp))
+                {
+                    continue;
+                }
                 if (singleMeleeTarget)
                 {
                     if (!wp.equals(safeTile))

@@ -170,6 +170,28 @@ public class MaggotKingStepAndSupplyTest
                 .build();
         assertEquals(MaggotKingStep.LOOT_CORPSE, MaggotKingStep.resolveStep(lootCtx));
 
+        // 12b. LOOT_CORPSE during death animation before corpse spawns
+        MaggotKingStep.ProgressionContext dyingCtx = baseContext()
+                .inInstance(true)
+                .bossAlive(false)
+                .corpsePresent(false)
+                .bossDying(true)
+                .build();
+        assertEquals(MaggotKingStep.LOOT_CORPSE, MaggotKingStep.resolveStep(dyingCtx));
+        assertTrue(MaggotKingStep.describeSubAction(MaggotKingStep.LOOT_CORPSE, dyingCtx, 0)
+                .contains("wait for corpse"));
+
+        // 12c. LOOT_CORPSE while waiting for respawn after corpse despawns
+        MaggotKingStep.ProgressionContext respawnWaitCtx = baseContext()
+                .inInstance(true)
+                .bossAlive(false)
+                .corpsePresent(false)
+                .waitingForRespawn(true)
+                .build();
+        assertEquals(MaggotKingStep.LOOT_CORPSE, MaggotKingStep.resolveStep(respawnWaitCtx));
+        assertTrue(MaggotKingStep.describeSubAction(MaggotKingStep.LOOT_CORPSE, respawnWaitCtx, 0)
+                .contains("respawning"));
+
         // 13. RECOVER_GRAVESTONE (recently died in lair)
         MaggotKingStep.ProgressionContext deathCtx = baseContext()
                 .recentlyDiedInLair(true)

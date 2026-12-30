@@ -488,4 +488,205 @@ public class HelperMicroAssistDispatcherTest
         }
         assertTrue("Cancelled equipment action must not execute", entries.isEmpty());
     }
+
+    @Test
+    public void testPrayerToggleSetsExecutedAfterInvokeCleansLeakedTargetMenuAndRetriesOnce() throws Exception
+    {
+        Client client = mockClient(765, 503);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_RANGE.getVarbit())).thenReturn(0);
+        AtomicBoolean executedDuringInvoke = new AtomicBoolean(true);
+        java.util.concurrent.atomic.AtomicReference<AtomicBoolean> executedFlagRef = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicInteger cleanerCalls = new AtomicInteger(0);
+
+        java.lang.reflect.Field pendingField = HelperMicroAssistDispatcher.class.getDeclaredField("pendingOverhead");
+        pendingField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.atomic.AtomicReference<Object> pendingRef =
+                (java.util.concurrent.atomic.AtomicReference<Object>) pendingField.get(dispatcher);
+
+        dispatcher.setQuickMenuInvokerForTest((entry, rect) ->
+        {
+            if (entries.isEmpty())
+            {
+                try
+                {
+                    Object pending = pendingRef.get();
+                    java.lang.reflect.Field execField = pending.getClass().getDeclaredField("executed");
+                    execField.setAccessible(true);
+                    AtomicBoolean flag = (AtomicBoolean) execField.get(pending);
+                    executedFlagRef.set(flag);
+                    executedDuringInvoke.set(flag.get());
+                }
+                catch (ReflectiveOperationException e)
+                {
+                    throw new RuntimeException(e);
+                }
+            }
+            entries.add(entry);
+        });
+        // First invocation leaks targetMenu (returns true), second succeeds cleanly (returns false)
+        dispatcher.setLeakedTargetMenuCleanerForTest(entry -> cleanerCalls.incrementAndGet() == 1);
+
+        dispatcher.schedulePrayerToggle(
+                client, null, humanizer, HelperHumanizationProfile.OFF,
+                true, Rs2PrayerEnum.PROTECT_RANGE, true, false, 0, () -> true);
+
+        assertFalse("executedFlag must still be false while quickMenuInvoker is running",
+                executedDuringInvoke.get());
+        assertNotNull(executedFlagRef.get());
+        assertTrue("executedFlag must be true after executePrayerToggle completes",
+                executedFlagRef.get().get());
+        assertEquals("Leaked targetMenu must trigger exactly one retry", 2, entries.size());
+        assertEquals(2, cleanerCalls.get());
+    }
+
+    @Test
+    public void testHiddenPrayerAndSpellDispatchInSafeCornerMarginNotAtBossCursor()
+    {
+        Client client = mockClient(765, 503);
+        when(client.getViewportXOffset()).thenReturn(0);
+        when(client.getViewportYOffset()).thenReturn(0);
+        when(client.getViewportWidth()).thenReturn(765);
+        when(client.getViewportHeight()).thenReturn(503);
+        when(client.getTopLevelInterfaceId()).thenReturn(InterfaceID.TOPLEVEL_OSRS_STRETCH);
+        when(client.getVarbitValue(Rs2PrayerEnum.PIETY.getVarbit())).thenReturn(0);
+
+        Widget sideMenu = mock(Widget.class);
+        when(sideMenu.isHidden()).thenReturn(false);
+        when(sideMenu.getBounds()).thenReturn(new Rectangle(548, 200, 217, 303));
+        when(client.getWidget(InterfaceID.ToplevelOsrsStretch.SIDE_MENU)).thenReturn(sideMenu);
+
+        Widget piety = mock(Widget.class);
+        when(piety.isHidden()).thenReturn(true);
+        when(client.getWidget(Rs2PrayerEnum.PIETY.getIndex())).thenReturn(piety);
+
+        Widget spell = mock(Widget.class);
+        when(spell.isHidden()).thenReturn(true);
+        when(client.getWidget(InterfaceID.MagicSpellbook.RESURRECT_GREATER_GHOST)).thenReturn(spell);
+
+        // Cursor hovers directly over the boss in center of clearScene
+        dispatcher.setCursorPosSupplierForTest(() -> new Point(350, 220));
+
+        dispatcher.schedulePrayerToggle(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                false, Rs2PrayerEnum.PIETY, true, false, 0, () -> true);
+        dispatcher.scheduleSpellCast(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                InterfaceID.MagicSpellbook.RESURRECT_GREATER_GHOST, "Resurrect Greater Ghost", 0, () -> true);
+
+        assertEquals(2, rects.size());
+        for (Rectangle rect : rects)
+        {
+            assertTrue("Expected top-left corner margin X < 80, got " + rect.x, rect.x < 80);
+            assertTrue("Expected top-left corner margin Y < 70, got " + rect.y, rect.y < 70);
+            assertTrue("Must not click inside side panel", rect.x < 548);
+            assertNotEquals("Must not reuse boss cursor position", new Point(350, 220), new Point(rect.x, rect.y));
+        }
+    }
+
+    @Test
+    public void testCancelNonUrgentFightPendingPreservesOverheadAndPostKill() throws Exception
+    {
+        Client client = mockClient(765, 503);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MELEE.getVarbit())).thenReturn(0);
+        when(client.getVarbitValue(Rs2PrayerEnum.PIETY.getVarbit())).thenReturn(0);
+        when(client.getVarbitValue(Rs2PrayerEnum.RIGOUR.getVarbit())).thenReturn(1);
+        dispatcher.setSynchronousTestModeForTest(false);
+
+        dispatcher.schedulePrayerToggle(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                true, Rs2PrayerEnum.PROTECT_MELEE, true, false, 5_000, () -> true);
+        dispatcher.schedulePostKillPrayerDisable(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                Rs2PrayerEnum.RIGOUR, 5_000, () -> true);
+        dispatcher.schedulePrayerToggle(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                false, Rs2PrayerEnum.PIETY, true, false, 5_000, () -> true);
+        dispatcher.scheduleGearSwitch(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED, true,
+                Collections.singletonList(new HelperGearSwitcher.EquipAction(0, ItemID.ZOMBIE_AXE, "Zombie axe", "Wield", 2)),
+                () -> true);
+        dispatcher.scheduleInventoryAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                1, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", "Drink", 2, 5_000, () -> true);
+        dispatcher.scheduleSpellCast(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                InterfaceID.MagicSpellbook.RESURRECT_GREATER_GHOST, "Resurrect Greater Ghost", 5_000, () -> true);
+        dispatcher.scheduleSpecOrbClick(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED, 5_000, () -> true, () -> true);
+
+        dispatcher.cancelNonUrgentFightPending();
+
+        assertTrue("Urgent overhead must remain pending",
+                dispatcher.isPendingOverheadFor(Rs2PrayerEnum.PROTECT_MELEE, true));
+        assertFalse("Gear switch must be cancelled", dispatcher.isGearSwitchInFlight());
+        for (String fieldName : Arrays.asList("offensiveFutures", "gearFutures", "consumableFutures", "spellFutures", "specFutures"))
+        {
+            java.lang.reflect.Field f = HelperMicroAssistDispatcher.class.getDeclaredField(fieldName);
+            f.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            List<java.util.concurrent.ScheduledFuture<?>> list = (List<java.util.concurrent.ScheduledFuture<?>>) f.get(dispatcher);
+            assertTrue(fieldName + " should be cleared after cancelNonUrgentFightPending", list.isEmpty());
+        }
+        java.lang.reflect.Field postKillField = HelperMicroAssistDispatcher.class.getDeclaredField("postKillFutures");
+        postKillField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<java.util.concurrent.ScheduledFuture<?>> postKillList = (List<java.util.concurrent.ScheduledFuture<?>>) postKillField.get(dispatcher);
+        assertEquals("Post-kill disable must remain scheduled", 1, postKillList.size());
+        assertFalse(postKillList.get(0).isDone());
+    }
+
+    @Test
+    public void testLeakedTargetMenuCleanerRunsForNonPrayerLanes()
+    {
+        Client client = mockClient(765, 503);
+        ItemContainer worn = mock(ItemContainer.class);
+        Item[] wornItems = new Item[14];
+        Arrays.fill(wornItems, new Item(-1, 0));
+        wornItems[EquipmentInventorySlot.CAPE.getSlotIdx()] = new Item(ItemID.TZHAAR_CAPE_FIRE, 1);
+        when(worn.getItems()).thenReturn(wornItems);
+        when(client.getItemContainer(InventoryID.WORN)).thenReturn(worn);
+
+        ItemComposition capeComp = mock(ItemComposition.class);
+        when(capeComp.getName()).thenReturn("Fire cape");
+        when(client.getItemDefinition(ItemID.TZHAAR_CAPE_FIRE)).thenReturn(capeComp);
+
+        ItemComposition sharkComp = mock(ItemComposition.class);
+        when(sharkComp.getInventoryActions()).thenReturn(new String[]{"Eat"});
+        when(client.getItemDefinition(ItemID.SHARK)).thenReturn(sharkComp);
+
+        Widget orbsSpec = mock(Widget.class);
+        when(orbsSpec.isHidden()).thenReturn(false);
+        when(orbsSpec.getActions()).thenReturn(new String[]{"Use"});
+        when(client.getWidget(InterfaceID.Orbs.SPECBUTTON)).thenReturn(orbsSpec);
+
+        AtomicInteger cleanerCalls = new AtomicInteger(0);
+        dispatcher.setLeakedTargetMenuCleanerForTest(entry ->
+        {
+            cleanerCalls.incrementAndGet();
+            return false;
+        });
+
+        dispatcher.scheduleGearSwitch(
+                client, null, humanizer, HelperHumanizationProfile.OFF, false,
+                Collections.singletonList(new HelperGearSwitcher.EquipAction(0, ItemID.ZOMBIE_AXE, "Zombie axe", "Wield", 2)),
+                () -> true);
+        dispatcher.scheduleInventoryAction(
+                client, null, humanizer, HelperHumanizationProfile.OFF,
+                1, ItemID.SHARK, "Shark", "Eat", 2, 0, () -> true);
+        dispatcher.scheduleSpellCast(
+                client, null, humanizer, HelperHumanizationProfile.OFF,
+                InterfaceID.MagicSpellbook.RESURRECT_GREATER_GHOST, "Resurrect Greater Ghost", 0, () -> true);
+        dispatcher.scheduleEquipmentSlotAction(
+                client, null, humanizer, HelperHumanizationProfile.OFF,
+                EquipmentInventorySlot.CAPE, InterfaceID.Wornitems.SLOT1, "Remove", 0, () -> true);
+        dispatcher.scheduleSpecOrbClick(
+                client, null, humanizer, HelperHumanizationProfile.OFF, 0, () -> true, () -> true);
+        dispatcher.invokeImmediateScatteredInventoryAction(
+                client, humanizer, HelperHumanizationProfile.OFF,
+                1, ItemID.SHARK, "Eat", "<col=ff9040>Shark</col>", 2);
+
+        assertEquals("All 6 non-prayer lanes must route through invokeQuickAndCleanLeakedMenu", 6, cleanerCalls.get());
+        assertEquals(6, entries.size());
+    }
 }

@@ -274,4 +274,95 @@ public class HelperConsumableManagerTest
         );
         assertTrue(defaultOff.isEmpty());
     }
+
+    @Test
+    public void testPriorityAntiVenomMaintenancePreemptsBrewRestoreAndNormalPrayerButNotCriticalHpOrEmergencyPrayer()
+    {
+        List<HelperGearSwitcher.InventoryItemSnapshot> inv = Arrays.asList(
+                item(0, ItemID.ANGLERFISH, "Anglerfish", "Eat"),
+                item(1, ItemID._4DOSEPOTIONOFSARADOMIN, "Saradomin brew(4)", "Drink"),
+                item(2, ItemID.TBWT_COOKED_KARAMBWAN, "Cooked karambwan", "Eat"),
+                item(3, ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)", "Drink"),
+                item(4, ItemID.ANTIVENOM_3, "Anti-venom+(3)", "Drink")
+        );
+
+        // 1a. Preempts normal-HP brew when preferBrewsFirst=true (solid food may still pair in same OSRS tick)
+        List<HelperConsumableManager.ConsumableAction> vsBrew = HelperConsumableManager.planTickActions(
+                baseInput(inv, 10)
+                        .currentHp(55)
+                        .currentPrayer(50)
+                        .preferBrewsFirst(true)
+                        .poisonVarp(-41)
+                        .maintainAntiVenomImmunity(true)
+                        .prioritizeAntiVenomImmunityMaintenance(true)
+                        .antiVenomImmunityVarpCutoff(-41)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertEquals(HelperConsumableManager.ActionType.ANTI_VENOM, vsBrew.get(0).getType());
+        assertTrue("Must not queue Saradomin brew on same tick as priority Anti-venom+",
+                vsBrew.stream().noneMatch(a -> a.getType() == HelperConsumableManager.ActionType.SARADOMIN_BREW));
+
+        // 1b. Preempts brew-restore pairing (brewSipsSinceRestore=2)
+        List<HelperConsumableManager.ConsumableAction> vsRestore = HelperConsumableManager.planTickActions(
+                baseInput(inv, 10)
+                        .currentHp(80)
+                        .currentPrayer(50)
+                        .poisonVarp(-41)
+                        .maintainAntiVenomImmunity(true)
+                        .prioritizeAntiVenomImmunityMaintenance(true)
+                        .antiVenomImmunityVarpCutoff(-41)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 2
+        );
+        assertEquals(1, vsRestore.size());
+        assertEquals(HelperConsumableManager.ActionType.ANTI_VENOM, vsRestore.get(0).getType());
+
+        // 1c. Preempts normal prayer restore when prayer (20) > emergency floor (15)
+        List<HelperConsumableManager.ConsumableAction> vsNormalPrayer = HelperConsumableManager.planTickActions(
+                baseInput(inv, 10)
+                        .currentHp(80)
+                        .currentPrayer(20)
+                        .poisonVarp(-41)
+                        .maintainAntiVenomImmunity(true)
+                        .prioritizeAntiVenomImmunityMaintenance(true)
+                        .antiVenomImmunityVarpCutoff(-41)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertEquals(1, vsNormalPrayer.size());
+        assertEquals(HelperConsumableManager.ActionType.ANTI_VENOM, vsNormalPrayer.get(0).getType());
+
+        // 2. Does NOT preempt critical HP combo-eat (hp=30 <= 35)
+        List<HelperConsumableManager.ConsumableAction> vsCritical = HelperConsumableManager.planTickActions(
+                baseInput(inv, 10)
+                        .currentHp(30)
+                        .currentPrayer(50)
+                        .poisonVarp(-41)
+                        .maintainAntiVenomImmunity(true)
+                        .prioritizeAntiVenomImmunityMaintenance(true)
+                        .antiVenomImmunityVarpCutoff(-41)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertEquals(3, vsCritical.size());
+        assertEquals(HelperConsumableManager.ActionType.HARD_FOOD, vsCritical.get(0).getType());
+        assertEquals(HelperConsumableManager.ActionType.SARADOMIN_BREW, vsCritical.get(1).getType());
+        assertEquals(HelperConsumableManager.ActionType.KARAMBWAN, vsCritical.get(2).getType());
+
+        // 3. Does NOT preempt emergency prayer restore (prayer=10 <= 15)
+        List<HelperConsumableManager.ConsumableAction> vsEmergencyPrayer = HelperConsumableManager.planTickActions(
+                baseInput(inv, 10)
+                        .currentHp(80)
+                        .currentPrayer(10)
+                        .poisonVarp(-41)
+                        .maintainAntiVenomImmunity(true)
+                        .prioritizeAntiVenomImmunityMaintenance(true)
+                        .antiVenomImmunityVarpCutoff(-41)
+                        .build(),
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, 0
+        );
+        assertEquals(1, vsEmergencyPrayer.size());
+        assertEquals(HelperConsumableManager.ActionType.PRAYER_RESTORE, vsEmergencyPrayer.get(0).getType());
+    }
 }
