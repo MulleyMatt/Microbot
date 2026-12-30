@@ -127,6 +127,8 @@ public class MaggotKingCombatTracker
     private volatile int lastAttackTick = Integer.MIN_VALUE;
     @Getter
     private volatile int bossDistancedY = Integer.MIN_VALUE;
+    @Getter
+    private volatile int meleePhaseSlamCount = 0;
     private volatile int lastAnimId = -1;
     private volatile int lastAnimTick = Integer.MIN_VALUE;
     @Getter
@@ -162,6 +164,7 @@ public class MaggotKingCombatTracker
         corpseRespawnTick = Integer.MIN_VALUE;
         lastAttackTick = Integer.MIN_VALUE;
         bossDistancedY = Integer.MIN_VALUE;
+        meleePhaseSlamCount = 0;
         lastAnimId = -1;
         lastAnimTick = Integer.MIN_VALUE;
         estimatedAttackIntervalTicks = 0;
@@ -195,7 +198,7 @@ public class MaggotKingCombatTracker
         if (pct <= 20)
         {
             phase = BossPhase.MELEE_ONLY;
-            stance = BossStance.MELEE_WALKED_UP;
+            enterMeleeStance();
         }
         else if (pct <= 65)
         {
@@ -242,6 +245,7 @@ public class MaggotKingCombatTracker
         {
             clearScreechPrayOff();
             stance = BossStance.DISTANCED;
+            meleePhaseSlamCount = 0;
             recordAttackTiming(currentTick);
             overheadDecision = OverheadDecision.PROTECT_MISSILES;
             lastAttackOverhead = OverheadDecision.PROTECT_MISSILES;
@@ -254,6 +258,7 @@ public class MaggotKingCombatTracker
         {
             clearScreechPrayOff();
             stance = BossStance.DISTANCED;
+            meleePhaseSlamCount = 0;
             recordAttackTiming(currentTick);
             overheadDecision = OverheadDecision.PROTECT_MAGIC;
             lastAttackOverhead = OverheadDecision.PROTECT_MAGIC;
@@ -265,7 +270,8 @@ public class MaggotKingCombatTracker
         if (animId == MaggotKingIds.ANIM_MELEE_ATTACK)
         {
             clearScreechPrayOff();
-            stance = BossStance.MELEE_WALKED_UP;
+            enterMeleeStance();
+            meleePhaseSlamCount++;
             recordAttackTiming(currentTick);
             overheadDecision = OverheadDecision.PROTECT_MELEE;
             lastAttackOverhead = OverheadDecision.PROTECT_MELEE;
@@ -277,7 +283,7 @@ public class MaggotKingCombatTracker
 
         if (animId == MaggotKingIds.ANIM_WALK_FORWARD_MELEE)
         {
-            stance = BossStance.MELEE_WALKED_UP;
+            enterMeleeStance();
             if (!isPrayOffActive(currentTick))
             {
                 overheadDecision = OverheadDecision.PROTECT_MELEE;
@@ -292,6 +298,7 @@ public class MaggotKingCombatTracker
                 return false;
             }
             stance = BossStance.DISTANCED;
+            meleePhaseSlamCount = 0;
             meleeSlamActiveUntilTick = Integer.MIN_VALUE;
             meleePunishWindowStartTick = Integer.MIN_VALUE;
             meleePunishWindowUntilTick = Integer.MIN_VALUE;
@@ -352,12 +359,49 @@ public class MaggotKingCombatTracker
         }
         if (MaggotKingIds.MELEE_SOUND_IDS.contains(soundId) && !isPrayOffActive(currentTick))
         {
-            stance = BossStance.MELEE_WALKED_UP;
+            enterMeleeStance();
             overheadDecision = OverheadDecision.PROTECT_MELEE;
             lastAttackOverhead = OverheadDecision.PROTECT_MELEE;
             return false;
         }
         return false;
+    }
+
+    /**
+     * Fallback trigger for consecutive 4-tick melee slams when {@code boss.anim} stays {@code 13925}
+     * and RuneLite suppresses {@code AnimationChanged}. Uses the guaranteed T+0 3x bile droplet spawn.
+     *
+     * @return true if a new melee slam wind-up was started on this event
+     */
+    public boolean onMeleeSlamDropletSpawn(int currentTick)
+    {
+        if (!isInMeleeStance() || bossDying || phase == BossPhase.CORPSE)
+        {
+            return false;
+        }
+        if (isPrayOffActive(currentTick) || isMeleeSlamWindingUp(currentTick))
+        {
+            return false;
+        }
+        if (lastAttackTick != Integer.MIN_VALUE && (currentTick - lastAttackTick) < 3)
+        {
+            return false;
+        }
+        if (lastBileSpitTick != Integer.MIN_VALUE && (currentTick - lastBileSpitTick) < 3)
+        {
+            return false;
+        }
+        onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, currentTick);
+        return true;
+    }
+
+    private void enterMeleeStance()
+    {
+        if (stance != BossStance.MELEE_WALKED_UP)
+        {
+            stance = BossStance.MELEE_WALKED_UP;
+            meleePhaseSlamCount = 0;
+        }
     }
 
     public boolean isInMeleeStance()
@@ -386,7 +430,7 @@ public class MaggotKingCombatTracker
         int southDelta = bossDistancedY - bossWorldY;
         if (southDelta >= 2)
         {
-            stance = BossStance.MELEE_WALKED_UP;
+            enterMeleeStance();
             if (!isPrayOffActive(currentTick))
             {
                 overheadDecision = OverheadDecision.PROTECT_MELEE;
@@ -395,6 +439,7 @@ public class MaggotKingCombatTracker
         else if (southDelta == 0 && phase != BossPhase.MELEE_ONLY && stance == BossStance.MELEE_WALKED_UP)
         {
             stance = BossStance.DISTANCED;
+            meleePhaseSlamCount = 0;
             meleeSlamActiveUntilTick = Integer.MIN_VALUE;
             meleePunishWindowStartTick = Integer.MIN_VALUE;
             meleePunishWindowUntilTick = Integer.MIN_VALUE;
@@ -439,7 +484,7 @@ public class MaggotKingCombatTracker
         this.headClickboxPresent = present;
         if (present && !bossDying && phase != BossPhase.CORPSE)
         {
-            stance = BossStance.MELEE_WALKED_UP;
+            enterMeleeStance();
             meleePunishAvailable = true;
             if (!isPrayOffActive(currentTick))
             {
@@ -507,6 +552,7 @@ public class MaggotKingCombatTracker
         meleePunishWindowUntilTick = Integer.MIN_VALUE;
         lastBileSpitTick = Integer.MIN_VALUE;
         bossDistancedY = Integer.MIN_VALUE;
+        meleePhaseSlamCount = 0;
         headClickboxPresent = false;
         meleePunishAvailable = false;
         activeLarvaIndices.clear();

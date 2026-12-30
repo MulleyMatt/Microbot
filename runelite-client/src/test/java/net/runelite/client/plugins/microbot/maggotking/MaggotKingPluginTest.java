@@ -2080,6 +2080,175 @@ public class MaggotKingPluginTest
                 MaggotKingIds.ITEM_DULL_ANCIENT_MEDAL, dispatched.get(0).getItemId());
     }
 
+    @Test
+    public void testConsecutiveFourTickSlamDetectedViaRc60DropletsAlignsCountdownAndDodgeWindow() throws Exception
+    {
+        MaggotKingPlugin plugin = new MaggotKingPlugin();
+        MaggotKingMicroAssistController controller = plugin.getMicroAssistController();
+        controllerToShutdown = controller;
+        controller.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        List<Long> sleeps = new ArrayList<>();
+        setupDispatcherSeams(controller, dispatched, sleeps);
+
+        Client client = mockAliveClient(70, 99, 70, 99);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MELEE.getVarbit())).thenReturn(1);
+        when(client.getVarpValue(MaggotKingIds.VARP_POISON)).thenReturn(-50);
+        when(client.getWorldView(anyInt())).thenReturn(mock(WorldView.class));
+        Player local = client.getLocalPlayer();
+        WorldPoint bossSw = new WorldPoint(11101, 6821, 0);
+        WorldPoint centerPlayer = new WorldPoint(11102, 6820, 0);
+        when(local.getWorldLocation()).thenReturn(centerPlayer);
+
+        MaggotKingConfig config = new MaggotKingConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.BALANCED;
+            }
+
+            @Override
+            public boolean autoCastThralls()
+            {
+                return false;
+            }
+        };
+
+        setField(plugin, "client", client);
+        setField(plugin, "clientThread", mock(ClientThread.class));
+        setField(plugin, "config", config);
+        setField(plugin, "loggedIn", true);
+        setField(plugin, "supplyCalculator", mock(MaggotKingSupplyCalculator.class));
+        setField(plugin, "bankInterface", mock(MaggotKingBankInterface.class));
+        setField(plugin, "geInterface", mock(MaggotKingGrandExchangeInterface.class));
+
+        List<HelperGearSwitcher.InventoryItemSnapshot> inv = Collections.singletonList(
+                new HelperGearSwitcher.InventoryItemSnapshot(0, ItemID.ZOMBIE_AXE, "Zombie axe", false, new String[]{"Wield"}, new String[]{"Wield"})
+        );
+        setField(plugin, "cachedInventory", inv);
+        setField(plugin, "cachedWorn", Collections.emptyList());
+
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(MaggotKingIds.NPC_MAGGOT_KING);
+        when(boss.getHealthRatio()).thenReturn(50);
+        when(boss.getHealthScale()).thenReturn(100);
+        when(boss.getWorldLocation()).thenReturn(new WorldPoint(11101, 6823, 0));
+        when(boss.getAnimation()).thenReturn(MaggotKingIds.ANIM_MELEE_ATTACK);
+        plugin.onNpcSpawned(new NpcSpawned(boss));
+        when(boss.getWorldLocation()).thenReturn(bossSw);
+
+        try (MockedStatic<WorldPoint> worldPointMock = Mockito.mockStatic(WorldPoint.class);
+             MockedStatic<Rs2Prayer> rs2Prayer = Mockito.mockStatic(Rs2Prayer.class))
+        {
+            rs2Prayer.when(Rs2Prayer::getBestMeleePrayer).thenReturn(Rs2PrayerEnum.PIETY);
+            rs2Prayer.when(Rs2Prayer::getBestRangePrayer).thenReturn(Rs2PrayerEnum.RIGOUR);
+            rs2Prayer.when(Rs2Prayer::getBestMagePrayer).thenReturn(Rs2PrayerEnum.AUGURY);
+
+            when(client.getGameCycle()).thenReturn(300);
+            plugin.onGameTick(new GameTick()); // tick 1
+            assertTrue(plugin.getCombatTracker().isInMeleeStance());
+            assertEquals(0, plugin.getCombatTracker().getMeleePhaseSlamCount());
+            assertFalse("playerInSlamDanger must stay false during pre-first-slam MELEE START setup",
+                    plugin.isPlayerInSlamDanger());
+
+            // Slam 1 at tick 2 via normal AnimationChanged
+            when(client.getGameCycle()).thenReturn(330);
+            AnimationChanged slam1 = new AnimationChanged();
+            slam1.setActor(boss);
+            plugin.onAnimationChanged(slam1);
+            plugin.onGameTick(new GameTick()); // tick 2 (T+0)
+            assertEquals(2, plugin.getTotalTicks());
+            assertEquals(1, plugin.getCombatTracker().getMeleePhaseSlamCount());
+            assertTrue("playerInSlamDanger must be true when slam 1 winds up",
+                    plugin.isPlayerInSlamDanger());
+
+            // Advance ticks 3, 4, 5
+            for (int cycle : new int[]{360, 390, 420})
+            {
+                when(client.getGameCycle()).thenReturn(cycle);
+                plugin.onGameTick(new GameTick());
+            }
+            assertEquals(5, plugin.getTotalTicks());
+            assertFalse(plugin.getCombatTracker().isMeleeSlamWindingUp(5));
+
+            LocalPoint targetLp = new LocalPoint(6400, 6400);
+            WorldPoint validFootprint = new WorldPoint(11103, 6820, 0);
+            WorldPoint outsideFootprint = new WorldPoint(11101, 6820, 0);
+
+            Projectile outsideProj = mockProjectile(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE, null, targetLp, 60);
+            Projectile distRc90Proj = mockProjectile(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE, null, targetLp, 90);
+            Projectile midFlightRc59 = mockProjectile(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE, null, targetLp, 59);
+            Projectile slam2a = mockProjectile(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE, null, targetLp, 60);
+            Projectile slam2b = mockProjectile(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE, null, targetLp, 60);
+            Projectile slam2c = mockProjectile(MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE, null, targetLp, 60);
+
+            // Next server tick batch BEFORE onGameTick (cycle 450 -> eventTick == 6)
+            when(client.getGameCycle()).thenReturn(450);
+
+            // Outside footprint and distanced rc=90 must NOT trigger slam wind-up
+            worldPointMock.when(() -> WorldPoint.fromLocal(client, targetLp)).thenReturn(outsideFootprint);
+            plugin.onProjectileMoved(projectileMovedEvent(outsideProj, targetLp));
+            assertFalse("Outside-footprint rc=60 droplet must not trigger slam",
+                    plugin.getCombatTracker().isMeleeSlamWindingUp(6));
+
+            worldPointMock.when(() -> WorldPoint.fromLocal(client, targetLp)).thenReturn(validFootprint);
+            plugin.onProjectileMoved(projectileMovedEvent(distRc90Proj, targetLp));
+            assertFalse("Distanced rc=90 droplet must not trigger slam",
+                    plugin.getCombatTracker().isMeleeSlamWindingUp(6));
+
+            // 3x consecutive 4t slam droplets (no AnimationChanged!) trigger slam 2 at T+0 (tick 6)
+            dispatched.clear();
+            plugin.onProjectileMoved(projectileMovedEvent(slam2a, targetLp));
+            plugin.onProjectileMoved(projectileMovedEvent(slam2b, targetLp));
+            plugin.onProjectileMoved(projectileMovedEvent(slam2c, targetLp));
+            plugin.onGameTick(new GameTick()); // tick 6 (T+0)
+
+            assertEquals(6, plugin.getTotalTicks());
+            assertEquals(2, plugin.getCombatTracker().getMeleePhaseSlamCount());
+            assertTrue(plugin.getCombatTracker().isMeleeSlamWindingUp(6));
+            assertEquals("T+0 must show 1t remaining (DODGE NOW (1t)!)",
+                    1, plugin.getCombatTracker().getMeleeSlamTicksRemaining(6));
+            assertTrue(plugin.isPlayerInSlamDanger());
+            assertTrue(plugin.isInSlamDodgeWindow());
+            assertTrue("Non-survival gear swap must be deferred during droplet-detected slam dodge window",
+                    dispatched.stream().noneMatch(e -> e.getItemId() == ItemID.ZOMBIE_AXE));
+
+            // T+1 (tick 7): 0t remaining; re-emitted rc=59 does not re-trigger or reset
+            when(client.getGameCycle()).thenReturn(480);
+            plugin.onProjectileMoved(projectileMovedEvent(midFlightRc59, targetLp));
+            plugin.onGameTick(new GameTick());
+            assertEquals(2, plugin.getCombatTracker().getMeleePhaseSlamCount());
+            assertTrue(plugin.getCombatTracker().isMeleeSlamWindingUp(7));
+            assertEquals(0, plugin.getCombatTracker().getMeleeSlamTicksRemaining(7));
+            assertFalse(plugin.getCombatTracker().isMeleePunishWindowActive(7));
+
+            // T+2 (tick 8): wind-up cleared, punish window active
+            when(client.getGameCycle()).thenReturn(510);
+            plugin.onGameTick(new GameTick());
+            assertFalse(plugin.getCombatTracker().isMeleeSlamWindingUp(8));
+            assertTrue(plugin.getCombatTracker().isMeleePunishWindowActive(8));
+        }
+    }
+
+    private static Projectile mockProjectile(int id, Player targetActor, LocalPoint targetLp, int remainingCycles)
+    {
+        Projectile proj = mock(Projectile.class);
+        when(proj.getId()).thenReturn(id);
+        when(proj.getTargetActor()).thenReturn(targetActor);
+        when(proj.getTarget()).thenReturn(targetLp);
+        when(proj.getRemainingCycles()).thenReturn(remainingCycles);
+        return proj;
+    }
+
+    private static ProjectileMoved projectileMovedEvent(Projectile proj, LocalPoint pos)
+    {
+        ProjectileMoved moved = new ProjectileMoved();
+        moved.setProjectile(proj);
+        moved.setPosition(pos);
+        return moved;
+    }
+
     private static int hudCountLines(MaggotKingHudOverlay hud, String left, String right)
     {
         try

@@ -781,4 +781,250 @@ public class MaggotKingCombatAndArenaTest
         assertTrue("Emergency dodge should prefer live airborne larva side (WEST), got " + emRec.getTargetTile(),
                 emRec.getTargetTile().getX() < stickyTile.getX());
     }
+
+    @Test
+    public void testConsecutiveFourTickMeleeSlamDropletFallbackAndPhaseSlamCounter()
+    {
+        MaggotKingCombatTracker tracker = new MaggotKingCombatTracker();
+        tracker.onBossSpawned(0);
+        tracker.onBossHealthRatio(50, 100);
+
+        // Ignored while DISTANCED
+        assertFalse(tracker.onMeleeSlamDropletSpawn(5));
+        assertEquals(0, tracker.getMeleePhaseSlamCount());
+        assertFalse(tracker.isMeleeSlamWindingUp(5));
+
+        // Walk forward into melee stance resets counter to 0
+        tracker.onBossAnimation(MaggotKingIds.ANIM_WALK_FORWARD_MELEE, 8);
+        assertTrue(tracker.isInMeleeStance());
+        assertEquals(0, tracker.getMeleePhaseSlamCount());
+
+        // Slam 1 via AnimationChanged at tick 10
+        tracker.onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, 10);
+        assertEquals(1, tracker.getMeleePhaseSlamCount());
+        assertTrue(tracker.isMeleeSlamWindingUp(10));
+        assertEquals(1, tracker.getMeleeSlamTicksRemaining(10));
+
+        // Same-tick and <3-tick droplet spawns are ignored
+        assertFalse(tracker.onMeleeSlamDropletSpawn(10));
+        assertFalse(tracker.onMeleeSlamDropletSpawn(11));
+        assertFalse(tracker.onMeleeSlamDropletSpawn(12));
+        assertEquals(1, tracker.getMeleePhaseSlamCount());
+
+        // 4-tick consecutive slam at tick 14 without AnimationChanged triggers via droplet fallback
+        assertTrue(tracker.onMeleeSlamDropletSpawn(14));
+        assertEquals(2, tracker.getMeleePhaseSlamCount());
+        assertTrue(tracker.isMeleeSlamWindingUp(14));
+        assertEquals(1, tracker.getMeleeSlamTicksRemaining(14));
+        assertTrue(tracker.isMeleeSlamWindingUp(15));
+        assertEquals(0, tracker.getMeleeSlamTicksRemaining(15));
+        assertTrue(tracker.isMeleePunishWindowActive(16));
+
+        // Same-tick onBossAnimation deduplicates cleanly (no double-count)
+        assertFalse(tracker.onBossAnimation(MaggotKingIds.ANIM_MELEE_ATTACK, 14));
+        assertEquals(2, tracker.getMeleePhaseSlamCount());
+
+        // Entering MELEE_ONLY mid-walk-across does NOT reset meleePhaseSlamCount
+        tracker.onBossHealthRatio(18, 100);
+        assertEquals(MaggotKingCombatTracker.BossPhase.MELEE_ONLY, tracker.getPhase());
+        assertEquals(2, tracker.getMeleePhaseSlamCount());
+
+        // Stray droplet during active melee screech must NOT clear PRAY_OFF early
+        assertTrue(tracker.onBossAnimation(MaggotKingIds.ANIM_SCREECH, 18));
+        assertTrue(tracker.isPrayOffActive(18));
+        assertFalse(tracker.onMeleeSlamDropletSpawn(19));
+        assertEquals(MaggotKingCombatTracker.OverheadDecision.PRAY_OFF, tracker.getOverheadDecision());
+        assertEquals(2, tracker.getMeleePhaseSlamCount());
+        tracker.setScreechSpotAnimPresent(false);
+        tracker.onGameTick(23);
+
+        // Returning to DISTANCED resets meleePhaseSlamCount to 0 (and entering melee again starts fresh)
+        tracker.onBossHealthRatio(50, 100);
+        tracker.onBossAnimation(MaggotKingIds.ANIM_WALK_BACKWARD_MELEE, 24);
+        assertEquals(0, tracker.getMeleePhaseSlamCount());
+        tracker.onBossPosition(15655, 25);
+        tracker.onBossPosition(15653, 26);
+        assertTrue(tracker.isInMeleeStance());
+        assertEquals(0, tracker.getMeleePhaseSlamCount());
+    }
+
+    @Test
+    public void testBackRowBilePriorityNudgesRowTwoToBackWallAndKeepsDistancedDodgesInBack()
+    {
+        WorldPoint bossSw = new WorldPoint(11101, 6823, 0);
+        int bossDistancedY = 6823; // frontY = 6820, backY = 6817
+        Set<WorldPoint> walkable = new HashSet<>();
+        for (int x = 11096; x <= 11110; x++)
+        {
+            for (int y = 6817; y <= 6820; y++)
+            {
+                walkable.add(new WorldPoint(x, y, 0));
+            }
+        }
+
+        // 1. Standing on row 2 (y=6818, rowFromFront=2) with clean back wall nudges south to y=6817
+        WorldPoint rowTwoPlayer = new WorldPoint(11103, 6818, 0);
+        MaggotKingArenaSolver.ArenaSnapshot rowTwoClean = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, rowTwoPlayer, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 1, null, bossDistancedY, Collections.emptySet()
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation backRec = MaggotKingArenaSolver.recommendTile(rowTwoClean, true);
+        assertNotNull(backRec);
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.BILE_BAIT_POSITION, backRec.getReason());
+        assertEquals(6817, backRec.getTargetTile().getY());
+
+        // 2. Standing on row 2 with back wall covered in bile returns null (no pointless horizontal oscillation)
+        Set<WorldPoint> backWallBile = new HashSet<>();
+        for (int x = 11096; x <= 11110; x++)
+        {
+            backWallBile.add(new WorldPoint(x, 6817, 0));
+        }
+        MaggotKingArenaSolver.ArenaSnapshot rowTwoBlocked = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, rowTwoPlayer, false,
+                Collections.emptyList(), Collections.emptySet(), backWallBile,
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 1, null, bossDistancedY, Collections.emptySet()
+        );
+        assertNull(MaggotKingArenaSolver.recommendTile(rowTwoBlocked, true));
+
+        // 3. Spit dodge from melee lane (y=6819, rowFromFront=1) jumps to back wall (y=6817)
+        WorldPoint meleeLaneOrigin = new WorldPoint(11103, 6819, 0);
+        MaggotKingArenaSolver.ArenaSnapshot spitSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, meleeLaneOrigin, false,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), meleeLaneOrigin, 1, null, bossDistancedY, Collections.emptySet()
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation spitRec = MaggotKingArenaSolver.recommendTile(spitSnap, true);
+        assertNotNull(spitRec);
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.BILE_DODGE, spitRec.getReason());
+        assertEquals(6817, spitRec.getTargetTile().getY());
+
+        // 4. Distanced emergency carrion dodge stays in back rows instead of stepping north into front lane
+        WorldPoint backCornerPlayer = new WorldPoint(11103, 6818, 0);
+        MaggotKingArenaSolver.CarrionHazard centerHazard =
+                new MaggotKingArenaSolver.CarrionHazard(new WorldPoint(11103, 6818, 0), 2, true);
+        MaggotKingArenaSolver.ArenaSnapshot emergencyDistanced = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, backCornerPlayer, false,
+                Collections.singletonList(centerHazard), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 1, null, bossDistancedY, Collections.emptySet()
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation emRec = MaggotKingArenaSolver.recommendTile(emergencyDistanced, true);
+        assertNotNull(emRec);
+        assertTrue("Expected distanced emergency dodge in back rows (<= 6818), got " + emRec.getTargetTile(),
+                emRec.getTargetTile().getY() <= 6818);
+    }
+
+    @Test
+    public void testMeleeStartEdgePicksCloserSideAvoidsCornerTrapAndWalksAcrossArena()
+    {
+        WorldPoint bossSw = new WorldPoint(11101, 6821, 0); // walked up; distancedY=6823 -> frontY=6820
+        int bossDistancedY = 6823;
+        Set<WorldPoint> walkable = new HashSet<>();
+        for (int x = 11096; x <= 11110; x++)
+        {
+            for (int y = 6817; y <= 6820; y++)
+            {
+                walkable.add(new WorldPoint(x, y, 0));
+            }
+        }
+
+        // 1. Closer to West edge (player x=11100 -> west anchor 11097, east anchor 11109)
+        WorldPoint westHalfPlayer = new WorldPoint(11100, 6817, 0);
+        int westStartDir = MaggotKingArenaSolver.updateMeleeSweepDirection(
+                0, true, true, westHalfPlayer, bossSw, walkable, bossDistancedY, null);
+        assertEquals(1, westStartDir);
+
+        MaggotKingArenaSolver.ArenaSnapshot westStartSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, westHalfPlayer, true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, null, bossDistancedY, Collections.emptySet(),
+                false, true, westStartDir
+        );
+        assertFalse("Pre-first-slam setup must not raise false slam danger",
+                MaggotKingArenaSolver.isPlayerInImmediateDanger(westStartSnap));
+        MaggotKingArenaSolver.SafeTileRecommendation westRec = MaggotKingArenaSolver.recommendTile(westStartSnap, true);
+        assertNotNull(westRec);
+        assertTrue(westRec.isClean());
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.MELEE_START_EDGE, westRec.getReason());
+        assertEquals(new WorldPoint(11097, 6820, 0), westRec.getTargetTile());
+
+        // Standing directly on the anchor returns null and does not trigger danger flash
+        MaggotKingArenaSolver.ArenaSnapshot onAnchorSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(11097, 6820, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, null, bossDistancedY, Collections.emptySet(),
+                false, true, westStartDir
+        );
+        assertFalse(MaggotKingArenaSolver.isPlayerInImmediateDanger(onAnchorSnap));
+        assertNull(MaggotKingArenaSolver.recommendTile(onAnchorSnap, true));
+
+        // 2. Closer to East edge (player x=11106) picks east inset anchor (11109, 6820) and sweep -1
+        WorldPoint eastHalfPlayer = new WorldPoint(11106, 6817, 0);
+        int eastStartDir = MaggotKingArenaSolver.updateMeleeSweepDirection(
+                0, true, true, eastHalfPlayer, bossSw, walkable, bossDistancedY, null);
+        assertEquals(-1, eastStartDir);
+
+        MaggotKingArenaSolver.ArenaSnapshot eastStartSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, eastHalfPlayer, true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, null, bossDistancedY, Collections.emptySet(),
+                false, true, eastStartDir
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation eastRec = MaggotKingArenaSolver.recommendTile(eastStartSnap, true);
+        assertNotNull(eastRec);
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.MELEE_START_EDGE, eastRec.getReason());
+        assertEquals(new WorldPoint(11109, 6820, 0), eastRec.getTargetTile());
+
+        // 3. Bile on inset anchor (11097, 6820) shifts inward to (11098, 6820), avoiding wall corner 11096
+        MaggotKingArenaSolver.ArenaSnapshot blockedAnchorSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, westHalfPlayer, true,
+                Collections.emptyList(), Collections.emptySet(), Collections.singleton(new WorldPoint(11097, 6820, 0)),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, null, bossDistancedY, Collections.emptySet(),
+                false, true, westStartDir
+        );
+        MaggotKingArenaSolver.SafeTileRecommendation shiftedRec = MaggotKingArenaSolver.recommendTile(blockedAnchorSnap, true);
+        assertNotNull(shiftedRec);
+        assertEquals(new WorldPoint(11098, 6820, 0), shiftedRec.getTargetTile());
+
+        // 4. Active slam: symmetric dx=2 breaks tie in sweepDirection (+1 -> East), even with preferredSide=WEST
+        MaggotKingArenaSolver.ArenaSnapshot symTieSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(11103, 6820, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, MaggotKingCombatTracker.LarvaSide.WEST, bossDistancedY, Collections.emptySet(),
+                true, false, 1
+        );
+        assertTrue(MaggotKingArenaSolver.isPlayerInImmediateDanger(symTieSnap));
+        MaggotKingArenaSolver.SafeTileRecommendation symRec = MaggotKingArenaSolver.recommendTile(symTieSnap, true);
+        assertNotNull(symRec);
+        assertEquals(MaggotKingArenaSolver.RecommendationReason.MELEE_SAFE, symRec.getReason());
+        assertEquals(new WorldPoint(11105, 6820, 0), symRec.getTargetTile());
+
+        // Off-center active slam (dx=1, closest West safe tile 11101) still picks 1-tile safety over 3-tile East
+        MaggotKingArenaSolver.ArenaSnapshot offCenterSnap = new MaggotKingArenaSolver.ArenaSnapshot(
+                bossSw, 5, new WorldPoint(11102, 6820, 0), true,
+                Collections.emptyList(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, walkable,
+                Collections.emptySet(), null, 0, null, bossDistancedY, Collections.emptySet(),
+                true, false, 1
+        );
+        assertEquals(new WorldPoint(11101, 6820, 0),
+                MaggotKingArenaSolver.recommendTile(offCenterSnap, true).getTargetTile());
+
+        // 5. Reaching opposite East wall (within 2 tiles of 11110) reverses sweep direction +1 -> -1
+        assertEquals(-1, MaggotKingArenaSolver.updateMeleeSweepDirection(
+                1, true, false, new WorldPoint(11108, 6820, 0), bossSw, walkable, bossDistancedY, null));
+        assertEquals(1, MaggotKingArenaSolver.updateMeleeSweepDirection(
+                -1, true, false, new WorldPoint(11098, 6820, 0), bossSw, walkable, bossDistancedY, null));
+        assertEquals(0, MaggotKingArenaSolver.updateMeleeSweepDirection(
+                1, false, false, new WorldPoint(11103, 6817, 0), bossSw, walkable, bossDistancedY, null));
+    }
 }

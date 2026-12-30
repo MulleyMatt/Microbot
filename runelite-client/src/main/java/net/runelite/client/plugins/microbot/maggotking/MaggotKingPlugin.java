@@ -258,6 +258,7 @@ public class MaggotKingPlugin extends Plugin
     private volatile WorldPoint pendingSpitOriginTile;
     private volatile int pendingSpitUntilTick = Integer.MIN_VALUE;
     private volatile int baitSweepDirection = 1;
+    private volatile int meleeSweepDirection = 0;
     @Getter
     private volatile Set<WorldPoint> walkableArenaTiles = Collections.emptySet();
     @Getter
@@ -366,6 +367,7 @@ public class MaggotKingPlugin extends Plugin
         pendingSpitOriginTile = null;
         pendingSpitUntilTick = Integer.MIN_VALUE;
         baitSweepDirection = 1;
+        meleeSweepDirection = 0;
         walkableArenaTiles = Collections.emptySet();
         recommendedTileRecommendation = null;
         recommendedSafeTile = null;
@@ -443,6 +445,7 @@ public class MaggotKingPlugin extends Plugin
             localPlayerAlive = true;
             pendingSpitOriginTile = null;
             pendingSpitUntilTick = Integer.MIN_VALUE;
+            meleeSweepDirection = 0;
             recommendedTileRecommendation = null;
             recommendedSafeTile = null;
             playerInImmediateDanger = false;
@@ -874,6 +877,10 @@ public class MaggotKingPlugin extends Plugin
             log.info("MaggotKing telemetry: projectile ID {} during melee stance (targetsPlayer={}, remainingCycles={})",
                     projId, targetsLocalPlayer, projectile.getRemainingCycles());
         }
+        boolean isPoisonBileProj = projId == MaggotKingIds.SPOT_POISON_PROJECTILE;
+        boolean isMagicBileProj = projId == MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE;
+        boolean isKnownBile = isPoisonBileProj || isMagicBileProj;
+        WorldPoint dropletTargetWorld = null;
         if (MaggotKingIds.CARRION_PROJECTILE_IDS.contains(projId))
         {
             if (projectile.getRemainingCycles() <= 0)
@@ -897,10 +904,6 @@ public class MaggotKingPlugin extends Plugin
         }
         else
         {
-            boolean isPoisonBileProj = projId == MaggotKingIds.SPOT_POISON_PROJECTILE;
-            boolean isMagicBileProj = projId == MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE;
-            boolean isKnownBile = isPoisonBileProj || isMagicBileProj;
-
             if (projectile.getRemainingCycles() <= 0)
             {
                 activeBileProjectiles.remove(projectile);
@@ -919,6 +922,7 @@ public class MaggotKingPlugin extends Plugin
                     WorldPoint bossSw = bossNpc.getWorldLocation();
                     if (targetWorld != null && bossSw != null && targetWorld.getY() < bossSw.getY())
                     {
+                        dropletTargetWorld = targetWorld;
                         activeBileProjectiles.put(projectile, new IncomingBileGlobule(targetWorld, isPoisonBileProj));
                     }
                 }
@@ -928,8 +932,33 @@ public class MaggotKingPlugin extends Plugin
         {
             return;
         }
+        int remainingCycles = projectile.getRemainingCycles();
+        if (isKnownBile
+                && !targetsLocalPlayer
+                && targetActor == null
+                && bossNpc != null
+                && combatTracker.isInMeleeStance()
+                && remainingCycles >= 58
+                && remainingCycles <= 60
+                && isWithinMeleeSlamDropletFootprint(dropletTargetWorld, bossNpc.getWorldLocation()))
+        {
+            int eventTick = resolveAnimationEventTick();
+            if (combatTracker.onMeleeSlamDropletSpawn(eventTick))
+            {
+                pendingSpitOriginTile = null;
+                pendingSpitUntilTick = Integer.MIN_VALUE;
+                if (playerInImmediateDanger || playerInSlamDanger || isLocalPlayerInSlamDanger(bossNpc))
+                {
+                    microAssistController.cancelNonSurvivalPendingForDodge();
+                }
+                microAssistController.handleOverheadPrayer(
+                        client, clientThread, config, combatTracker.getOverheadDecision(),
+                        eventTick, this::isFightActive
+                );
+            }
+        }
         combatTracker.onProjectile(projId, targetsLocalPlayer, totalTicks);
-        if ((projId == MaggotKingIds.SPOT_POISON_PROJECTILE || projId == MaggotKingIds.SPOT_MAGIC_BILE_PROJECTILE)
+        if (isKnownBile
                 && targetsLocalPlayer
                 && !combatTracker.isInMeleeStance())
         {
@@ -1111,6 +1140,18 @@ public class MaggotKingPlugin extends Plugin
     private boolean isGuardActive()
     {
         return loggedIn && isFightActive();
+    }
+
+    private static boolean isWithinMeleeSlamDropletFootprint(WorldPoint targetWorld, WorldPoint bossSw)
+    {
+        if (targetWorld == null || bossSw == null || targetWorld.getPlane() != bossSw.getPlane())
+        {
+            return false;
+        }
+        int dx = targetWorld.getX() - bossSw.getX();
+        int dy = targetWorld.getY() - bossSw.getY();
+        return dx >= 1 && dx <= MaggotKingIds.BOSS_SIZE - 2
+                && dy >= -2 && dy <= -1;
     }
 
     private boolean isLocalPlayerInSlamDanger(NPC boss)
@@ -1630,7 +1671,11 @@ public class MaggotKingPlugin extends Plugin
         landedLarvaTiles = Collections.unmodifiableSet(landed);
         WorldPoint bossSw = bossNpc.getWorldLocation();
         boolean meleeSlamThreat = combatTracker.isMeleeSlamThreatActive(totalTicks);
-        if (meleeSlamThreat)
+        boolean meleeSlamWindingUp = combatTracker.isMeleeSlamWindingUp(totalTicks);
+        boolean meleeStartSetup = combatTracker.isInMeleeStance()
+                && combatTracker.getMeleePhaseSlamCount() == 0
+                && !meleeSlamWindingUp;
+        if (meleeSlamThreat && (!meleeStartSetup || meleeSlamWindingUp))
         {
             MaggotKingArenaSolver.MeleeSlamZones slamZones =
                     MaggotKingArenaSolver.computeMeleeSlamZones(bossSw, MaggotKingIds.BOSS_SIZE, playerPos);
@@ -1644,6 +1689,16 @@ public class MaggotKingPlugin extends Plugin
         walkableArenaTiles = Collections.unmodifiableSet(walkable);
         MaggotKingCombatTracker.LarvaSide preferredSide = combatTracker.getPreferredLarvaSide(totalTicks);
         int bossDistancedY = combatTracker.getBossDistancedY();
+        meleeSweepDirection = MaggotKingArenaSolver.updateMeleeSweepDirection(
+                meleeSweepDirection,
+                combatTracker.isInMeleeStance(),
+                meleeStartSetup,
+                playerPos,
+                bossSw,
+                walkable,
+                bossDistancedY,
+                preferredSide
+        );
         baitSweepDirection = MaggotKingArenaSolver.updateBaitSweepDirection(
                 baitSweepDirection, playerPos, bossSw, walkable, bossDistancedY, preferredSide);
         Set<WorldPoint> incomingBile = getActiveIncomingBileTiles();
@@ -1664,7 +1719,10 @@ public class MaggotKingPlugin extends Plugin
                 baitSweepDirection,
                 preferredSide,
                 bossDistancedY,
-                airborne
+                airborne,
+                meleeSlamWindingUp,
+                meleeStartSetup,
+                meleeSweepDirection
         );
         playerInImmediateDanger = MaggotKingArenaSolver.isPlayerInImmediateDanger(snapshot);
         MaggotKingArenaSolver.SafeTileRecommendation rec =

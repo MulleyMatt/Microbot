@@ -247,7 +247,8 @@ public class MaggotKingSceneOverlay extends Overlay
         MaggotKingArenaSolver.SafeTileRecommendation rec = plugin.getRecommendedTileRecommendation();
         WorldPoint safeTile = rec != null ? rec.getTargetTile() : plugin.getRecommendedSafeTile();
         boolean singleMeleeTarget = rec != null
-                && rec.getReason() == MaggotKingArenaSolver.RecommendationReason.MELEE_SAFE;
+                && (rec.getReason() == MaggotKingArenaSolver.RecommendationReason.MELEE_SAFE
+                || rec.getReason() == MaggotKingArenaSolver.RecommendationReason.MELEE_START_EDGE);
         Set<WorldPoint> walkableTiles = plugin.getWalkableArenaTiles();
         boolean filterWalkable = walkableTiles != null && !walkableTiles.isEmpty();
         Set<WorldPoint> landedLarvae = plugin.getLandedLarvaTiles();
@@ -265,6 +266,11 @@ public class MaggotKingSceneOverlay extends Overlay
             {
                 recColor = COLOR_GREEN;
                 recLabel = "SAFE TILE";
+            }
+            else if (rec.getReason() == MaggotKingArenaSolver.RecommendationReason.MELEE_START_EDGE)
+            {
+                recColor = COLOR_CYAN;
+                recLabel = "MELEE START";
             }
             else if (rec.getReason() == MaggotKingArenaSolver.RecommendationReason.BILE_DODGE)
             {
