@@ -963,6 +963,178 @@ public class DoomPluginTest
         verifyNoInteractions(gOutside);
     }
 
+    @Test
+    public void testOverheadRetryCooldownDroppedClickRetryAndPriorityGating() throws Exception
+    {
+        assertEquals(250L, DoomPlugin.OVERHEAD_PRAYER_RETRY_COOLDOWN_MS);
+
+        DoomPlugin plugin = new DoomPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(300);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(80);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(50);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(99);
+        when(client.isPrayerActive(Prayer.PROTECT_FROM_MAGIC)).thenReturn(false);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MAGIC.getVarbit())).thenReturn(0);
+
+        @SuppressWarnings("unchecked")
+        Deque<Projectile> emptyProjectiles = mock(Deque.class);
+        when(emptyProjectiles.iterator()).thenReturn(Collections.emptyIterator());
+        when(client.getProjectiles()).thenReturn(emptyProjectiles);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        Item food = new Item(ItemID.ANGLERFISH, 1);
+        when(inv.getItems()).thenReturn(new Item[]{food});
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+
+        DoomConfig offHumanizerCfg = new DoomConfig()
+        {
+            @Override
+            public HelperHumanizationProfile humanizationProfile()
+            {
+                return HelperHumanizationProfile.OFF;
+            }
+        };
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", offHumanizerCfg);
+        setField(plugin, "inDoomArena", true);
+        setField(plugin, "inActiveFight", true);
+        setField(plugin, "lastOrbPrayer", Prayer.PROTECT_FROM_MAGIC);
+
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(10_000L);
+        plugin.getPrayerDebouncer().setToggleActionForTest(toggles::add);
+        plugin.getPrayerDebouncer().setClockForTest(nowMs::get);
+
+        // Next-tick retry after 600ms succeeds (would have been locked out by 650ms)
+        plugin.handleAutoOverheadPrayer();
+        assertEquals(1, toggles.size());
+        nowMs.addAndGet(100L);
+        plugin.handleAutoOverheadPrayer();
+        assertEquals(1, toggles.size());
+        when(client.getTickCount()).thenReturn(301);
+        nowMs.addAndGet(500L); // total 600ms >= 250ms
+        plugin.handleAutoOverheadPrayer();
+        assertEquals(2, toggles.size());
+
+        // While required overhead is inactive, Death Charge, Spec Orb, and non-combo consumables defer
+        assertTrue(plugin.isOverheadSwitchInFlightOrUnmet());
+        plugin.handleAutoDeathCharge();
+        plugin.handleAutoCrystalHalberdSpec();
+        plugin.handleAutoConsumables();
+        verify(client, never()).getWidget(InterfaceID.MagicSpellbook.DEATH_CHARGE);
+        verify(client, never()).getItemDefinition(ItemID.ANGLERFISH);
+
+        // Dropped overhead click retry fires immediately on onClientTick and respects cap
+        setField(plugin, "lastDroppedOverheadRetryMs", 0L);
+        setField(plugin, "droppedOverheadRetriesThisTick", 0);
+        Field retryField = DoomHumanizedInput.class.getDeclaredField("droppedOverheadRetryPrayer");
+        retryField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.atomic.AtomicReference<Rs2PrayerEnum> retryRef =
+                (java.util.concurrent.atomic.AtomicReference<Rs2PrayerEnum>) retryField.get(plugin.getHumanizedInput());
+
+        retryRef.set(Rs2PrayerEnum.PROTECT_MAGIC);
+        plugin.onClientTick(new net.runelite.api.events.ClientTick());
+        assertEquals(3, toggles.size());
+
+        retryRef.set(Rs2PrayerEnum.PROTECT_MAGIC);
+        setField(plugin, "lastDroppedOverheadRetryMs", 0L);
+        plugin.onClientTick(new net.runelite.api.events.ClientTick());
+        assertEquals(4, toggles.size());
+
+        // 3rd retry in the same tick is capped by MAX_DROPPED_OVERHEAD_RETRIES_PER_TICK
+        retryRef.set(Rs2PrayerEnum.PROTECT_MAGIC);
+        setField(plugin, "lastDroppedOverheadRetryMs", 0L);
+        plugin.onClientTick(new net.runelite.api.events.ClientTick());
+        assertEquals(4, toggles.size());
+    }
+
+    @Test
+    public void testLeviathanOrbImpactSpotanimsPruneFrontOrbAndMeleeLingerTracksTicks() throws Exception
+    {
+        assertEquals(Prayer.PROTECT_FROM_MELEE, DoomPlugin.prayerForImpactSpotanimId(SpotanimID.VFX_STANDARD_IMPACT_MELEE));
+        assertEquals(Prayer.PROTECT_FROM_MAGIC, DoomPlugin.prayerForImpactSpotanimId(SpotanimID.VFX_STANDARD_IMPACT_MAGIC));
+        assertEquals(Prayer.PROTECT_FROM_MISSILES, DoomPlugin.prayerForImpactSpotanimId(SpotanimID.VFX_STANDARD_IMPACT_RANGE));
+        assertEquals(Prayer.PROTECT_FROM_MELEE, DoomPlugin.prayerForImpactSpotanimId(SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_MELEE_01));
+        assertEquals(Prayer.PROTECT_FROM_MAGIC, DoomPlugin.prayerForImpactSpotanimId(SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_MAGIC_01));
+        assertEquals(Prayer.PROTECT_FROM_MISSILES, DoomPlugin.prayerForImpactSpotanimId(SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_RANGED_01));
+        assertNull(DoomPlugin.prayerForImpactSpotanimId(999999));
+
+        DoomPlugin plugin = new DoomPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        WorldView wv = mock(WorldView.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(80);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(99);
+        when(local.hasSpotAnim(SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_MAGIC_01)).thenReturn(true);
+
+        setField(plugin, "client", client);
+        setField(plugin, "config", new DoomConfig()
+        {
+            @Override
+            public boolean enableSoundAlerts()
+            {
+                return false;
+            }
+        });
+        setField(plugin, "inDoomArena", true);
+        setField(plugin, "inActiveFight", true);
+        setField(plugin, "phase", DoomPhase.STANDARD);
+
+        Projectile magicOrb = mock(Projectile.class);
+        when(magicOrb.getId()).thenReturn(SpotanimID.VFX_STANDARD_PROJECTILE_MAGIC);
+        when(magicOrb.getRemainingCycles()).thenReturn(10);
+        @SuppressWarnings("unchecked")
+        List<DoomPlugin.TrackedOrb> orbs = (List<DoomPlugin.TrackedOrb>) getField(plugin, "trackedOrbs");
+        orbs.add(new DoomPlugin.TrackedOrb(magicOrb, Prayer.PROTECT_FROM_MAGIC, 100, 1));
+
+        net.runelite.api.events.GraphicChanged gc = new net.runelite.api.events.GraphicChanged();
+        gc.setActor(local);
+        plugin.onGraphicChanged(gc);
+        assertTrue("Expected front orb pruned on Leviathan magic impact spotanim", orbs.isEmpty());
+
+        // Melee linger tracker increments outside MELEE_PUNISH and resets inside MELEE_PUNISH
+        NPC boss = mock(NPC.class);
+        net.runelite.api.coords.WorldPoint bossSw = net.runelite.api.coords.WorldPoint.fromRegion(13668, 29, 35, 0);
+        net.runelite.api.coords.WorldPoint adjacent = net.runelite.api.coords.WorldPoint.fromRegion(13668, 28, 37, 0);
+        net.runelite.api.coords.LocalPoint localLp = new net.runelite.api.coords.LocalPoint(100, 100, 0);
+        when(boss.getWorldLocation()).thenReturn(bossSw);
+        when(local.getLocalLocation()).thenReturn(localLp);
+        when(wv.isInstance()).thenReturn(false);
+
+        DoomPlugin spyPlugin = org.mockito.Mockito.spy(plugin);
+        org.mockito.Mockito.doReturn(adjacent).when(spyPlugin).toTemplateWorldPoint(localLp);
+        org.mockito.Mockito.doReturn(bossSw).when(spyPlugin).toTemplateWorldPoint(bossSw);
+        setField(spyPlugin, "doomNpc", boss);
+
+        spyPlugin.updateMeleeLingerAlert();
+        assertEquals(1, spyPlugin.getConsecutiveMeleeRangeTicks());
+        spyPlugin.updateMeleeLingerAlert();
+        assertEquals(2, spyPlugin.getConsecutiveMeleeRangeTicks());
+
+        setField(spyPlugin, "phase", DoomPhase.MELEE_PUNISH);
+        spyPlugin.updateMeleeLingerAlert();
+        assertEquals(0, spyPlugin.getConsecutiveMeleeRangeTicks());
+    }
+
+    private static Object getField(Object target, String name) throws Exception
+    {
+        Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(target);
+    }
+
     private static Widget mockInventorySlotWidget(int itemId, Rectangle bounds)
     {
         Widget w = mock(Widget.class);

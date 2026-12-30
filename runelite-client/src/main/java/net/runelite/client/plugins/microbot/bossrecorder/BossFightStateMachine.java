@@ -217,6 +217,10 @@ public class BossFightStateMachine
                 boolean stillInSameRun =
                     (signals.getRegionEncounter() != null
                         && signals.getRegionEncounter().getCanonicalName().equals(activeEncounterName))
+                        || (signals.getNearbyBossEncounter() != null
+                            && signals.getNearbyBossEncounter().getCanonicalName().equals(activeEncounterName))
+                        || (signals.getCombatBossEncounter() != null
+                            && signals.getCombatBossEncounter().getCanonicalName().equals(activeEncounterName))
                         || ("Chambers of Xeric".equals(activeEncounterName) && signals.isInCoxRaid())
                         || ("Theatre of Blood".equals(activeEncounterName) && signals.isInTobRaid());
                 if (stillInSameRun)
@@ -265,6 +269,33 @@ public class BossFightStateMachine
 
         if (state == State.POST_FIGHT_TAIL)
         {
+            // Continuous raid/delve loading-gap resume protection
+            if (!manualSession && !killConfirmed && !clearConfirmed && !playerDied && activeContinuousRun)
+            {
+                boolean continuousMatch =
+                    (signals.getRegionEncounter() != null
+                        && signals.getRegionEncounter().getCanonicalName().equals(activeEncounterName))
+                        || (signals.getNearbyBossEncounter() != null
+                            && signals.getNearbyBossEncounter().getCanonicalName().equals(activeEncounterName))
+                        || (signals.getCombatBossEncounter() != null
+                            && signals.getCombatBossEncounter().getCanonicalName().equals(activeEncounterName))
+                        || ("Chambers of Xeric".equals(activeEncounterName) && signals.isInCoxRaid())
+                        || ("Theatre of Blood".equals(activeEncounterName) && signals.isInTobRaid());
+                if (continuousMatch)
+                {
+                    state = State.RECORDING;
+                    pendingOutcome = null;
+                    lastCombatMs = nowMs;
+                    leftEncounterTicks = 0;
+                    if (signals.getCombatBossNpcIndex() >= 0 && signals.getCombatBossEncounter() != null
+                        && signals.getCombatBossEncounter().getCanonicalName().equals(activeEncounterName))
+                    {
+                        trackedBossNpcIndex = signals.getCombatBossNpcIndex();
+                    }
+                    return actions;
+                }
+            }
+
             // Multi-phase boss / continuous-trip resume protection
             if (!manualSession && !killConfirmed && !clearConfirmed && !playerDied
                 && signals.getCombatBossEncounter() != null)

@@ -306,4 +306,110 @@ public class DoomHumanizerTest
         assertFalse(input.cancelPendingOverheadIfDifferent(Rs2PrayerEnum.PROTECT_RANGE));
         input.shutdown();
     }
+
+    @Test
+    public void testPendingOverheadStatusDroppedClickDetectionAndSerializedConsumableWidgetActions()
+    {
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getCanvasWidth()).thenReturn(1252);
+        when(client.getCanvasHeight()).thenReturn(792);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(77);
+        when(client.isPrayerActive(net.runelite.api.Prayer.PROTECT_FROM_MAGIC)).thenReturn(false);
+        when(client.getVarbitValue(Rs2PrayerEnum.PROTECT_MAGIC.getVarbit())).thenReturn(0);
+
+        Widget prayWidget = mock(Widget.class);
+        when(prayWidget.isHidden()).thenReturn(false);
+        when(prayWidget.getBounds()).thenReturn(new Rectangle(620, 420, 34, 34));
+        when(client.getWidget(Rs2PrayerEnum.PROTECT_MAGIC.getIndex())).thenReturn(prayWidget);
+
+        Widget deathChargeWidget = mock(Widget.class);
+        when(deathChargeWidget.isHidden()).thenReturn(false);
+        when(deathChargeWidget.getBounds()).thenReturn(new Rectangle(640, 460, 26, 26));
+        when(client.getWidget(InterfaceID.MagicSpellbook.DEATH_CHARGE)).thenReturn(deathChargeWidget);
+
+        Widget invContainer = mock(Widget.class);
+        Widget slot0 = mock(Widget.class);
+        Widget slot1 = mock(Widget.class);
+        when(slot0.isHidden()).thenReturn(false);
+        when(slot0.getBounds()).thenReturn(new Rectangle(560, 450, 32, 32));
+        when(slot0.getActions()).thenReturn(new String[]{null, "Eat"});
+        when(slot1.isHidden()).thenReturn(false);
+        when(slot1.getBounds()).thenReturn(new Rectangle(602, 450, 32, 32));
+        when(slot1.getActions()).thenReturn(new String[]{null, "Drink"});
+        when(invContainer.isHidden()).thenReturn(false);
+        when(invContainer.getDynamicChildren()).thenReturn(new Widget[]{slot0, slot1});
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invContainer);
+
+        ItemContainer inv = mock(ItemContainer.class);
+        when(inv.getItems()).thenReturn(new Item[]{
+                new Item(ItemID.ANGLERFISH, 1),
+                new Item(ItemID._4DOSEPOTIONOFSARADOMIN, 1)
+        });
+        when(client.getItemContainer(InventoryID.INV)).thenReturn(inv);
+
+        DoomHumanizer humanizer = new DoomHumanizer(new Random(99L), () -> 1_000_000L);
+        DoomHumanizedInput input = new DoomHumanizedInput();
+        input.setPausedSupplierForTest(() -> false);
+        input.setCursorPosSupplierForTest(() -> new Point(500, 300));
+
+        // 1. Pending status stays true until cancelled or executed
+        input.setSynchronousTestModeForTest(false);
+        assertFalse(input.isOverheadSwitchPending());
+        input.scheduleOverheadPrayerToggle(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED, false,
+                Rs2PrayerEnum.PROTECT_MAGIC, true, 5_000, () -> true);
+        assertTrue(input.isOverheadSwitchPending());
+        assertTrue(input.isOverheadSwitchPendingFor(Rs2PrayerEnum.PROTECT_MAGIC));
+        assertFalse(input.isOverheadSwitchPendingFor(Rs2PrayerEnum.PROTECT_MELEE));
+        input.cancelFightPending();
+        assertFalse(input.isOverheadSwitchPending());
+
+        // 2. Dropped click detection clears matching stale Microbot.targetMenu and queues retry
+        input.setSynchronousTestModeForTest(true);
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        net.runelite.api.MenuEntry prevTarget = net.runelite.client.plugins.microbot.Microbot.targetMenu;
+        try
+        {
+            input.setQuickMenuInvokerForTest((entry, rect) -> {
+                dispatched.add(entry);
+                net.runelite.client.plugins.microbot.Microbot.targetMenu = entry;
+            });
+            input.scheduleOverheadPrayerToggle(
+                    client, null, humanizer, HelperHumanizationProfile.BALANCED, false,
+                    Rs2PrayerEnum.PROTECT_MAGIC, true, 0, () -> true);
+            assertEquals(1, dispatched.size());
+            assertTrue(net.runelite.client.plugins.microbot.Microbot.targetMenu == null);
+            assertEquals(Rs2PrayerEnum.PROTECT_MAGIC, input.pollDroppedOverheadRetry());
+            assertTrue(input.pollDroppedOverheadRetry() == null);
+            assertFalse(input.isOverheadSwitchPending());
+        }
+        finally
+        {
+            net.runelite.client.plugins.microbot.Microbot.targetMenu = prevTarget;
+        }
+
+        // 3. Serialized consumable actions do not cancel each other (combo eat FIFO) + widget action works
+        dispatched.clear();
+        input.setQuickMenuInvokerForTest((entry, rect) -> dispatched.add(entry));
+        input.scheduleConsumableAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                0, ItemID.ANGLERFISH, "Eat", "<col=ff9040>Anglerfish</col>", 2, () -> true, () -> true);
+        input.scheduleConsumableAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                1, ItemID._4DOSEPOTIONOFSARADOMIN, "Drink", "<col=ff9040>Saradomin brew(4)</col>", 2, () -> true, () -> true);
+        input.scheduleWidgetAction(
+                client, null, humanizer, HelperHumanizationProfile.BALANCED,
+                InterfaceID.MagicSpellbook.DEATH_CHARGE, 1, "Cast", "<col=00ff00>Death Charge</col>", () -> true, () -> true);
+
+        assertEquals(3, dispatched.size());
+        assertEquals(ItemID.ANGLERFISH, dispatched.get(0).getItemId());
+        assertEquals(ItemID._4DOSEPOTIONOFSARADOMIN, dispatched.get(1).getItemId());
+        assertEquals(InterfaceID.MagicSpellbook.DEATH_CHARGE, dispatched.get(2).getParam1());
+        input.shutdown();
+    }
 }

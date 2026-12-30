@@ -84,6 +84,17 @@ public final class HelperPrayerDebouncer
         lastToggleTargetState.clear();
     }
 
+    public void clearPrayer(Rs2PrayerEnum prayer)
+    {
+        if (prayer == null)
+        {
+            return;
+        }
+        lastToggleTick.remove(prayer);
+        lastToggleMillis.remove(prayer);
+        lastToggleTargetState.remove(prayer);
+    }
+
     public static int resolveTick(Client client, int fallbackTick)
     {
         if (client != null && client.getTickCount() > 0)

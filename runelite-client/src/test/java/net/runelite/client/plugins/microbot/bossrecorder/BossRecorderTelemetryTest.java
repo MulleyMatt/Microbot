@@ -388,6 +388,78 @@ public class BossRecorderTelemetryTest
         assertEquals("snapshot", snapCap.getValue().getPayload().get("event"));
     }
 
+    @Test
+    public void testGfxBurstCapsAndSuppressedSummaryOnTickRollover() throws Exception
+    {
+        assertEquals(2048, BossRecorderSessionManager.MAX_QUEUED_TELEMETRY);
+
+        Client client = mock(Client.class);
+        WorldView wv = mock(WorldView.class);
+        BossRecorderSessionManager mgr = mock(BossRecorderSessionManager.class);
+
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTickCount()).thenReturn(400);
+        when(client.getWorldView(0)).thenReturn(wv);
+        when(wv.getBaseX()).thenReturn(11072);
+        when(wv.getBaseY()).thenReturn(6784);
+        when(wv.getPlane()).thenReturn(0);
+
+        BossRecorderPlugin plugin = createActivePlugin(client, mgr);
+        LocalPoint lp = new LocalPoint(31 * 128 + 64, 33 * 128 + 64, 0);
+
+        // Emit 200 each of 3405, 3406, 3407 (area slam waves) + 2 distinct rock impacts (3404)
+        for (int gfxId : new int[]{3405, 3406, 3407})
+        {
+            for (int i = 0; i < 200; i++)
+            {
+                GraphicsObject go = mock(GraphicsObject.class);
+                when(go.getId()).thenReturn(gfxId);
+                when(go.getLocation()).thenReturn(lp);
+                plugin.onGraphicsObjectCreated(new GraphicsObjectCreated(go));
+            }
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            GraphicsObject go = mock(GraphicsObject.class);
+            when(go.getId()).thenReturn(3404);
+            when(go.getLocation()).thenReturn(lp);
+            plugin.onGraphicsObjectCreated(new GraphicsObjectCreated(go));
+        }
+
+        // Rollover to tick 401 flushes suppressed summaries
+        when(client.getTickCount()).thenReturn(401);
+        GraphicsObject nextTickGo = mock(GraphicsObject.class);
+        when(nextTickGo.getId()).thenReturn(3404);
+        when(nextTickGo.getLocation()).thenReturn(lp);
+        plugin.onGraphicsObjectCreated(new GraphicsObjectCreated(nextTickGo));
+
+        // 12 each for 3405/3406/3407 + 2 for 3404 = 38 emitted on tick 400
+        // + 3 suppressed summary events on rollover + 1 event on tick 401 = 42 total
+        ArgumentCaptor<TelemetryEvent> cap = ArgumentCaptor.forClass(TelemetryEvent.class);
+        verify(mgr, times(42)).submitTelemetry(cap.capture());
+
+        List<TelemetryEvent> all = cap.getAllValues();
+        int rockImpactCountTick400 = 0;
+        int summaryCount = 0;
+        for (TelemetryEvent ev : all)
+        {
+            Map<String, Object> p = ev.getPayload();
+            if (Integer.valueOf(400).equals(p.get("tick")) && Integer.valueOf(3404).equals(p.get("id"))
+                    && !p.containsKey("suppressedCount"))
+            {
+                rockImpactCountTick400++;
+            }
+            if (p.containsKey("suppressedCount"))
+            {
+                summaryCount++;
+                assertEquals(400, p.get("tick"));
+                assertEquals(188, p.get("suppressedCount"));
+            }
+        }
+        assertEquals(2, rockImpactCountTick400);
+        assertEquals(3, summaryCount);
+    }
+
     private static void inject(Object target, String fieldName, Object value) throws Exception
     {
         Field field = target.getClass().getDeclaredField(fieldName);

@@ -20,6 +20,7 @@ import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
 import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizationProfile;
 import net.runelite.client.plugins.microbot.helpercommon.HelperHumanizedInput;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
+import net.runelite.client.plugins.microbot.util.input.InputLoop;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 
@@ -30,11 +31,13 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
@@ -84,20 +87,26 @@ public final class DoomHumanizedInput
     private final AtomicLong postKillGeneration = new AtomicLong(0L);
     private final AtomicLong gearGeneration = new AtomicLong(0L);
     private final AtomicLong specGeneration = new AtomicLong(0L);
+    private final AtomicLong consumableGeneration = new AtomicLong(0L);
+    private final AtomicLong widgetActionGeneration = new AtomicLong(0L);
 
     private final List<ScheduledFuture<?>> overheadPrayerFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> offensivePrayerFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> postKillFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> gearFutures = new CopyOnWriteArrayList<>();
     private final List<ScheduledFuture<?>> specFutures = new CopyOnWriteArrayList<>();
+    private final List<ScheduledFuture<?>> consumableFutures = new CopyOnWriteArrayList<>();
+    private final List<ScheduledFuture<?>> widgetActionFutures = new CopyOnWriteArrayList<>();
 
     private final Object executorLock = new Object();
     private volatile ScheduledExecutorService prayerExecutor;
     private volatile ScheduledExecutorService gearExecutor;
+    private volatile ScheduledExecutorService auxExecutor;
     private final Object tabLock = new Object();
 
     private volatile Rs2PrayerEnum pendingOverheadPrayer;
     private volatile AtomicBoolean pendingOverheadExecuted;
+    private final AtomicReference<Rs2PrayerEnum> droppedOverheadRetryPrayer = new AtomicReference<>();
 
     private final Map<Integer, Rectangle> cachedPrayerBounds = new ConcurrentHashMap<>();
     private final Map<Integer, Rectangle> cachedInventorySlotBounds = new ConcurrentHashMap<>();
@@ -477,6 +486,24 @@ public final class DoomHumanizedInput
     // Cancellation & Shutdown
     // =========================================================================
 
+    public boolean isOverheadSwitchPending()
+    {
+        return pendingOverheadPrayer != null
+                && (pendingOverheadExecuted == null || !pendingOverheadExecuted.get());
+    }
+
+    public boolean isOverheadSwitchPendingFor(Rs2PrayerEnum prayer)
+    {
+        return prayer != null
+                && pendingOverheadPrayer == prayer
+                && (pendingOverheadExecuted == null || !pendingOverheadExecuted.get());
+    }
+
+    public Rs2PrayerEnum pollDroppedOverheadRetry()
+    {
+        return droppedOverheadRetryPrayer.getAndSet(null);
+    }
+
     public boolean cancelPendingOverheadIfDifferent(Rs2PrayerEnum nextPrayer)
     {
         Rs2PrayerEnum prev = pendingOverheadPrayer;
@@ -489,6 +516,7 @@ public final class DoomHumanizedInput
         AtomicBoolean executedFlag = pendingOverheadExecuted;
         pendingOverheadPrayer = null;
         pendingOverheadExecuted = null;
+        droppedOverheadRetryPrayer.set(null);
         return executedFlag != null && !executedFlag.get();
     }
 
@@ -498,14 +526,19 @@ public final class DoomHumanizedInput
         offensivePrayerGeneration.incrementAndGet();
         gearGeneration.incrementAndGet();
         specGeneration.incrementAndGet();
+        consumableGeneration.incrementAndGet();
+        widgetActionGeneration.incrementAndGet();
 
         cancelFutureList(overheadPrayerFutures);
         cancelFutureList(offensivePrayerFutures);
         cancelFutureList(gearFutures);
         cancelFutureList(specFutures);
+        cancelFutureList(consumableFutures);
+        cancelFutureList(widgetActionFutures);
 
         pendingOverheadPrayer = null;
         pendingOverheadExecuted = null;
+        droppedOverheadRetryPrayer.set(null);
 
         coreInput.cancelPending(false);
     }
@@ -538,6 +571,11 @@ public final class DoomHumanizedInput
             {
                 gearExecutor.shutdownNow();
                 gearExecutor = null;
+            }
+            if (auxExecutor != null)
+            {
+                auxExecutor.shutdownNow();
+                auxExecutor = null;
             }
         }
     }
@@ -584,6 +622,42 @@ public final class DoomHumanizedInput
         }
     }
 
+    private ScheduledExecutorService getOrCreateAuxExecutor()
+    {
+        ScheduledExecutorService exec = auxExecutor;
+        if (exec != null && !exec.isShutdown())
+        {
+            return exec;
+        }
+        synchronized (executorLock)
+        {
+            if (auxExecutor == null || auxExecutor.isShutdown())
+            {
+                auxExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "doom-humanizer-aux");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            return auxExecutor;
+        }
+    }
+
+    private void awaitNoOverheadPending()
+    {
+        if (synchronousTestMode)
+        {
+            return;
+        }
+        long deadline = System.currentTimeMillis() + 250L;
+        while (isOverheadSwitchPending()
+                && System.currentTimeMillis() < deadline
+                && !Thread.currentThread().isInterrupted())
+        {
+            sleeper.accept(20L);
+        }
+    }
+
     // =========================================================================
     // Scheduled Prayer Actions
     // =========================================================================
@@ -620,7 +694,7 @@ public final class DoomHumanizedInput
                 activeGuard,
                 () -> executePrayerToggle(
                         client, clientThread, humanizer, profile, useTabAndMouse,
-                        prayer, desiredActive, false, overheadPrayerGeneration, myGen, activeGuard, executedFlag),
+                        prayer, desiredActive, false, true, overheadPrayerGeneration, myGen, activeGuard, executedFlag),
                 () -> {
                     if (pendingOverheadExecuted == executedFlag)
                     {
@@ -660,7 +734,7 @@ public final class DoomHumanizedInput
                 activeGuard,
                 () -> executePrayerToggle(
                         client, clientThread, humanizer, profile, useTabAndMouse,
-                        prayer, desiredActive, false, offensivePrayerGeneration, myGen, activeGuard, null),
+                        prayer, desiredActive, false, false, offensivePrayerGeneration, myGen, activeGuard, null),
                 null
         );
     }
@@ -690,7 +764,7 @@ public final class DoomHumanizedInput
                 postKillGuard,
                 () -> executePrayerToggle(
                         client, clientThread, humanizer, profile, useTabAndMouse,
-                        prayer, false, true, postKillGeneration, myGen, postKillGuard, null),
+                        prayer, false, true, false, postKillGeneration, myGen, postKillGuard, null),
                 null
         );
     }
@@ -704,6 +778,7 @@ public final class DoomHumanizedInput
             Rs2PrayerEnum prayer,
             boolean desiredActive,
             boolean allowZeroPrayerPoints,
+            boolean isOverhead,
             AtomicLong genCounter,
             long expectedGen,
             BooleanSupplier activeGuard,
@@ -748,7 +823,7 @@ public final class DoomHumanizedInput
                     }
                     return;
                 }
-                dispatchScatteredPrayerClick(client, humanizer, profile, prayer, visibleBounds, true, executedFlag);
+                dispatchScatteredPrayerClick(client, humanizer, profile, prayer, visibleBounds, true, isOverhead, executedFlag);
             }
             return;
         }
@@ -768,7 +843,7 @@ public final class DoomHumanizedInput
             }
             return;
         }
-        dispatchScatteredPrayerClick(client, humanizer, profile, prayer, bounds, false, executedFlag);
+        dispatchScatteredPrayerClick(client, humanizer, profile, prayer, bounds, false, isOverhead, executedFlag);
     }
 
     private static boolean isPrayerStateEligible(
@@ -799,6 +874,7 @@ public final class DoomHumanizedInput
             Rs2PrayerEnum prayer,
             Rectangle bounds,
             boolean useNaturalInvoker,
+            boolean isOverhead,
             AtomicBoolean executedFlag)
     {
         Point clickPt = humanizer.sampleScatteredClickPoint(
@@ -820,17 +896,55 @@ public final class DoomHumanizedInput
                 .itemId(-1)
                 .option("Activate");
 
-        if (executedFlag != null)
+        boolean dropped = false;
+        try
         {
-            executedFlag.set(true);
+            if (useNaturalInvoker)
+            {
+                naturalMenuInvoker.accept(entry, clickRect);
+            }
+            else
+            {
+                quickMenuInvoker.accept(entry, clickRect);
+            }
+            if (isOverhead)
+            {
+                final boolean[] cleared = {false};
+                InputLoop.Result clearResult = InputLoop.run(emit -> {
+                    if (Microbot.targetMenu == entry)
+                    {
+                        Microbot.targetMenu = null;
+                        cleared[0] = true;
+                    }
+                });
+                if (clearResult == InputLoop.Result.ABORTED)
+                {
+                    if (Microbot.targetMenu == entry)
+                    {
+                        Microbot.targetMenu = null;
+                        cleared[0] = true;
+                    }
+                    if (!pausedSupplier.getAsBoolean())
+                    {
+                        dropped = true;
+                    }
+                }
+                if (cleared[0])
+                {
+                    dropped = true;
+                }
+            }
         }
-        if (useNaturalInvoker)
+        finally
         {
-            naturalMenuInvoker.accept(entry, clickRect);
-        }
-        else
-        {
-            quickMenuInvoker.accept(entry, clickRect);
+            if (executedFlag != null)
+            {
+                executedFlag.set(true);
+            }
+            if (dropped)
+            {
+                droppedOverheadRetryPrayer.set(prayer);
+            }
         }
     }
 
@@ -1106,6 +1220,170 @@ public final class DoomHumanizedInput
     }
 
     /**
+     * Serializes consumable clicks onto the single-threaded prayer executor so they never race
+     * overhead switches on {@code Microbot.targetMenu} / {@code VirtualMouse}. Does NOT cancel
+     * prior queued consumables so combo-eat sequences (Hard Food + Brew + Karambwan) execute FIFO.
+     */
+    public void scheduleConsumableAction(
+            Client client,
+            ClientThread clientThread,
+            DoomHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            int slot,
+            int itemId,
+            String option,
+            String target,
+            int defaultIdentifier,
+            BooleanSupplier activeGuard,
+            BooleanSupplier recheckStillValidOnClientThread)
+    {
+        if (client == null || humanizer == null || slot < 0 || itemId <= 0 || option == null || option.isEmpty())
+        {
+            return;
+        }
+
+        final long myGen = consumableGeneration.get();
+        scheduleOnLane(
+                getOrCreateAuxExecutor(),
+                consumableFutures,
+                consumableGeneration,
+                myGen,
+                0,
+                activeGuard,
+                () -> {
+                    awaitNoOverheadPending();
+                    if (!isStillValid(consumableGeneration, myGen, activeGuard))
+                    {
+                        return;
+                    }
+                    PreparedInventoryClick prepared = coreInput.runOnClientThread(client, clientThread, () -> {
+                        if (client.getGameState() != GameState.LOGGED_IN || !HelperPrayerDebouncer.isPlayerAlive(client))
+                        {
+                            return null;
+                        }
+                        if (recheckStillValidOnClientThread != null && !recheckStillValidOnClientThread.getAsBoolean())
+                        {
+                            return null;
+                        }
+                        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+                        Item[] items = inv != null ? inv.getItems() : null;
+                        int resolvedSlot = resolveSlotForItem(items, slot, itemId);
+                        if (resolvedSlot < 0)
+                        {
+                            return null;
+                        }
+                        Widget invContainer = client.getWidget(InterfaceID.Inventory.ITEMS);
+                        String[] widgetActions = null;
+                        if (invContainer != null)
+                        {
+                            Widget[] children = invContainer.getDynamicChildren();
+                            if (children != null && resolvedSlot < children.length && children[resolvedSlot] != null)
+                            {
+                                widgetActions = children[resolvedSlot].getActions();
+                            }
+                        }
+                        ItemComposition comp = client.getItemDefinition(itemId);
+                        String[] compActions = comp != null ? comp.getInventoryActions() : null;
+                        int identifier = HelperClientInvoker.resolveInventoryCcOpIdentifier(
+                                widgetActions, compActions, option, defaultIdentifier);
+
+                        Rectangle bounds = resolveInventorySlotBounds(client, resolvedSlot);
+                        Point pt = humanizer.sampleScatteredClickPoint(
+                                bounds, "inv:" + resolvedSlot, cursorPosSupplier.get(), profile);
+                        Rectangle clickRect = DoomHumanizer.toNonFallbackClickRect(
+                                pt, client.getCanvasWidth(), client.getCanvasHeight());
+
+                        NewMenuEntry entry = new NewMenuEntry()
+                                .option(option)
+                                .target(target != null ? target : "")
+                                .identifier(identifier)
+                                .opcode(MenuAction.CC_OP.getId())
+                                .param0(resolvedSlot)
+                                .param1(InterfaceID.Inventory.ITEMS)
+                                .itemId(itemId);
+                        return new PreparedInventoryClick(entry, clickRect);
+                    });
+                    if (prepared != null && isStillValid(consumableGeneration, myGen, activeGuard))
+                    {
+                        quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+                    }
+                },
+                null
+        );
+    }
+
+    /**
+     * Serializes non-urgent spell/widget clicks (e.g. Death Charge) onto the single-threaded prayer
+     * executor so they never race overhead switches on {@code Microbot.targetMenu} / {@code VirtualMouse}.
+     */
+    public void scheduleWidgetAction(
+            Client client,
+            ClientThread clientThread,
+            DoomHumanizer humanizer,
+            HelperHumanizationProfile profile,
+            int componentId,
+            int identifier,
+            String option,
+            String target,
+            BooleanSupplier activeGuard,
+            BooleanSupplier recheckStillValidOnClientThread)
+    {
+        if (client == null || humanizer == null || componentId <= 0 || option == null || option.isEmpty())
+        {
+            return;
+        }
+
+        widgetActionGeneration.incrementAndGet();
+        cancelFutureList(widgetActionFutures);
+        final long myGen = widgetActionGeneration.get();
+
+        scheduleOnLane(
+                getOrCreateAuxExecutor(),
+                widgetActionFutures,
+                widgetActionGeneration,
+                myGen,
+                0,
+                activeGuard,
+                () -> {
+                    awaitNoOverheadPending();
+                    if (!isStillValid(widgetActionGeneration, myGen, activeGuard))
+                    {
+                        return;
+                    }
+                    PreparedWidgetClick prepared = coreInput.runOnClientThread(client, clientThread, () -> {
+                        if (client.getGameState() != GameState.LOGGED_IN || !HelperPrayerDebouncer.isPlayerAlive(client))
+                        {
+                            return null;
+                        }
+                        if (recheckStillValidOnClientThread != null && !recheckStillValidOnClientThread.getAsBoolean())
+                        {
+                            return null;
+                        }
+                        Rectangle bounds = resolveMiscWidgetBounds(client, componentId);
+                        Point pt = humanizer.sampleScatteredClickPoint(
+                                bounds, "widget:" + componentId, cursorPosSupplier.get(), profile);
+                        Rectangle clickRect = DoomHumanizer.toNonFallbackClickRect(
+                                pt, client.getCanvasWidth(), client.getCanvasHeight());
+                        NewMenuEntry entry = new NewMenuEntry()
+                                .option(option)
+                                .target(target != null ? target : "")
+                                .identifier(identifier)
+                                .opcode(MenuAction.CC_OP.getId())
+                                .param0(-1)
+                                .param1(componentId)
+                                .itemId(-1);
+                        return new PreparedWidgetClick(entry, clickRect);
+                    });
+                    if (prepared != null && isStillValid(widgetActionGeneration, myGen, activeGuard))
+                    {
+                        quickMenuInvoker.accept(prepared.entry, prepared.clickRect);
+                    }
+                },
+                null
+        );
+    }
+
+    /**
      * Client-thread synchronous scattered click for latency-critical consumables (e.g. combo eats).
      */
     public boolean invokeImmediateScatteredInventoryAction(
@@ -1247,8 +1525,18 @@ public final class DoomHumanizedInput
         };
 
         pruneCompleted(futures);
-        ScheduledFuture<?> future = executor.schedule(wrapped, Math.max(0, delayMs), TimeUnit.MILLISECONDS);
-        futures.add(future);
+        try
+        {
+            ScheduledFuture<?> future = executor.schedule(wrapped, Math.max(0, delayMs), TimeUnit.MILLISECONDS);
+            futures.add(future);
+        }
+        catch (RejectedExecutionException ignored)
+        {
+            if (onFinally != null)
+            {
+                onFinally.run();
+            }
+        }
     }
 
     private boolean isStillValid(AtomicLong genCounter, long expectedGen, BooleanSupplier activeGuard)

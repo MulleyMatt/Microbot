@@ -1132,6 +1132,8 @@ def summarize_telemetry(jsonl_path: str) -> Dict:
     tick_map: Dict[int, Dict] = {}
     player_hits_taken: List[Dict] = []
     player_hits_by_splat: Dict[str, Dict[str, int]] = {}
+    player_heal_total = 0
+    player_heal_count = 0
     boss_dmg_total = 0
     boss_dmg_count = 0
     boss_heal_total = 0
@@ -1330,23 +1332,27 @@ def summarize_telemetry(jsonl_path: str) -> Dict:
             splat_type = ev.get("splatType")
             stype_key = str(splat_type)
             if ev.get("target") == "player" and isinstance(amount, int) and amount > 0:
-                tk_cur = tick_map.get(tick) if isinstance(tick, int) else None
-                tk_prev = tick_map.get(tick - 1) if isinstance(tick, int) else None
-                boss_cur = (tk_cur or {}).get("boss") if isinstance((tk_cur or {}).get("boss"), dict) else {}
-                player_hits_taken.append({
-                    "t": t_val,
-                    "tick": tick,
-                    "amount": amount,
-                    "splatType": splat_type,
-                    "hp_before": (tk_prev or {}).get("hp", prev_hp),
-                    "hp_after": (tk_cur or {}).get("hp"),
-                    "overhead": (tk_cur or {}).get("overhead"),
-                    "boss_anim": boss_cur.get("anim"),
-                    "poison": (tk_cur or {}).get("poison"),
-                })
                 entry = player_hits_by_splat.setdefault(stype_key, {"count": 0, "total": 0})
                 entry["count"] += 1
                 entry["total"] += amount
+                if splat_type == 6:
+                    player_heal_total += amount
+                    player_heal_count += 1
+                else:
+                    tk_cur = tick_map.get(tick) if isinstance(tick, int) else None
+                    tk_prev = tick_map.get(tick - 1) if isinstance(tick, int) else None
+                    boss_cur = (tk_cur or {}).get("boss") if isinstance((tk_cur or {}).get("boss"), dict) else {}
+                    player_hits_taken.append({
+                        "t": t_val,
+                        "tick": tick,
+                        "amount": amount,
+                        "splatType": splat_type,
+                        "hp_before": (tk_prev or {}).get("hp", prev_hp),
+                        "hp_after": (tk_cur or {}).get("hp"),
+                        "overhead": (tk_cur or {}).get("overhead"),
+                        "boss_anim": boss_cur.get("anim"),
+                        "poison": (tk_cur or {}).get("poison"),
+                    })
             elif ev.get("target") == "boss" and isinstance(amount, int) and amount > 0:
                 entry = boss_hits_by_splat.setdefault(stype_key, {"count": 0, "total": 0})
                 entry["count"] += 1
@@ -1492,6 +1498,8 @@ def summarize_telemetry(jsonl_path: str) -> Dict:
             "sample_ticks": full_inv_28_ticks[:20],
         },
         "total_damage_taken": total_damage,
+        "player_heal_total": player_heal_total,
+        "player_heal_count": player_heal_count,
         "player_hits_taken": player_hits_taken,
         "player_hits_by_splat_type": player_hits_by_splat,
         "boss_hitsplats": {

@@ -211,4 +211,43 @@ public class DoomArenaSolverTest
             assertFalse(rec.getDangerTiles().contains(safe));
         }
     }
+
+    @Test
+    public void testSupportsDelve1AndDelve2To4TemplateRegionsAndMarkerProjection()
+    {
+        assertTrue(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(5269, 31, 37, 0)));
+        assertTrue(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(13668, 31, 37, 0)));
+        assertTrue(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(14180, 31, 37, 0)));
+        assertFalse(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(5269, 31, 37, 1)));
+        assertFalse(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(13668, 31, 37, 2)));
+        assertFalse(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(9999, 31, 37, 0)));
+
+        for (int regionId : new int[]{5269, 13668})
+        {
+            WorldPoint bossSw = WorldPoint.fromRegion(regionId, 29, 35, 0);
+            WorldPoint player = WorldPoint.fromRegion(regionId, 26, 37, 0);
+            Set<WorldPoint> acid = Collections.singleton(player);
+            DoomArenaSolver.SafeTileRecommendation rec = DoomArenaSolver.computeDynamicSafeTiles(
+                    player, bossSw, 5, DoomPhase.STANDARD, regionId == 5269 ? 1 : 4,
+                    Collections.emptySet(), Collections.emptySet(), acid,
+                    Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                    Collections.emptySet(), false
+            );
+            assertTrue("Expected safe tiles in region " + regionId, !rec.getSafeTiles().isEmpty());
+            assertFalse(rec.getSafeTiles().contains(player));
+        }
+
+        DoomArenaSolver.RockblockMarker sample = DoomArenaSolver.ROCKBLOCK_MARKERS.get(0);
+        WorldPoint projected13668 = DoomArenaSolver.resolveRockblockMarkerPoint(sample, 13668);
+        assertEquals(13668, projected13668.getRegionID());
+        assertEquals(sample.getTemplatePoint().getRegionX(), projected13668.getRegionX());
+        assertEquals(sample.getTemplatePoint().getRegionY(), projected13668.getRegionY());
+
+        WorldPoint projected5269 = DoomArenaSolver.resolveRockblockMarkerPoint(sample, 5269);
+        assertEquals(5269, projected5269.getRegionID());
+        assertEquals(sample.getTemplatePoint().getRegionX(), projected5269.getRegionX());
+        assertEquals(sample.getTemplatePoint().getRegionY(), projected5269.getRegionY());
+
+        assertEquals(sample.getTemplatePoint(), DoomArenaSolver.resolveRockblockMarkerPoint(sample, 9999));
+    }
 }

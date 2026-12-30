@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class BossRecorderSessionManager
 {
     public static final int MAX_QUEUED_FRAMES = 6;
-    public static final int MAX_QUEUED_TELEMETRY = 512;
+    public static final int MAX_QUEUED_TELEMETRY = 2048;
     private static final long SHUTDOWN_JOIN_MILLIS = 3000L;
 
     @Value

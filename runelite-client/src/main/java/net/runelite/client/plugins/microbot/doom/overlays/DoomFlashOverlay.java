@@ -83,8 +83,18 @@ public class DoomFlashOverlay extends Overlay
         }
         else if (rec != null && rec.isPlayerInDanger())
         {
-            baseColor = new Color(255, 110, 30);
-            bannerText = rec.getGuidance();
+            if ("STEP OUT OF MELEE".equals(rec.getGuidance())
+                    && plugin.getConsecutiveMeleeRangeTicks() >= DoomPlugin.MELEE_LINGER_ALERT_TICKS
+                    && phase != DoomPhase.MELEE_PUNISH)
+            {
+                baseColor = new Color(255, 65, 45);
+                bannerText = "STEP OUT OF MELEE! (" + plugin.getConsecutiveMeleeRangeTicks() + "t)";
+            }
+            else
+            {
+                baseColor = new Color(255, 110, 30);
+                bannerText = rec.getGuidance();
+            }
         }
         else if (req != null && nextOrbTicks > 0 && nextOrbTicks <= 2 && !client.isPrayerActive(req))
         {

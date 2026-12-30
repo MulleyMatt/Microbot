@@ -69,7 +69,7 @@ public final class BossEncounterRegistry
         putRegions(regions, colosseum, COLOSSEUM_REGION_ID);
 
         EncounterInfo doom = new EncounterInfo("Doom of Mokhaiotl", true, false, true);
-        putRegions(regions, doom, 14180);
+        putRegions(regions, doom, 5269, 13668, 14180);
 
         EncounterInfo inferno = new EncounterInfo("The Inferno", true, false, true);
         putRegions(regions, inferno, 9043);
@@ -244,7 +244,7 @@ public final class BossEncounterRegistry
         putNpcs(npcs, boss("Moons of Peril"), "Blood Moon", "Blue Moon", "Eclipse Moon");
 
         // --- Raid & Wave Boss NPC Names ---
-        putNpcs(npcs, doom, "Doom of Mokhaiotl");
+        putNpcs(npcs, doom, "Doom of Mokhaiotl", "Doom of Mokhaiotl (Shielded)", "Doom of Mokhaiotl (Burrowed)");
         putNpcs(npcs, colosseum, "Sol Heredit");
         putNpcs(npcs, gauntlet, "Crystalline Hunllef");
         putNpcs(npcs, corruptedGauntlet, "Corrupted Hunllef");

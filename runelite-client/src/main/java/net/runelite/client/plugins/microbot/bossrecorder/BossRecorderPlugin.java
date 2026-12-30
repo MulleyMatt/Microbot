@@ -84,6 +84,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -117,6 +118,8 @@ public class BossRecorderPlugin extends Plugin
     private static final int MAX_TELEMETRY_SOUNDS_PER_TICK = 20;
     private static final int MAX_TELEMETRY_MENUS_PER_TICK = 16;
     private static final int MAX_TELEMETRY_NPCS_PER_TICK = 24;
+    static final int MAX_TELEMETRY_GFX_PER_TICK = 48;
+    static final int MAX_TELEMETRY_GFX_PER_ID_PER_TICK = 12;
     private static final int NEARBY_NPC_TELEMETRY_RANGE = 24;
     private static final int MAX_SEEN_PROJECTILES = 256;
     private static final int SEEN_PROJECTILE_TTL_TICKS = 30;
@@ -198,6 +201,10 @@ public class BossRecorderPlugin extends Plugin
     private int lastMenuTick = -1;
     private int npcEventsThisTick;
     private int lastNpcEventTick = -1;
+    private int lastGfxTick = -1;
+    private int gfxEventsThisTick;
+    private final Map<Integer, Integer> tickGfxCountsById = new HashMap<>();
+    private final Map<Integer, Integer> suppressedGfxCountsById = new LinkedHashMap<>();
     private int lastWornHash;
     private int lastInvHash;
     private boolean hasEmittedWorn;
@@ -419,11 +426,15 @@ public class BossRecorderPlugin extends Plugin
                 }
                 stateMachine.onLogoutOrShutdown(System.currentTimeMillis(), buildMachineConfig());
                 clearCombatHint();
+                flushAndResetGfxTickTelemetry(false);
+                lastGfxTick = -1;
             });
         }
         else
         {
             clearCombatHint();
+            flushAndResetGfxTickTelemetry(false);
+            lastGfxTick = -1;
         }
     }
 
@@ -553,6 +564,8 @@ public class BossRecorderPlugin extends Plugin
             lastMenuTick = -1;
             npcEventsThisTick = 0;
             lastNpcEventTick = -1;
+            flushAndResetGfxTickTelemetry(false);
+            lastGfxTick = -1;
             return;
         }
         if (gs == GameState.LOGIN_SCREEN || gs == GameState.HOPPING)
@@ -564,6 +577,8 @@ public class BossRecorderPlugin extends Plugin
             lastMenuTick = -1;
             npcEventsThisTick = 0;
             lastNpcEventTick = -1;
+            flushAndResetGfxTickTelemetry(false);
+            lastGfxTick = -1;
             List<Action> actions = stateMachine.onLogoutOrShutdown(System.currentTimeMillis(), buildMachineConfig());
             dispatchActions(actions);
             updateSnapshots();
@@ -702,9 +717,24 @@ public class BossRecorderPlugin extends Plugin
         {
             return;
         }
+        int tick = client.getTickCount();
+        if (tick != lastGfxTick)
+        {
+            flushAndResetGfxTickTelemetry(true);
+            lastGfxTick = tick;
+        }
+        int id = go.getId();
+        int idCount = tickGfxCountsById.getOrDefault(id, 0);
+        if (idCount >= MAX_TELEMETRY_GFX_PER_ID_PER_TICK || gfxEventsThisTick >= MAX_TELEMETRY_GFX_PER_TICK)
+        {
+            suppressedGfxCountsById.merge(id, 1, Integer::sum);
+            return;
+        }
+        tickGfxCountsById.put(id, idCount + 1);
+        gfxEventsThisTick++;
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("tick", client.getTickCount());
-        payload.put("id", go.getId());
+        payload.put("tick", tick);
+        payload.put("id", id);
         LocalPoint lp = go.getLocation();
         if (lp != null)
         {
@@ -719,6 +749,24 @@ public class BossRecorderPlugin extends Plugin
             }
         }
         emitTelemetry("gfx", payload);
+    }
+
+    private void flushAndResetGfxTickTelemetry(boolean emitSummary)
+    {
+        if (emitSummary && isTelemetryActive() && !suppressedGfxCountsById.isEmpty())
+        {
+            for (Map.Entry<Integer, Integer> entry : suppressedGfxCountsById.entrySet())
+            {
+                Map<String, Object> summary = new LinkedHashMap<>();
+                summary.put("tick", lastGfxTick);
+                summary.put("id", entry.getKey());
+                summary.put("suppressedCount", entry.getValue());
+                emitTelemetry("gfx", summary);
+            }
+        }
+        tickGfxCountsById.clear();
+        suppressedGfxCountsById.clear();
+        gfxEventsThisTick = 0;
     }
 
     @Subscribe
@@ -1090,10 +1138,6 @@ public class BossRecorderPlugin extends Plugin
             .playerAlive(local.getHealthRatio() != 0)
             .build();
 
-        List<Action> actions = stateMachine.onTick(signals, buildMachineConfig());
-        dispatchActions(actions);
-        updateSnapshots();
-
         int currentTick = client.getTickCount();
         pruneSeenProjectiles(currentTick);
         if (currentTick != lastSoundTick)
@@ -1111,6 +1155,15 @@ public class BossRecorderPlugin extends Plugin
             npcEventsThisTick = 0;
             lastNpcEventTick = currentTick;
         }
+        if (currentTick != lastGfxTick)
+        {
+            flushAndResetGfxTickTelemetry(true);
+            lastGfxTick = currentTick;
+        }
+
+        List<Action> actions = stateMachine.onTick(signals, buildMachineConfig());
+        dispatchActions(actions);
+        updateSnapshots();
         if (isTelemetryActive())
         {
             emitContainerSnapshotsIfChanged(false);

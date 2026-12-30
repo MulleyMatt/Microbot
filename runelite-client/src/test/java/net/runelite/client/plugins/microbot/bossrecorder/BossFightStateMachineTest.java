@@ -420,4 +420,83 @@ public class BossFightStateMachineTest
         assertEquals(State.POST_FIGHT_TAIL, dksSm.getState());
         assertEquals(Outcome.KILL, dksSm.getPendingOutcome());
     }
+
+    @Test
+    public void testContinuousDoomDelvesStayOneRecordingAcrossRegionsAndForms()
+    {
+        BossFightStateMachine sm = new BossFightStateMachine();
+        ConfigSnapshot cfg = defaultConfig(RecordingSplitMode.PER_KILL_AND_CONTINUOUS_RAIDS);
+        EncounterInfo doom = new EncounterInfo("Doom of Mokhaiotl", true, false, true);
+
+        // Delve 1 starts automatically in region 5269
+        List<Action> start = sm.onTick(
+            baseSignals(1_000L, 5269)
+                .regionEncounter(doom)
+                .nearbyBossEncounter(doom)
+                .combatBossEncounter(doom)
+                .combatBossNpcIndex(100)
+                .build(),
+            cfg);
+        assertEquals(State.RECORDING, sm.getState());
+        assertTrue(sm.isActiveContinuousRun());
+        assertEquals(1, start.size());
+        assertEquals(ActionType.START_RECORDING, start.get(0).getType());
+
+        // Delve 1 boss death does NOT end continuous delve recording
+        sm.onTrackedBossDeath(30_000L, 100, "Doom of Mokhaiotl", cfg);
+        assertEquals(State.RECORDING, sm.getState());
+
+        // Transition to Delve 2-4 region 13668 + Shielded form transform
+        List<Action> delve2 = sm.onTick(
+            baseSignals(35_000L, 13668)
+                .regionEncounter(doom)
+                .nearbyBossEncounter(doom)
+                .combatBossEncounter(doom)
+                .combatBossNpcIndex(101)
+                .build(),
+            cfg);
+        assertEquals(State.RECORDING, sm.getState());
+        assertTrue(delve2.isEmpty());
+
+        sm.onTrackedBossDeath(80_000L, 101, "Doom of Mokhaiotl (Shielded)", cfg);
+        assertEquals(State.RECORDING, sm.getState());
+
+        // Hypothetical unknown Delve 5 region ID with Doom NPC still present -> stays RECORDING
+        List<Action> unknownRegion = sm.onTick(
+            baseSignals(90_000L, 14999)
+                .nearbyBossEncounter(doom)
+                .combatBossEncounter(doom)
+                .combatBossNpcIndex(102)
+                .build(),
+            cfg);
+        assertEquals(State.RECORDING, sm.getState());
+        assertTrue(unknownRegion.isEmpty());
+
+        // Brief 1-tick loading gap leaves state machine recording, 2 ticks enters tail
+        List<Action> gap1 = sm.onTick(baseSignals(91_000L, 14999).build(), cfg);
+        assertEquals(State.RECORDING, sm.getState());
+        assertTrue(gap1.isEmpty());
+        sm.onTick(baseSignals(91_600L, 14999).build(), cfg);
+        assertEquals(State.POST_FIGHT_TAIL, sm.getState());
+        assertEquals(Outcome.ESCAPE, sm.getPendingOutcome());
+
+        // Re-entering next delve before tail ends resumes the SAME recording
+        List<Action> resume = sm.onTick(
+            baseSignals(92_000L, 13668)
+                .regionEncounter(doom)
+                .nearbyBossEncounter(doom)
+                .build(),
+            cfg);
+        assertEquals(State.RECORDING, sm.getState());
+        assertTrue(resume.isEmpty());
+
+        // Teleporting out for good finishes as single recording
+        sm.onTick(baseSignals(100_000L, 12850).build(), cfg);
+        sm.onTick(baseSignals(100_600L, 12850).build(), cfg);
+        assertEquals(State.POST_FIGHT_TAIL, sm.getState());
+        List<Action> finished = sm.onTick(baseSignals(103_000L, 12850).build(), cfg);
+        assertEquals(1, finished.size());
+        assertEquals(ActionType.FINISH_RECORDING, finished.get(0).getType());
+        assertEquals("Doom of Mokhaiotl", finished.get(0).getEncounterName());
+    }
 }

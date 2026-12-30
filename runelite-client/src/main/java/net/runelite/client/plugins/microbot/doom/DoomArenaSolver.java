@@ -5,6 +5,7 @@ import net.runelite.api.coords.WorldPoint;
 
 import java.awt.Color;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -20,6 +21,15 @@ import java.util.Set;
 public final class DoomArenaSolver
 {
     public static final int DOOM_ARENA_REGION_ID = 14180;
+    public static final int DOOM_DELVE_1_REGION_ID = 5269;
+    public static final int DOOM_DELVE_2_TO_4_REGION_ID = 13668;
+    public static final Set<Integer> DOOM_ARENA_REGION_IDS = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList(
+                    DOOM_DELVE_1_REGION_ID,
+                    DOOM_DELVE_2_TO_4_REGION_ID,
+                    DOOM_ARENA_REGION_ID
+            ))
+    );
     public static final int DEFAULT_BOSS_SIZE = 5;
     public static final int HALBERD_SAFE_DRAG_DISTANCE = 4;
     public static final int CAR_SLAM_PROTECTION_RADIUS = 15;
@@ -122,11 +132,34 @@ public final class DoomArenaSolver
     }
 
     /**
-     * Returns true when a template WorldPoint lies inside the Doom of Mokhaiotl arena region (14180).
+     * Returns true when a template WorldPoint lies inside a known Doom of Mokhaiotl arena region
+     * (Delve 1: 5269, Delves 2-4: 13668, legacy/deeper: 14180).
      */
     public static boolean isInDoomArenaRegion(WorldPoint templatePoint)
     {
-        return templatePoint != null && templatePoint.getPlane() == 0 && templatePoint.getRegionID() == DOOM_ARENA_REGION_ID;
+        return templatePoint != null
+                && templatePoint.getPlane() == 0
+                && DOOM_ARENA_REGION_IDS.contains(templatePoint.getRegionID());
+    }
+
+    /**
+     * Projects a canonical Rockblock setup marker into the player's currently active Doom arena
+     * template region while preserving local region coordinates (rx, ry).
+     */
+    public static WorldPoint resolveRockblockMarkerPoint(RockblockMarker marker, int activeRegionId)
+    {
+        if (marker == null || marker.getTemplatePoint() == null)
+        {
+            return null;
+        }
+        WorldPoint base = marker.getTemplatePoint();
+        if (activeRegionId <= 0
+                || !DOOM_ARENA_REGION_IDS.contains(activeRegionId)
+                || base.getRegionID() == activeRegionId)
+        {
+            return base;
+        }
+        return WorldPoint.fromRegion(activeRegionId, base.getRegionX(), base.getRegionY(), base.getPlane());
     }
 
     /**

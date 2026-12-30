@@ -25,7 +25,12 @@ public class BossEncounterRegistryTest
         assertRegionMatches(10595, "The Whisperer", false, false, false);
 
         assertRegionMatches(11645, "Maggot King", false, false, false);
+        assertRegionMatches(5269, "Doom of Mokhaiotl", true, false, true);
+        assertRegionMatches(13668, "Doom of Mokhaiotl", true, false, true);
         assertRegionMatches(14180, "Doom of Mokhaiotl", true, false, true);
+        assertNpcMatches("Doom of Mokhaiotl", "Doom of Mokhaiotl");
+        assertNpcMatches("Doom of Mokhaiotl (Shielded)", "Doom of Mokhaiotl");
+        assertNpcMatches("Doom of Mokhaiotl (Burrowed)", "Doom of Mokhaiotl");
         assertRegionMatches(11330, "Phantom Muspah", false, false, false);
         assertRegionMatches(6580, "Spindel", false, false, false);
         assertRegionMatches(9007, "Zulrah", false, false, false);

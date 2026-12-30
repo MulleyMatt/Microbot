@@ -31,6 +31,8 @@ import java.util.List;
  */
 public class DoomHudOverlay extends OverlayPanel
 {
+    private static final int TOP_LEFT_CLEARANCE_PX = 10;
+
     private final Client client;
     private final DoomPlugin plugin;
     private final DoomConfig config;
@@ -86,6 +88,13 @@ public class DoomHudOverlay extends OverlayPanel
             renderSupplyPrepHud();
         }
 
+        if (getPreferredLocation() == null && getPosition() == OverlayPosition.TOP_LEFT)
+        {
+            panelComponent.setPreferredLocation(new java.awt.Point(0, TOP_LEFT_CLEARANCE_PX));
+            Dimension dim = super.render(graphics);
+            return dim != null ? new Dimension(dim.width, dim.height + TOP_LEFT_CLEARANCE_PX) : null;
+        }
+        panelComponent.setPreferredLocation(new java.awt.Point(0, 0));
         return super.render(graphics);
     }
 

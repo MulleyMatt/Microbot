@@ -181,6 +181,10 @@ public class DoomPlugin extends Plugin
     public static final int LARVA_LOCK_MIN_HOLD_TICKS = 2;
     public static final int CRYSTAL_HALBERD_SPEC_ENERGY_RAW = 300;
     public static final int SPEC_TOGGLE_COOLDOWN_TICKS = 2;
+    public static final long OVERHEAD_PRAYER_RETRY_COOLDOWN_MS = 250L;
+    public static final int MAX_DROPPED_OVERHEAD_RETRIES_PER_TICK = 2;
+    public static final long DROPPED_OVERHEAD_RETRY_MIN_SPACING_MS = 100L;
+    public static final int MELEE_LINGER_ALERT_TICKS = 2;
 
     public static final Set<Integer> CRYSTAL_HALBERD_ITEM_IDS = ImmutableSet.of(
             ItemID.CRYSTAL_HALBERD,
@@ -278,7 +282,7 @@ public class DoomPlugin extends Plugin
     private DoomFlashOverlay flashOverlay;
 
     @Getter(AccessLevel.PACKAGE)
-    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
+    private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer(OVERHEAD_PRAYER_RETRY_COOLDOWN_MS);
 
     @Getter(AccessLevel.PACKAGE)
     private final HelperPrayerDebouncer offensivePrayerDebouncer = new HelperPrayerDebouncer();
@@ -328,6 +332,12 @@ public class DoomPlugin extends Plugin
 
     @Getter
     private int delveLevel = 1;
+
+    @Getter
+    private volatile int activeArenaRegionId = DoomArenaSolver.DOOM_ARENA_REGION_ID;
+
+    @Getter
+    private volatile int consecutiveMeleeRangeTicks;
 
     @Getter
     private DoomPhase phase = DoomPhase.IDLE;
@@ -418,6 +428,9 @@ public class DoomPlugin extends Plugin
     private Prayer expectedActiveOverhead;
     private boolean wasOverheadActiveLastTick;
     private boolean shockwaveActiveAnim;
+    private boolean pendingPrayerUrgentRetry;
+    private int droppedOverheadRetriesThisTick;
+    private long lastDroppedOverheadRetryMs;
     private int totalTicks;
     private int orbSequenceCounter;
     private int lastLarvaLockTick = Integer.MIN_VALUE;
@@ -530,6 +543,10 @@ public class DoomPlugin extends Plugin
         lastOrbPrayer = null;
         expectedActiveOverhead = null;
         wasOverheadActiveLastTick = false;
+        pendingPrayerUrgentRetry = false;
+        droppedOverheadRetriesThisTick = 0;
+        lastDroppedOverheadRetryMs = 0L;
+        consecutiveMeleeRangeTicks = 0;
         needFreeSlotForTwoHandedSwitch = false;
         desiredGearRole = DoomGearSwitcher.GearRole.MAIN_RANGED;
         prayerDebouncer.reset();
@@ -547,6 +564,7 @@ public class DoomPlugin extends Plugin
         resetFightOnly();
         inDoomArena = false;
         delveLevel = 1;
+        activeArenaRegionId = DoomArenaSolver.DOOM_ARENA_REGION_ID;
         acidTiles.clear();
         solidRockTiles.clear();
         cachedInventorySnapshots.clear();
@@ -791,17 +809,13 @@ public class DoomPlugin extends Plugin
                 return;
             }
             Prayer impactedStyle = null;
-            if (local.hasSpotAnim(SpotanimID.VFX_STANDARD_IMPACT_MELEE))
+            for (int spotId : IMPACT_SPOTANIM_IDS)
             {
-                impactedStyle = Prayer.PROTECT_FROM_MELEE;
-            }
-            else if (local.hasSpotAnim(SpotanimID.VFX_STANDARD_IMPACT_MAGIC))
-            {
-                impactedStyle = Prayer.PROTECT_FROM_MAGIC;
-            }
-            else if (local.hasSpotAnim(SpotanimID.VFX_STANDARD_IMPACT_RANGE))
-            {
-                impactedStyle = Prayer.PROTECT_FROM_MISSILES;
+                if (local.hasSpotAnim(spotId))
+                {
+                    impactedStyle = prayerForImpactSpotanimId(spotId);
+                    break;
+                }
             }
             if (impactedStyle != null && !trackedOrbs.isEmpty())
             {
@@ -1034,6 +1048,29 @@ public class DoomPlugin extends Plugin
         {
             return;
         }
+        if (droppedOverheadRetriesThisTick < MAX_DROPPED_OVERHEAD_RETRIES_PER_TICK)
+        {
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastDroppedOverheadRetryMs >= DROPPED_OVERHEAD_RETRY_MIN_SPACING_MS)
+            {
+                Rs2PrayerEnum droppedPrayer = humanizedInput.pollDroppedOverheadRetry();
+                if (droppedPrayer != null)
+                {
+                    droppedOverheadRetriesThisTick++;
+                    lastDroppedOverheadRetryMs = nowMs;
+                    prayerDebouncer.clearPrayer(droppedPrayer);
+                    pendingPrayerUrgentRetry = true;
+                    try
+                    {
+                        handleAutoOverheadPrayer();
+                    }
+                    finally
+                    {
+                        pendingPrayerUrgentRetry = false;
+                    }
+                }
+            }
+        }
         boolean rockRemoved = pruneExpiredRockLaunches();
         if (rockRemoved)
         {
@@ -1055,6 +1092,7 @@ public class DoomPlugin extends Plugin
         }
 
         totalTicks++;
+        droppedOverheadRetriesThisTick = 0;
         refreshCachedInventoryAndEquipment();
         refreshArenaAndEntities();
 
@@ -1095,12 +1133,17 @@ public class DoomPlugin extends Plugin
 
         if (inActiveFight && !isEndLevelUiOpen())
         {
+            updateMeleeLingerAlert();
             handleAutoPrayers();
             handleAutoGearSwitch();
             handleAutoCrystalHalberdSpec();
             handleAutoConsumables();
             handleAutoDeathCharge();
             checkLowPrayerAlert();
+        }
+        else
+        {
+            consecutiveMeleeRangeTicks = 0;
         }
     }
 
@@ -1254,6 +1297,10 @@ public class DoomPlugin extends Plugin
         Player local = client.getLocalPlayer();
         WorldPoint playerTemplate = local != null ? toTemplateWorldPoint(local.getLocalLocation()) : null;
         boolean inRegion = DoomArenaSolver.isInDoomArenaRegion(playerTemplate);
+        if (inRegion)
+        {
+            activeArenaRegionId = playerTemplate.getRegionID();
+        }
 
         doomNpc = findLivingDoomBossInScene();
         earthenShieldNpc = null;
@@ -1816,6 +1863,35 @@ public class DoomPlugin extends Plugin
     // Prayer Resolution & Client-Thread-Safe Prayer Micro-Assists
     // =========================================================================
 
+    private static final int[] IMPACT_SPOTANIM_IDS = {
+            SpotanimID.VFX_STANDARD_IMPACT_MELEE,
+            SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_MELEE_01,
+            SpotanimID.VFX_STANDARD_IMPACT_MAGIC,
+            SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_MAGIC_01,
+            SpotanimID.VFX_STANDARD_IMPACT_RANGE,
+            SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_RANGED_01
+    };
+
+    public static Prayer prayerForImpactSpotanimId(int spotanimId)
+    {
+        if (spotanimId == SpotanimID.VFX_STANDARD_IMPACT_MELEE
+                || spotanimId == SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_MELEE_01)
+        {
+            return Prayer.PROTECT_FROM_MELEE;
+        }
+        if (spotanimId == SpotanimID.VFX_STANDARD_IMPACT_MAGIC
+                || spotanimId == SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_MAGIC_01)
+        {
+            return Prayer.PROTECT_FROM_MAGIC;
+        }
+        if (spotanimId == SpotanimID.VFX_STANDARD_IMPACT_RANGE
+                || spotanimId == SpotanimID.VFX_LEVIATHAN_01_PROJECTILE_IMPACT_RANGED_01)
+        {
+            return Prayer.PROTECT_FROM_MISSILES;
+        }
+        return null;
+    }
+
     public static Prayer prayerForProjectileId(int projectileId)
     {
         if (projectileId == SpotanimID.VFX_STANDARD_PROJECTILE_MELEE)
@@ -2118,6 +2194,12 @@ public class DoomPlugin extends Plugin
             {
                 prayerDebouncer.reset();
             }
+            if (!active
+                    && resolveHumanizationProfile().isEnabled()
+                    && humanizedInput.isOverheadSwitchPendingFor(targetRs2Prayer))
+            {
+                return;
+            }
             int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
             pendingPrayerDesiredActive = true;
             pendingPrayerRemainingCycles = frontRemainingCycles;
@@ -2256,7 +2338,9 @@ public class DoomPlugin extends Plugin
             );
             return;
         }
-        int delayMs = humanizer.sampleOverheadPrayerDelayMs(profile, pendingPrayerRemainingCycles, useTabAndMouse);
+        int delayMs = pendingPrayerUrgentRetry
+                ? 0
+                : humanizer.sampleOverheadPrayerDelayMs(profile, pendingPrayerRemainingCycles, useTabAndMouse);
         humanizedInput.scheduleOverheadPrayerToggle(
                 client,
                 clientThread,
@@ -2690,6 +2774,47 @@ public class DoomPlugin extends Plugin
     // Auto Food, Brews, Prayer Restore, Anti-Venom & Death Charge
     // =========================================================================
 
+    boolean isOverheadSwitchInFlightOrUnmet()
+    {
+        if (config == null || !config.autoSwitchPrayers() || !inActiveFight || client == null)
+        {
+            return false;
+        }
+        if (humanizedInput.isOverheadSwitchPending())
+        {
+            return true;
+        }
+        if (client.getBoostedSkillLevel(Skill.PRAYER) <= 0)
+        {
+            return false;
+        }
+        Prayer target = getRequiredOverheadPrayer();
+        Rs2PrayerEnum targetRs2 = toRs2PrayerEnum(target);
+        return target != null
+                && targetRs2 != null
+                && client.getRealSkillLevel(Skill.PRAYER) >= targetRs2.getLevel()
+                && !HelperPrayerDebouncer.isPrayerActive(client, target, targetRs2);
+    }
+
+    void updateMeleeLingerAlert()
+    {
+        if (isPlayerAdjacentToBoss()
+                && phase != DoomPhase.MELEE_PUNISH
+                && phase != DoomPhase.IDLE
+                && phase != DoomPhase.DELVE_COMPLETE)
+        {
+            consecutiveMeleeRangeTicks++;
+            if (consecutiveMeleeRangeTicks >= MELEE_LINGER_ALERT_TICKS)
+            {
+                triggerMechanicSoundAlert();
+            }
+        }
+        else
+        {
+            consecutiveMeleeRangeTicks = 0;
+        }
+    }
+
     void handleAutoConsumables()
     {
         if (config == null || client == null || client.getGameState() != GameState.LOGGED_IN || !inActiveFight)
@@ -2704,6 +2829,12 @@ public class DoomPlugin extends Plugin
 
         int currentHp = client.getBoostedSkillLevel(Skill.HITPOINTS);
         int currentPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
+        if (isOverheadSwitchInFlightOrUnmet()
+                && currentHp > config.comboEatHpThreshold()
+                && currentPrayer > 0)
+        {
+            return;
+        }
         int maxPrayer = client.getRealSkillLevel(Skill.PRAYER);
         int boostedRanged = client.getBoostedSkillLevel(Skill.RANGED);
         int realRanged = client.getRealSkillLevel(Skill.RANGED);
@@ -2732,15 +2863,18 @@ public class DoomPlugin extends Plugin
                     HelperHumanizationProfile profile = resolveHumanizationProfile();
                     if (profile.isEnabled())
                     {
-                        humanizedInput.invokeImmediateScatteredInventoryAction(
+                        humanizedInput.scheduleConsumableAction(
                                 client,
+                                clientThread,
                                 humanizer,
                                 profile,
                                 action.getSlot(),
                                 action.getItemId(),
                                 action.getOption(),
                                 target,
-                                2
+                                2,
+                                () -> client != null && client.getGameState() == GameState.LOGGED_IN && inActiveFight,
+                                () -> !isUiBusy()
                         );
                     }
                     else
@@ -2762,6 +2896,10 @@ public class DoomPlugin extends Plugin
     {
         if (config == null || !config.autoCrystalHalberdSpec()
                 || client == null || client.getGameState() != GameState.LOGGED_IN || !inActiveFight)
+        {
+            return;
+        }
+        if (isOverheadSwitchInFlightOrUnmet())
         {
             return;
         }
@@ -2891,6 +3029,10 @@ public class DoomPlugin extends Plugin
         {
             return;
         }
+        if (isOverheadSwitchInFlightOrUnmet())
+        {
+            return;
+        }
         int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
         if (!shouldAttemptDeathCharge(
                 config.autoCastDeathCharge(),
@@ -2909,16 +3051,30 @@ public class DoomPlugin extends Plugin
         }
 
         HelperHumanizationProfile profile = resolveHumanizationProfile();
-        boolean invoked = profile.isEnabled()
-                ? humanizedInput.invokeImmediateScatteredWidgetOp(
-                        client,
-                        humanizer,
-                        profile,
-                        InterfaceID.MagicSpellbook.DEATH_CHARGE,
-                        1,
-                        "Cast",
-                        "<col=00ff00>Death Charge</col>")
-                : clientInvoker.invokeSpellWidget(client, InterfaceID.MagicSpellbook.DEATH_CHARGE, "Death Charge");
+        boolean invoked;
+        if (profile.isEnabled())
+        {
+            humanizedInput.scheduleWidgetAction(
+                    client,
+                    clientThread,
+                    humanizer,
+                    profile,
+                    InterfaceID.MagicSpellbook.DEATH_CHARGE,
+                    1,
+                    "Cast",
+                    "<col=00ff00>Death Charge</col>",
+                    () -> client != null && client.getGameState() == GameState.LOGGED_IN && inActiveFight,
+                    () -> !isOverheadSwitchInFlightOrUnmet()
+                            && !isUiBusy()
+                            && client.getVarbitValue(VarbitID.ARCEUUS_DEATH_CHARGE_COOLDOWN) == 0
+                            && client.getVarbitValue(VarbitID.ARCEUUS_DEATH_CHARGE_ACTIVE) == 0
+            );
+            invoked = true;
+        }
+        else
+        {
+            invoked = clientInvoker.invokeSpellWidget(client, InterfaceID.MagicSpellbook.DEATH_CHARGE, "Death Charge");
+        }
         if (invoked)
         {
             lastDeathChargeCastTick = tick;

@@ -106,9 +106,11 @@ public class DoomSceneOverlay extends Overlay
 
     private void renderRockblockMarkers(Graphics2D graphics)
     {
+        int activeRegionId = plugin.getActiveArenaRegionId();
         for (DoomArenaSolver.RockblockMarker marker : DoomArenaSolver.ROCKBLOCK_MARKERS)
         {
-            LocalPoint lp = plugin.toInstanceLocalPoint(marker.getTemplatePoint());
+            WorldPoint target = DoomArenaSolver.resolveRockblockMarkerPoint(marker, activeRegionId);
+            LocalPoint lp = plugin.toInstanceLocalPoint(target);
             if (lp == null)
             {
                 continue;

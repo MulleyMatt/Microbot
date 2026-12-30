@@ -134,4 +134,25 @@ public class HelperPrayerDebouncerTest
         assertEquals(1, debouncer.disableActiveOverheadPrayers(client, 11));
         assertEquals(Collections.singletonList(Rs2PrayerEnum.PROTECT_RANGE), disabled);
     }
+
+    @Test
+    public void testClearPrayerResetsOnlyTargetedPrayer()
+    {
+        HelperPrayerDebouncer debouncer = new HelperPrayerDebouncer(650L);
+        List<Rs2PrayerEnum> toggles = new ArrayList<>();
+        AtomicLong nowMs = new AtomicLong(2_000L);
+        debouncer.setToggleActionForTest(toggles::add);
+        debouncer.setClockForTest(nowMs::get);
+
+        assertTrue(debouncer.tryToggle(Rs2PrayerEnum.PROTECT_MAGIC, true, false, 10));
+        assertTrue(debouncer.tryToggle(Rs2PrayerEnum.PROTECT_MELEE, true, false, 10));
+
+        // Clear only PROTECT_MAGIC
+        debouncer.clearPrayer(null);
+        debouncer.clearPrayer(Rs2PrayerEnum.PROTECT_MAGIC);
+
+        nowMs.addAndGet(50L);
+        assertTrue(debouncer.tryToggle(Rs2PrayerEnum.PROTECT_MAGIC, true, false, 10));
+        assertFalse(debouncer.tryToggle(Rs2PrayerEnum.PROTECT_MELEE, true, false, 10));
+    }
 }
