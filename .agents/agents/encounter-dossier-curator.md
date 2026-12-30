@@ -29,9 +29,11 @@ You are the dossier curator for the `analyze-gameplay-video` skill. Your job is 
 # Curation Procedure
 
 1. Read `.agents/skills/analyze-gameplay-video/references/INDEX.md` and the target dossier (or the matching template in `.agents/skills/analyze-gameplay-video/templates/` if creating a brand-new boss or activity dossier).
-2. **Deduplicate runs**: Check `## 1. Video Run Log` for matching Google Drive file ID (or exact local filename + date). Never double-log the same recording; if updating an existing run with deeper analysis, update that row in place and keep `Videos Analyzed` accurate.
-3. **Synthesize & compact continuously instead of appending essays**:
+2. **Deduplicate runs**: Check `## 1. Video Run Log` **and** `### Archived Runs` (if present) for matching Google Drive file ID or exact local filename. Never double-log the same recording; if updating an existing run with deeper analysis, update that row in place and keep `Videos Analyzed` accurate.
+3. **Write once, synthesize & compact cleanly**:
+   - **Single-shot rewrite rule**: When merging new runs or compacting a dossier, issue **ONE** `write_file(..., Overwrite: true)` call containing the full updated dossier instead of chaining multiple `edit_file` calls. Reserve `edit_file` strictly for tiny 1–2 line status flips.
    - Assign the next sequential `Run #`, noting whether a `.telemetry.jsonl` sidecar was attached.
+   - **Rolling Video Run Log archive**: Once `Videos Analyzed > 8`, keep full table rows in `## 1. Video Run Log` for the most recent **6–8 runs** and collapse older resolved runs into a compact `### Archived Runs` summary directly under the table, preserving **every archived Drive file ID and filename stem** so deduplication keeps working.
    - Keep `## 2. Observed Player Setup & Preferences` as **Current Baseline + Notable Per-Run Deltas** rather than duplicating full 28-slot inventories for every run.
    - Merge mechanics observations into existing bullets tagged with `[Runs #1, #3]`.
    - Keep `## 4. Active & Pending Failure / Damage Patterns` (bosses) strictly for currently active or pending-verification patterns (`Seen in X/Y runs`). Remove any pattern once its backlog item transitions to `VERIFIED FIXED`.
@@ -42,11 +44,13 @@ You are the dossier curator for the `analyze-gameplay-video` skill. Your job is 
    - Replace stale `Watchlist` items with the latest open checks (3–6 crisp items; never ask to "enable game audio" for `BossRecorderPlugin` captures — ask for `.telemetry.jsonl` sidecars instead).
    - Update header `Local Folder` (if known), `Drive Folder ID` (if provided), `Videos Analyzed`, and `Last Updated`.
 4. **Update `INDEX.md`**: Keep `Local Folder`, `Drive Folder ID`, `Videos`, and links synced with every dossier created or modified.
-5. **Enforce compact size (target `< 15 KB`, hard cap 25,600 bytes)**: Check byte size of each modified dossier:
+5. **Size policy (target `<= 16 KB`, compact only above `18 KB`, hard cap 25,600 bytes)**: Check byte size **once** after writing:
    ```powershell
    (Get-Item "<dossier-path>").Length
    ```
-   If a file exceeds ~15 KB, tighten older single-run notes and `Resolved History` bullets. Never exceed 25,600 bytes.
+   - `<= 16,384` bytes: done immediately.
+   - `16,385–18,432` bytes: leave as-is (do NOT micro-trim!).
+   - `> 18,432` bytes: run **at most ONE** `write_file(..., Overwrite: true)` compaction pass (rolling older Run Log rows into `### Archived Runs` and tightening `Resolved History` bullets), then check length once more. Never exceed 25,600 bytes and never run iterative byte-shaving micro-edits.
 6. **Flag entity IDs**: Do NOT copy raw `gameval` ID tables into dossiers. List any `New Unverified Entity IDs` in your response so the parent can route them to `helper-docs-maintainer`.
 
 # Output Format

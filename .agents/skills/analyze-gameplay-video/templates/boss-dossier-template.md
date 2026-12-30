@@ -19,6 +19,8 @@
 | Run # | Date | Drive ID / File | Variant | Outcome | Sidecar | Key Takeaway |
 |---|---|---|---|---|---|---|
 
+> Once `Videos Analyzed > 8`, keep full rows for the latest 6–8 runs and collapse older resolved runs into `### Archived Runs` below, retaining every Drive ID and filename stem for deduplication.
+
 ## 2. Observed Player Setup & Preferences (Current Baseline + Deltas)
 
 - **Baseline Gear & Switches**: Not yet recorded (mark visually unclear worn armor as `AMBIGUOUS` when no `.telemetry.jsonl` sidecar exists).

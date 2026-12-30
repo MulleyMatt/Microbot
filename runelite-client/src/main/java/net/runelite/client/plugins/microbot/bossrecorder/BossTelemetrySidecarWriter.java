@@ -32,7 +32,7 @@ import java.util.Map;
 @Slf4j
 public class BossTelemetrySidecarWriter
 {
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     public static final int MAX_PRE_ROLL_EVENTS = 1000;
     public static final int MAX_PENDING_EVENTS = 1500;
 

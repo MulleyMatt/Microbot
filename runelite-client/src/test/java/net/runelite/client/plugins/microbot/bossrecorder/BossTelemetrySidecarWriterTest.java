@@ -59,7 +59,7 @@ public class BossTelemetrySidecarWriterTest
         JsonParser parser = new JsonParser();
         JsonObject header = parser.parse(lines.get(0)).getAsJsonObject();
         assertEquals("header", header.get("type").getAsString());
-        assertEquals(1, header.get("schema").getAsInt());
+        assertEquals(2, header.get("schema").getAsInt());
         assertEquals("Maggot King", header.get("encounter").getAsString());
         assertFalse(header.has("rsn"));
         assertFalse(header.has("email"));

@@ -16,6 +16,7 @@ import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.IterableHashTable;
+import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.Projectile;
@@ -34,6 +35,10 @@ import net.runelite.api.events.GraphicChanged;
 import net.runelite.api.events.GraphicsObjectCreated;
 import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.InteractingChanged;
+import net.runelite.api.events.MenuOptionClicked;
+import net.runelite.api.events.NpcChanged;
+import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.events.ScriptPostFired;
 import net.runelite.api.events.SoundEffectPlayed;
@@ -55,6 +60,7 @@ import net.runelite.client.input.MouseAdapter;
 import net.runelite.client.input.MouseManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.bossrecorder.BossEncounterRegistry.EncounterInfo;
 import net.runelite.client.plugins.microbot.bossrecorder.BossFightStateMachine.Action;
 import net.runelite.client.plugins.microbot.bossrecorder.BossFightStateMachine.ConfigSnapshot;
@@ -109,6 +115,9 @@ public class BossRecorderPlugin extends Plugin
     private static final long COMBAT_HINT_TTL_MS = 2500L;
     private static final long STALE_FRAME_IN_FLIGHT_NANOS = 2_000_000_000L;
     private static final int MAX_TELEMETRY_SOUNDS_PER_TICK = 20;
+    private static final int MAX_TELEMETRY_MENUS_PER_TICK = 16;
+    private static final int MAX_TELEMETRY_NPCS_PER_TICK = 24;
+    private static final int NEARBY_NPC_TELEMETRY_RANGE = 24;
     private static final int MAX_SEEN_PROJECTILES = 256;
     private static final int SEEN_PROJECTILE_TTL_TICKS = 30;
 
@@ -185,6 +194,10 @@ public class BossRecorderPlugin extends Plugin
     private final IdentityHashMap<Projectile, Integer> seenProjectiles = new IdentityHashMap<>();
     private final Set<Long> seenTickSounds = new HashSet<>();
     private int lastSoundTick = -1;
+    private int menuEventsThisTick;
+    private int lastMenuTick = -1;
+    private int npcEventsThisTick;
+    private int lastNpcEventTick = -1;
     private int lastWornHash;
     private int lastInvHash;
     private boolean hasEmittedWorn;
@@ -534,11 +547,23 @@ public class BossRecorderPlugin extends Plugin
         if (gs == GameState.LOADING)
         {
             seenProjectiles.clear();
+            seenTickSounds.clear();
+            lastSoundTick = -1;
+            menuEventsThisTick = 0;
+            lastMenuTick = -1;
+            npcEventsThisTick = 0;
+            lastNpcEventTick = -1;
             return;
         }
         if (gs == GameState.LOGIN_SCREEN || gs == GameState.HOPPING)
         {
             clearCombatHint();
+            seenTickSounds.clear();
+            lastSoundTick = -1;
+            menuEventsThisTick = 0;
+            lastMenuTick = -1;
+            npcEventsThisTick = 0;
+            lastNpcEventTick = -1;
             List<Action> actions = stateMachine.onLogoutOrShutdown(System.currentTimeMillis(), buildMachineConfig());
             dispatchActions(actions);
             updateSnapshots();
@@ -686,7 +711,7 @@ public class BossRecorderPlugin extends Plugin
             WorldView wv = client.getWorldView(lp.getWorldView());
             if (wv != null)
             {
-                WorldPoint wp = WorldPoint.fromLocalInstance(client, lp, wv.getPlane());
+                WorldPoint wp = WorldPoint.fromLocal(wv, lp.getX(), lp.getY(), wv.getPlane());
                 if (wp != null)
                 {
                     payload.put("pos", Arrays.asList(wp.getX(), wp.getY(), wp.getPlane()));
@@ -784,6 +809,84 @@ public class BossRecorderPlugin extends Plugin
             return;
         }
         recordTelemetrySound(event.getSoundId(), true, event.getRange());
+    }
+
+    @Subscribe
+    public void onNpcSpawned(NpcSpawned event)
+    {
+        if (!isTelemetryActive() || event == null)
+        {
+            return;
+        }
+        emitNearbyNpcTelemetry("spawn", event.getNpc(), -1);
+    }
+
+    @Subscribe
+    public void onNpcDespawned(NpcDespawned event)
+    {
+        if (!isTelemetryActive() || event == null)
+        {
+            return;
+        }
+        emitNearbyNpcTelemetry("despawn", event.getNpc(), -1);
+    }
+
+    @Subscribe
+    public void onNpcChanged(NpcChanged event)
+    {
+        if (!isTelemetryActive() || event == null)
+        {
+            return;
+        }
+        int oldId = event.getOld() != null ? event.getOld().getId() : -1;
+        emitNearbyNpcTelemetry("change", event.getNpc(), oldId);
+    }
+
+    /**
+     * Runs ahead of {@code MicrobotPlugin.onMenuOptionClicked} (priority 0) so we can observe
+     * {@code Microbot.targetMenu != null} before it is cleared. Strictly zero-PII: never logs
+     * menu option or target strings, and skips player-targeted and examine actions.
+     */
+    @Subscribe(priority = 100f)
+    public void onMenuOptionClicked(MenuOptionClicked event)
+    {
+        if (!isTelemetryActive() || event == null)
+        {
+            return;
+        }
+        MenuAction action = event.getMenuAction();
+        if (action == null)
+        {
+            return;
+        }
+        String actionName = action.name();
+        if (action == MenuAction.CANCEL
+            || actionName.contains("PLAYER")
+            || actionName.startsWith("EXAMINE_"))
+        {
+            return;
+        }
+        int tick = client.getTickCount();
+        if (tick != lastMenuTick)
+        {
+            menuEventsThisTick = 0;
+            lastMenuTick = tick;
+        }
+        if (menuEventsThisTick >= MAX_TELEMETRY_MENUS_PER_TICK)
+        {
+            return;
+        }
+        menuEventsThisTick++;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("tick", tick);
+        payload.put("action", actionName);
+        payload.put("opcode", action.getId());
+        payload.put("id", event.getId());
+        payload.put("itemId", event.getItemId());
+        payload.put("param0", event.getParam0());
+        payload.put("param1", event.getParam1());
+        payload.put("synthetic", Microbot.targetMenu != null);
+        emitTelemetry("menu", payload);
     }
 
     @Subscribe
@@ -897,6 +1000,7 @@ public class BossRecorderPlugin extends Plugin
         EncounterInfo nearbyBoss = null;
         EncounterInfo combatBoss = null;
         NPC trackedBossNpc = null;
+        NPC deadOrCorpseBossNpc = null;
         int combatBossNpcIndex = -1;
         boolean trackedAlive = false;
 
@@ -906,8 +1010,25 @@ public class BossRecorderPlugin extends Plugin
         {
             for (NPC npc : worldView.npcs())
             {
-                if (npc == null || npc.isDead())
+                if (npc == null)
                 {
+                    continue;
+                }
+                if (npc.isDead())
+                {
+                    if (deadOrCorpseBossNpc == null)
+                    {
+                        EncounterInfo deadMatch = matchNpcOrHud(npc, hudNpcId, includeSkilling);
+                        boolean matchesActive = deadMatch != null
+                            && stateMachine.getActiveEncounterName() != null
+                            && deadMatch.getCanonicalName().equals(stateMachine.getActiveEncounterName());
+                        boolean isDeadHudNpc = hudNpcId != -1 && npc.getComposition() != null
+                            && npc.getComposition().getId() == hudNpcId;
+                        if (matchesActive || isDeadHudNpc)
+                        {
+                            deadOrCorpseBossNpc = npc;
+                        }
+                    }
                     continue;
                 }
                 EncounterInfo match = matchNpcOrHud(npc, hudNpcId, includeSkilling);
@@ -980,10 +1101,24 @@ public class BossRecorderPlugin extends Plugin
             seenTickSounds.clear();
             lastSoundTick = currentTick;
         }
+        if (currentTick != lastMenuTick)
+        {
+            menuEventsThisTick = 0;
+            lastMenuTick = currentTick;
+        }
+        if (currentTick != lastNpcEventTick)
+        {
+            npcEventsThisTick = 0;
+            lastNpcEventTick = currentTick;
+        }
         if (isTelemetryActive())
         {
             emitContainerSnapshotsIfChanged(false);
-            emitTickTelemetry(currentTick, local, templateRegionId, trackedBossNpc);
+            emitTickTelemetry(
+                currentTick,
+                local,
+                templateRegionId,
+                trackedBossNpc != null ? trackedBossNpc : deadOrCorpseBossNpc);
         }
 
         if (captureActive && config.hideRsnAndPrivateChat())
@@ -1030,8 +1165,6 @@ public class BossRecorderPlugin extends Plugin
         recentCombatHintNpcIndex = -1;
         recentCombatHintTimeMs = 0L;
         seenProjectiles.clear();
-        seenTickSounds.clear();
-        lastSoundTick = -1;
         resetContainerSnapshotHashes();
     }
 
@@ -1118,6 +1251,96 @@ public class BossRecorderPlugin extends Plugin
         emitTelemetry("sound", payload);
     }
 
+    private void emitNearbyNpcTelemetry(String eventType, NPC npc, int oldId)
+    {
+        if (npc == null)
+        {
+            return;
+        }
+        Player local = client.getLocalPlayer();
+        if (local == null)
+        {
+            return;
+        }
+        WorldPoint wp = npc.getWorldLocation();
+        WorldPoint localWp = local.getWorldLocation();
+        if (wp == null || localWp == null || wp.getPlane() != localWp.getPlane())
+        {
+            return;
+        }
+        int chebyshev = Math.max(Math.abs(wp.getX() - localWp.getX()), Math.abs(wp.getY() - localWp.getY()));
+        if (chebyshev > NEARBY_NPC_TELEMETRY_RANGE)
+        {
+            return;
+        }
+        int tick = client.getTickCount();
+        boolean isSnapshot = "snapshot".equals(eventType);
+        if (!isSnapshot)
+        {
+            if (tick != lastNpcEventTick)
+            {
+                npcEventsThisTick = 0;
+                lastNpcEventTick = tick;
+            }
+            if (npcEventsThisTick >= MAX_TELEMETRY_NPCS_PER_TICK)
+            {
+                return;
+            }
+            npcEventsThisTick++;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("tick", tick);
+        payload.put("event", eventType);
+        payload.put("id", npc.getId());
+        if (oldId >= 0)
+        {
+            payload.put("oldId", oldId);
+        }
+        payload.put("index", npc.getIndex());
+        payload.put("name", sanitizeNpcName(npc.getName()));
+        payload.put("pos", Arrays.asList(wp.getX(), wp.getY(), wp.getPlane()));
+        emitTelemetry("npc", payload);
+    }
+
+    private void emitNearbyNpcSnapshot()
+    {
+        WorldView wv = client.getTopLevelWorldView();
+        Player local = client.getLocalPlayer();
+        if (wv == null || local == null)
+        {
+            return;
+        }
+        WorldPoint localWp = local.getWorldLocation();
+        if (localWp == null)
+        {
+            return;
+        }
+        int emitted = 0;
+        for (NPC npc : wv.npcs())
+        {
+            if (emitted >= MAX_TELEMETRY_NPCS_PER_TICK)
+            {
+                break;
+            }
+            if (npc == null)
+            {
+                continue;
+            }
+            WorldPoint wp = npc.getWorldLocation();
+            if (wp == null || wp.getPlane() != localWp.getPlane())
+            {
+                continue;
+            }
+            int chebyshev = Math.max(Math.abs(wp.getX() - localWp.getX()), Math.abs(wp.getY() - localWp.getY()));
+            if (chebyshev > NEARBY_NPC_TELEMETRY_RANGE)
+            {
+                continue;
+            }
+            emitNearbyNpcTelemetry("snapshot", npc, -1);
+            emitted++;
+        }
+    }
+
     private void emitTickTelemetry(int tick, Player local, int templateRegionId, NPC bossNpc)
     {
         HeadIcon overhead = local.getOverheadIcon();
@@ -1138,6 +1361,24 @@ public class BossRecorderPlugin extends Plugin
         {
             payload.put("pos", Arrays.asList(wp.getX(), wp.getY(), wp.getPlane()));
         }
+        LocalPoint destLp = client.getLocalDestinationLocation();
+        if (destLp != null)
+        {
+            WorldView destWv = client.getWorldView(destLp.getWorldView());
+            if (destWv != null)
+            {
+                WorldPoint destWp = WorldPoint.fromLocal(destWv, destLp.getX(), destLp.getY(), destWv.getPlane());
+                if (destWp != null)
+                {
+                    payload.put("destPos", Arrays.asList(destWp.getX(), destWp.getY(), destWp.getPlane()));
+                }
+            }
+        }
+        Actor interacting = local.getInteracting();
+        if (interacting instanceof NPC)
+        {
+            payload.put("interactingNpcId", ((NPC) interacting).getId());
+        }
         if (bossNpc != null)
         {
             Map<String, Object> boss = new LinkedHashMap<>();
@@ -1146,6 +1387,10 @@ public class BossRecorderPlugin extends Plugin
             boss.put("hpRatio", bossNpc.getHealthRatio());
             boss.put("hpScale", bossNpc.getHealthScale());
             boss.put("anim", bossNpc.getAnimation());
+            if (bossNpc.isDead())
+            {
+                boss.put("dead", true);
+            }
             List<Integer> bossSpotAnims = getActiveSpotAnimIds(bossNpc);
             boss.put("spotanim", bossSpotAnims.isEmpty() ? -1 : bossSpotAnims.get(0));
             if (bossSpotAnims.size() > 1)
@@ -1525,6 +1770,7 @@ public class BossRecorderPlugin extends Plugin
                     if (config.writeTelemetrySidecar() && client != null && client.getGameState() == GameState.LOGGED_IN)
                     {
                         emitContainerSnapshotsIfChanged(true);
+                        emitNearbyNpcSnapshot();
                     }
                     break;
                 case FINISH_RECORDING:

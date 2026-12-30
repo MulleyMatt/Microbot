@@ -31,11 +31,11 @@ For full boss/raid/wave fight recordings, full minigame/trial/skilling runs, Goo
 Follow `.agents/skills/create-helper-plugin/references/api-and-research-cheatsheet.md` Section 5 and prefer `.agents/skills/analyze-gameplay-video/scripts/video_prep.py` over ad-hoc OpenCV scripts:
 
 1. **Gameplay `.mp4` clips (`<30s`)**:
-   - If an adjacent `.telemetry.jsonl` sidecar exists, run `python -B .agents/skills/analyze-gameplay-video/scripts/video_prep.py telemetry "<VIDEO>" --json` first.
-   - Use `video_prep.py burst --step 0.3 --rois arena,orbs --scale 1.5` (or `--rois arena,prayer`) around the reported window.
-   - Use `video_prep.py crops --preset boss --full --grid --scale 2` for sharp HUD, compass, buff, prayer, and inventory crops.
+   - If an adjacent `.telemetry.jsonl` sidecar exists, run `python -B .agents/skills/analyze-gameplay-video/scripts/video_prep.py telemetry "<VIDEO>" --json` and `video_prep.py trace "<VIDEO>" --start-tick/--end-tick` first.
+   - Use `video_prep.py burst --step 0.3 --rois "arena;orbs" --scale 1.5 --out "$scratch\burst.png"` (separate coordinate ROIs with `;`; `--out` writes the PNG directly).
+   - Use `video_prep.py crops --time <S> --roi "<ROI>" --scale 2 --out "$scratch\crop.png"` (`--time`/`--at` alias `--stamps`; `--out` writes a single PNG directly) or `--preset boss --full --grid --scale 2 --out-dir "$scratch\crops"`.
    - Use `video_prep.py timeline --roi orbs --step 2 --scale 2` for quick orb/HP timelines.
-   - Inspect extracted PNGs using `read_file` (`MediaResolution: "high"`). Skip `read_file` on silent `.mp4` files.
+   - Copy exact output paths returned by `video_prep.py` JSON stdout instead of retyping UUID scratch paths. Inspect extracted PNGs using `read_file` (`MediaResolution: "high"`). Skip `read_file` on silent `.mp4` files.
 2. **Directional or tile bugs**:
    - Always inspect the minimap compass alongside arena tiles so camera rotation does not hide inverted East/West or Left/Right boss-relative assumptions.
 3. **Gear and inventory screenshots**:

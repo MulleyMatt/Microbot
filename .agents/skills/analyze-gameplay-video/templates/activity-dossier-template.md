@@ -19,6 +19,8 @@
 | Run # | Date | Drive ID / File | Rank / Mode | Time / Rate / Par Delta | Sidecar | Key Takeaway |
 |---|---|---|---|---|---|---|
 
+> Once `Videos Analyzed > 8`, keep full rows for the latest 6–8 runs and collapse older resolved runs into `### Archived Runs` below, retaining every Drive ID and filename stem for deduplication.
+
 ## 2. Observed Setup, Config Modes & Player Preferences (Baseline + Deltas)
 
 - **Config Modes & Toggles**: Not yet recorded.

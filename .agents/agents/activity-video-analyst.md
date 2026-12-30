@@ -37,19 +37,20 @@ You are a specialist minigame, Barracuda Trial, and skilling video analyst for M
    - Use `gdrive readonly ls <FOLDER_ID> --json` only when Drive IDs are needed for deduplication or files are absent locally.
    - Skip `video_prep.py probe` if the parent already provided the probe JSON.
 3. **Telemetry + Silent-Video Fast Path (`video_prep.py`)**:
-   - If a `.telemetry.jsonl` sidecar exists, run `python -B .agents/skills/analyze-gameplay-video/scripts/video_prep.py telemetry "<VIDEO_OR_JSONL>" --json`.
+   - If a `.telemetry.jsonl` sidecar exists, run `python -B .agents/skills/analyze-gameplay-video/scripts/video_prep.py telemetry "<VIDEO_OR_JSONL>" --json` and use `video_prep.py trace` before writing ad-hoc Python scripts.
    - Run `python -B .agents/skills/analyze-gameplay-video/scripts/video_prep.py pack "<VIDEO>" --out-dir "$scratch\pack" --mode activity`.
-   - **If `has_audio: false`**: skip `review.mp4` encoding and skip `read_file` on `.mp4` files. Inspect `opening_setup.png`, `overview_p*.png`, and `calibration_grid.png` with `MediaResolution: "high"`.
+   - **Copy exact paths returned by `video_prep.py` JSON stdout** instead of retyping conversation UUID scratch paths.
+   - **If `has_audio: false`**: skip `review.mp4` encoding and skip `read_file` on `.mp4` files. Inspect `opening_setup.png`, `calibration_grid.png`, and `key_moments_sheet.png` (when a sidecar exists) or `overview_p*.png` with `MediaResolution: "high"`.
    - **If `has_audio: true`**: generate `review.mp4` and read it with `ContentLayers: ["frames", "audio"]` and `MediaResolution: "medium"`, strictly **one video window at a time** and **`<= 60 frames` per call**. Never issue parallel video reads on the same MP4, and never retry a failed/placeholder window more than once before switching to PNG `overview` grids.
 4. **Audit splits, triggers, and overlays (avoid ad-hoc OpenCV scripts)**:
-   - Use `video_prep.py sheet --preset activity --max-tiles 24` across checkpoints, boosts, motes, cooldowns, and triggers.
-   - Use `video_prep.py burst --step 0.3 --rois arena,hud --scale 1.5`, `video_prep.py timeline`, or `video_prep.py crops --preset activity --full --scale 2` around collisions, stuck interactions, or HUD overlaps.
+   - Use `video_prep.py sheet --preset activity --max-tiles 24` (`--time`/`--at` alias `--stamps`) across checkpoints, boosts, motes, cooldowns, and triggers.
+   - Use `video_prep.py burst --step 0.3 --rois "arena;hud" --scale 1.5 --out "$scratch\burst_hit.png"` (separate coordinate ROIs with `;`), `video_prep.py timeline`, or `video_prep.py crops --time <S> --roi "<ROI>" --scale 2 --out "$scratch\crop.png"` around collisions, stuck interactions, or HUD overlaps.
    - Check specifically for native panel overlap, misleading scene boxes/labels, waypoints clipping hazards, unspent boosts/charges, and early-action opportunities.
 5. **Verify disputed mechanics on the OSRS Wiki**:
    - Whenever live evidence conflicts with plugin logic or static entity docs, verify against the OSRS Wiki Parse API (`$headers = @{"User-Agent"="MicrobotHelperResearch/1.0"}`) or `search_web` before reporting.
 6. **Correlate with source code & handle short multi-run batches**:
    - Map every confirmed finding to exact Java `file:line` references and estimated seconds saved or XP/hr impact.
-   - When assigned 2–3 short runs of the same activity, analyze sequentially in one pass and output a unified cross-run report with one combined `DOSSIER DELTA`.
+   - When assigned up to 3 same-activity runs up to **8 min each**, analyze sequentially in one pass and output a unified cross-run report with one combined `DOSSIER DELTA`.
 
 # Required Output Format
 
