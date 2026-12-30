@@ -171,6 +171,8 @@ public class DoomSceneOverlay extends Overlay
         String tag = "STAND IN EARTHEN SHIELD".equals(rec.getGuidance()) ? "SHIELD"
                 : "HIDE BEHIND BOULDER".equals(rec.getGuidance()) ? "COVER"
                 : "STEP ON 1ST ROCK SHADOWS".equals(rec.getGuidance()) ? "1ST ROCK"
+                : rec.getGuidance() != null && rec.getGuidance().startsWith("MELEE PUNISH") ? "PUNISH"
+                : rec.getGuidance() != null && rec.getGuidance().startsWith("NO COVER") ? "RUN"
                 : "SAFE";
 
         int index = 0;

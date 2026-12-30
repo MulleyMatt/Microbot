@@ -174,6 +174,8 @@ public class DoomPlugin extends Plugin
     );
 
     public static final int SHOCKWAVE_PREP_TICKS = 20;
+    public static final int BEAM_CHARGE_TICKS = 13;
+    public static final int CAR_SLAM_WINDUP_TICKS = 6;
     public static final int DEATH_CHARGE_REQUIRED_MAGIC = 80;
     public static final int DEATH_CHARGE_COOLDOWN_TICKS = 5;
     public static final int MECHANIC_ALERT_COOLDOWN_TICKS = 3;
@@ -394,6 +396,15 @@ public class DoomPlugin extends Plugin
     private boolean meleePunishActive;
 
     @Getter
+    private volatile int beamTicksRemaining;
+
+    @Getter
+    private volatile int carSlamTicksRemaining;
+
+    @Getter
+    private volatile DoomGearSwitcher.GearRole hudGearRole = DoomGearSwitcher.GearRole.MAIN_RANGED;
+
+    @Getter
     private int shockwaveTicksRemaining;
 
     @Getter
@@ -431,6 +442,9 @@ public class DoomPlugin extends Plugin
     private boolean pendingPrayerUrgentRetry;
     private int droppedOverheadRetriesThisTick;
     private long lastDroppedOverheadRetryMs;
+    private int beamStartedTick = Integer.MIN_VALUE;
+    private int carSlamStartedTick = Integer.MIN_VALUE;
+    private boolean carSlamLatchActive;
     private int totalTicks;
     private int orbSequenceCounter;
     private int lastLarvaLockTick = Integer.MIN_VALUE;
@@ -537,7 +551,8 @@ public class DoomPlugin extends Plugin
         halberdSafeDragRingTiles.clear();
         carEyeTemplate = null;
         safeTileRecommendation = null;
-        meleePunishActive = false;
+        clearMeleePunishBeam();
+        clearCarSlamCountdown();
         shockwaveActiveAnim = false;
         shockwaveTicksRemaining = 0;
         lastOrbPrayer = null;
@@ -549,6 +564,7 @@ public class DoomPlugin extends Plugin
         consecutiveMeleeRangeTicks = 0;
         needFreeSlotForTwoHandedSwitch = false;
         desiredGearRole = DoomGearSwitcher.GearRole.MAIN_RANGED;
+        hudGearRole = DoomGearSwitcher.GearRole.MAIN_RANGED;
         prayerDebouncer.reset();
         offensivePrayerDebouncer.reset();
         gearSwitcher.reset();
@@ -640,6 +656,8 @@ public class DoomPlugin extends Plugin
             earthenShieldSafeTiles.clear();
             carTrampleLaneTiles.clear();
             carEyeTemplate = null;
+            clearMeleePunishBeam();
+            clearCarSlamCountdown();
             prayerDebouncer.reset();
             offensivePrayerDebouncer.reset();
         }
@@ -661,7 +679,11 @@ public class DoomPlugin extends Plugin
             updateDelveLevelFromNpc(npc);
             if (id != NpcID.DOM_BOSS)
             {
-                meleePunishActive = false;
+                clearMeleePunishBeam();
+            }
+            if (id != NpcID.DOM_BOSS_BURROWED)
+            {
+                clearCarSlamCountdown();
             }
             activateFightIfNeeded();
         }
@@ -701,7 +723,11 @@ public class DoomPlugin extends Plugin
             updateDelveLevelFromNpc(npc);
             if (npc.getId() != NpcID.DOM_BOSS)
             {
-                meleePunishActive = false;
+                clearMeleePunishBeam();
+            }
+            if (npc.getId() != NpcID.DOM_BOSS_BURROWED)
+            {
+                clearCarSlamCountdown();
             }
         }
     }
@@ -748,11 +774,7 @@ public class DoomPlugin extends Plugin
         if ((anim == AnimationID.DOM_BEAM_CHARGE || anim == AnimationID.DOM_BEAM_CHARGE_LOOP)
                 && npc.getId() == NpcID.DOM_BOSS)
         {
-            if (!meleePunishActive)
-            {
-                meleePunishActive = true;
-                triggerMechanicSoundAlert();
-            }
+            startMeleePunishBeam();
             activateFightIfNeeded();
             handleAutoGearSwitch();
         }
@@ -760,9 +782,13 @@ public class DoomPlugin extends Plugin
         {
             if (meleePunishActive)
             {
-                meleePunishActive = false;
+                clearMeleePunishBeam();
                 handleAutoGearSwitch();
             }
+        }
+        else if (anim == AnimationID.DOM_BURROWED_EXPLOSION && npc.getId() == NpcID.DOM_BOSS_BURROWED)
+        {
+            startCarSlamCountdown();
         }
         else if (anim == AnimationID.DOM_AREA_CHARGE || anim == AnimationID.DOM_AREA_CHARGE_LOOP)
         {
@@ -786,16 +812,12 @@ public class DoomPlugin extends Plugin
         {
             if (doomNpc.hasSpotAnim(SpotanimID.VFX_BEAM_CHARGE_UP_01) && doomNpc.getId() == NpcID.DOM_BOSS)
             {
-                if (!meleePunishActive)
-                {
-                    meleePunishActive = true;
-                    triggerMechanicSoundAlert();
-                }
+                startMeleePunishBeam();
                 handleAutoGearSwitch();
             }
             else if (doomNpc.hasSpotAnim(SpotanimID.VFX_DOOM_MOUND_BEAM_CANCEL))
             {
-                meleePunishActive = false;
+                clearMeleePunishBeam();
                 handleAutoGearSwitch();
             }
             return;
@@ -1296,7 +1318,9 @@ public class DoomPlugin extends Plugin
     {
         Player local = client.getLocalPlayer();
         WorldPoint playerTemplate = local != null ? toTemplateWorldPoint(local.getLocalLocation()) : null;
-        boolean inRegion = DoomArenaSolver.isInDoomArenaRegion(playerTemplate);
+        WorldView topWv = client.getTopLevelWorldView();
+        boolean inInstance = topWv != null && topWv.isInstance();
+        boolean inRegion = DoomArenaSolver.isInDoomArenaRegion(playerTemplate, inInstance);
         if (inRegion)
         {
             activeArenaRegionId = playerTemplate.getRegionID();
@@ -1514,35 +1538,52 @@ public class DoomPlugin extends Plugin
         boolean hasRangeMageOverhead = hasRangeAndMageOverhead(doomNpc.getOverheadSpriteIds());
         if (bossId == NpcID.DOM_BOSS && hasRangeMageOverhead)
         {
-            if (!meleePunishActive)
-            {
-                meleePunishActive = true;
-                triggerMechanicSoundAlert();
-            }
+            startMeleePunishBeam();
         }
         else if (bossId != NpcID.DOM_BOSS
                 || (doomNpc.getAnimation() != AnimationID.DOM_BEAM_CHARGE
                 && doomNpc.getAnimation() != AnimationID.DOM_BEAM_CHARGE_LOOP
                 && !doomNpc.hasSpotAnim(SpotanimID.VFX_BEAM_CHARGE_UP_01)))
         {
-            meleePunishActive = false;
+            clearMeleePunishBeam();
+        }
+
+        if (meleePunishActive && beamTicksRemaining > 0 && totalTicks > beamStartedTick)
+        {
+            beamTicksRemaining--;
         }
 
         if (bossId == NpcID.DOM_BOSS_BURROWED)
         {
             phase = DoomPhase.BURROW_CAR;
             shockwaveActiveAnim = false;
+            boolean slamActive = doomNpc.getAnimation() == AnimationID.DOM_BURROWED_EXPLOSION
+                    || doomNpc.hasSpotAnim(SpotanimID.VFX_DOM_BURROWED_EXPLOSION);
+            if (carSlamTicksRemaining > 0 && totalTicks > carSlamStartedTick)
+            {
+                carSlamTicksRemaining--;
+            }
+            if (!slamActive)
+            {
+                carSlamLatchActive = false;
+            }
+            else if (!carSlamLatchActive && carSlamTicksRemaining == 0)
+            {
+                startCarSlamCountdown();
+            }
         }
         else if (bossId == NpcID.DOM_BOSS_SHIELDED)
         {
             phase = DoomPhase.SHIELD;
             shockwaveActiveAnim = false;
+            clearCarSlamCountdown();
         }
         else if (earthenShieldNpc != null || shockwaveActiveAnim
                 || doomNpc.getAnimation() == AnimationID.DOM_AREA_CHARGE
                 || doomNpc.getAnimation() == AnimationID.DOM_AREA_CHARGE_LOOP)
         {
             phase = DoomPhase.SHOCKWAVE_ACTIVE;
+            clearCarSlamCountdown();
             if (earthenShieldNpc == null
                     && doomNpc.getAnimation() != AnimationID.DOM_AREA_CHARGE
                     && doomNpc.getAnimation() != AnimationID.DOM_AREA_CHARGE_LOOP)
@@ -1553,15 +1594,54 @@ public class DoomPlugin extends Plugin
         else if (!volatileEarthNpcs.isEmpty())
         {
             phase = DoomPhase.SHOCKWAVE_PREP;
+            clearCarSlamCountdown();
         }
         else if (meleePunishActive)
         {
             phase = DoomPhase.MELEE_PUNISH;
+            clearCarSlamCountdown();
         }
         else
         {
             phase = DoomPhase.STANDARD;
+            clearCarSlamCountdown();
         }
+    }
+
+    private void startMeleePunishBeam()
+    {
+        if (!meleePunishActive)
+        {
+            meleePunishActive = true;
+            beamTicksRemaining = BEAM_CHARGE_TICKS;
+            beamStartedTick = totalTicks;
+            triggerMechanicSoundAlert();
+        }
+    }
+
+    private void clearMeleePunishBeam()
+    {
+        meleePunishActive = false;
+        beamTicksRemaining = 0;
+        beamStartedTick = Integer.MIN_VALUE;
+    }
+
+    private void startCarSlamCountdown()
+    {
+        if (!carSlamLatchActive && carSlamTicksRemaining <= 0)
+        {
+            carSlamLatchActive = true;
+            carSlamTicksRemaining = CAR_SLAM_WINDUP_TICKS;
+            carSlamStartedTick = totalTicks;
+            triggerMechanicSoundAlert();
+        }
+    }
+
+    private void clearCarSlamCountdown()
+    {
+        carSlamTicksRemaining = 0;
+        carSlamStartedTick = Integer.MIN_VALUE;
+        carSlamLatchActive = false;
     }
 
     public static boolean hasRangeAndMageOverhead(short[] overheadSpriteIds)
@@ -1706,7 +1786,10 @@ public class DoomPlugin extends Plugin
                 earthenShieldSafeTiles,
                 carTrampleLaneTiles,
                 blockedTiles,
-                !rockLaunchProjectiles.isEmpty()
+                !rockLaunchProjectiles.isEmpty(),
+                carSlamTicksRemaining > 0,
+                shockwaveTicksRemaining,
+                beamTicksRemaining
         );
     }
 
@@ -2674,6 +2757,22 @@ public class DoomPlugin extends Plugin
             return;
         }
         desiredGearRole = role;
+        DoomGearSwitcher.GearRole displayRole = DoomGearSwitcher.resolveDesiredGearRole(
+                inActiveFight,
+                phase,
+                larvaId,
+                larvaOverheads,
+                lockedLarvaRole,
+                hasLivingLarvaeOrHold,
+                true,
+                true,
+                true,
+                true,
+                hasCarGear,
+                hasMagicLarvaGear,
+                hasMeleeLarvaGear
+        );
+        hudGearRole = displayRole != null ? displayRole : role;
 
         List<String> entries = getConfiguredGearEntries(role);
         if (entries.isEmpty())
@@ -2800,6 +2899,8 @@ public class DoomPlugin extends Plugin
     {
         if (isPlayerAdjacentToBoss()
                 && phase != DoomPhase.MELEE_PUNISH
+                && phase != DoomPhase.SHIELD
+                && phase != DoomPhase.BURROW_CAR
                 && phase != DoomPhase.IDLE
                 && phase != DoomPhase.DELVE_COMPLETE)
         {

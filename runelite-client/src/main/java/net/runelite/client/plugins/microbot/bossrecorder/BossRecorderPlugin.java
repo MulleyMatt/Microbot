@@ -1033,7 +1033,7 @@ public class BossRecorderPlugin extends Plugin
         int templateRegionId = resolveTemplateRegionId(local);
         boolean includeSkilling = config.includeSkillingBosses();
         EncounterInfo regionEncounter = BossEncounterRegistry.matchRegion(
-            templateRegionId, includeSkilling, excludeNpcsCache);
+            templateRegionId, isLocalInInstance(local), includeSkilling, excludeNpcsCache);
         if (regionEncounter != null)
         {
             lastRegionEncounterName = regionEncounter.getCanonicalName();
@@ -1602,6 +1602,21 @@ public class BossRecorderPlugin extends Plugin
         {
             mgr.submitTelemetry(new TelemetryEvent(System.nanoTime(), type, payload));
         }
+    }
+
+    private boolean isLocalInInstance(Player local)
+    {
+        LocalPoint lp = local != null ? local.getLocalLocation() : null;
+        if (lp != null)
+        {
+            WorldView wv = client.getWorldView(lp.getWorldView());
+            if (wv != null)
+            {
+                return wv.isInstance();
+            }
+        }
+        WorldView top = client.getTopLevelWorldView();
+        return top != null && top.isInstance();
     }
 
     private int resolveTemplateRegionId(Player local)

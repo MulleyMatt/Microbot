@@ -3,6 +3,8 @@ package net.runelite.client.plugins.microbot.doom.overlays;
 import net.runelite.api.Client;
 import net.runelite.api.Prayer;
 import net.runelite.api.Skill;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.doom.DoomArenaSolver;
 import net.runelite.client.plugins.microbot.doom.DoomConfig;
 import net.runelite.client.plugins.microbot.doom.DoomPhase;
@@ -66,20 +68,40 @@ public class DoomFlashOverlay extends Overlay
         if (phase == DoomPhase.MELEE_PUNISH)
         {
             baseColor = new Color(255, 65, 65);
-            bannerText = "MELEE PUNISH DOOM!";
+            bannerText = plugin.getBeamTicksRemaining() > 0
+                    ? "MELEE PUNISH IN " + plugin.getBeamTicksRemaining() + "T!"
+                    : "MELEE PUNISH DOOM!";
         }
-        else if (phase == DoomPhase.SHOCKWAVE_ACTIVE && rec != null && rec.isPlayerInDanger())
+        else if ((phase == DoomPhase.SHOCKWAVE_ACTIVE
+                || (plugin.getEarthenShieldNpc() != null
+                && plugin.getShockwaveTicksRemaining() > 0
+                && plugin.getShockwaveTicksRemaining() <= 3))
+                && (rec == null || rec.isPlayerInDanger()))
         {
             baseColor = new Color(60, 255, 130);
-            bannerText = "STAND IN EARTHEN SHIELD!";
+            bannerText = plugin.getShockwaveTicksRemaining() > 0
+                    ? "STAND IN EARTHEN SHIELD! (" + plugin.getShockwaveTicksRemaining() + "T)"
+                    : "STAND IN EARTHEN SHIELD!";
         }
         else if (phase == DoomPhase.SHOCKWAVE_PREP
                 && plugin.getShockwaveTicksRemaining() > 0
                 && plugin.getShockwaveTicksRemaining() <= 6
                 && plugin.getEarthenShieldNpc() == null)
         {
-            baseColor = new Color(255, 185, 45);
+            baseColor = plugin.getShockwaveTicksRemaining() <= 3
+                    ? new Color(255, 95, 35)
+                    : new Color(255, 185, 45);
             bannerText = "SHOCKWAVE IN " + plugin.getShockwaveTicksRemaining() + "T - HIT 2 EARTHS!";
+        }
+        else if (phase == DoomPhase.BURROW_CAR
+                && plugin.getCarSlamTicksRemaining() > 0
+                && (rec == null || rec.isPlayerInDanger()))
+        {
+            baseColor = new Color(255, 75, 40);
+            String action = rec != null && "HIDE BEHIND BOULDER".equals(rec.getGuidance())
+                    ? "HIDE BEHIND BOULDER!"
+                    : "NO COVER - RUN!";
+            bannerText = "CAR SLAM IN " + plugin.getCarSlamTicksRemaining() + "T - " + action;
         }
         else if (rec != null && rec.isPlayerInDanger())
         {
@@ -143,7 +165,19 @@ public class DoomFlashOverlay extends Overlay
         FontMetrics fm = graphics.getFontMetrics();
         int textWidth = fm.stringWidth(bannerText);
         int tx = bounds.x + (bounds.width - textWidth) / 2;
-        int ty = bounds.y + 52;
+        int ty = resolveBannerBaselineY(client, bounds, fm.getAscent());
+
+        int padX = 10;
+        int padY = 5;
+        graphics.setColor(new Color(0, 0, 0, 165));
+        graphics.fillRoundRect(
+                tx - padX,
+                ty - fm.getAscent() - padY,
+                textWidth + padX * 2,
+                fm.getAscent() + fm.getDescent() + padY * 2,
+                10,
+                10
+        );
 
         graphics.setColor(new Color(0, 0, 0, 210));
         graphics.drawString(bannerText, tx + 1, ty + 1);
@@ -152,5 +186,31 @@ public class DoomFlashOverlay extends Overlay
         graphics.setFont(prevFont);
 
         return null;
+    }
+
+    public static int resolveBannerBaselineY(Client client, Rectangle bounds, int fontAscent)
+    {
+        if (bounds == null)
+        {
+            return 88;
+        }
+        int minY = bounds.y + 88;
+        int y = minY;
+        if (client != null)
+        {
+            Widget hpWidget = client.getWidget(InterfaceID.HpbarHud.OUTER_BORDER);
+            Rectangle hpBounds = hpWidget != null && !hpWidget.isHidden() ? hpWidget.getBounds() : null;
+            if (hpBounds == null || hpBounds.height <= 0)
+            {
+                hpWidget = client.getWidget(InterfaceID.HpbarHud.HP);
+                hpBounds = hpWidget != null && !hpWidget.isHidden() ? hpWidget.getBounds() : null;
+            }
+            if (hpBounds != null && hpBounds.height > 0)
+            {
+                y = Math.max(minY, hpBounds.y + hpBounds.height + fontAscent + 8);
+            }
+        }
+        int maxY = bounds.y + Math.min(180, Math.max(88, bounds.height / 3));
+        return Math.min(y, maxY);
     }
 }

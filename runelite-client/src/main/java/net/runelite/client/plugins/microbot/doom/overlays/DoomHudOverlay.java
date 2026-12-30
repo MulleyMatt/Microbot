@@ -6,6 +6,7 @@ import net.runelite.api.Skill;
 import net.runelite.client.plugins.microbot.doom.DoomArenaSolver;
 import net.runelite.client.plugins.microbot.doom.DoomBankInterface;
 import net.runelite.client.plugins.microbot.doom.DoomConfig;
+import net.runelite.client.plugins.microbot.doom.DoomGearSwitcher;
 import net.runelite.client.plugins.microbot.doom.DoomGrandExchangeInterface;
 import net.runelite.client.plugins.microbot.doom.DoomPhase;
 import net.runelite.client.plugins.microbot.doom.DoomPlugin;
@@ -138,11 +139,36 @@ public class DoomHudOverlay extends OverlayPanel
                     .build());
         }
 
+        DoomGearSwitcher.GearRole displayRole = plugin.getHudGearRole() != null
+                ? plugin.getHudGearRole()
+                : plugin.getDesiredGearRole();
+        Color roleColor = displayRole == DoomGearSwitcher.GearRole.MELEE_PUNISH
+                ? new Color(255, 110, 80)
+                : Color.CYAN;
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Gear Role:")
-                .right(plugin.getDesiredGearRole() != null ? plugin.getDesiredGearRole().getDisplayName() : "-")
-                .rightColor(Color.CYAN)
+                .right(displayRole != null ? displayRole.getDisplayName() : "-")
+                .rightColor(roleColor)
                 .build());
+
+        if (plugin.getBeamTicksRemaining() > 0)
+        {
+            int beamTicks = plugin.getBeamTicksRemaining();
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Beam:")
+                    .right(beamTicks + "t")
+                    .rightColor(beamTicks <= 5 ? Color.RED : Color.ORANGE)
+                    .build());
+        }
+
+        if (plugin.getCarSlamTicksRemaining() > 0)
+        {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("Car Slam:")
+                    .right(plugin.getCarSlamTicksRemaining() + "t")
+                    .rightColor(new Color(255, 85, 45))
+                    .build());
+        }
 
         if (plugin.isNeedFreeSlotForTwoHandedSwitch())
         {

@@ -1128,6 +1128,147 @@ public class DoomPluginTest
         assertEquals(0, spyPlugin.getConsecutiveMeleeRangeTicks());
     }
 
+    @Test
+    public void testBeamAndCarSlamCountdownsHudRoleDecouplingPhaseResetsAndBannerClearance() throws Exception
+    {
+        DoomPlugin plugin = new DoomPlugin();
+        Client client = mock(Client.class);
+        Player local = mock(Player.class);
+        WorldView wv = mock(WorldView.class);
+        when(local.isDead()).thenReturn(false);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getTopLevelWorldView()).thenReturn(wv);
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenReturn(80);
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenReturn(99);
+
+        DoomConfig manualCfg = new DoomConfig()
+        {
+            @Override
+            public boolean autoGearSwitch()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSwitchMeleePunish()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean enableSoundAlerts()
+            {
+                return false;
+            }
+        };
+
+        setField(plugin, "client", client);
+        setField(plugin, "bankInterface", mock(DoomBankInterface.class));
+        setField(plugin, "config", manualCfg);
+        setField(plugin, "inDoomArena", true);
+        setField(plugin, "inActiveFight", true);
+
+        // 1. Beam 13t countdown starts on DOM_BEAM_CHARGE, decrements on next tick, clears on DOM_BEAM_CANCEL
+        NPC boss = mock(NPC.class);
+        when(boss.getId()).thenReturn(NpcID.DOM_BOSS);
+        when(boss.getAnimation()).thenReturn(net.runelite.api.gameval.AnimationID.DOM_BEAM_CHARGE);
+        when(boss.getOverheadSpriteIds()).thenReturn(new short[]{(short) HeadIcon.RANGE_MAGE.ordinal()});
+        setField(plugin, "doomNpc", boss);
+        setField(plugin, "totalTicks", 10);
+
+        java.lang.reflect.Method refreshPhase = DoomPlugin.class.getDeclaredMethod("refreshPhaseAndTimers");
+        refreshPhase.setAccessible(true);
+
+        net.runelite.api.events.AnimationChanged animEv = new net.runelite.api.events.AnimationChanged();
+        animEv.setActor(boss);
+        plugin.onAnimationChanged(animEv);
+        assertEquals(DoomPlugin.BEAM_CHARGE_TICKS, plugin.getBeamTicksRemaining());
+
+        // Decoupled hudGearRole shows MELEE_PUNISH even with autoGearSwitch=false and autoSwitchMeleePunish=false
+        refreshPhase.invoke(plugin);
+        assertEquals(DoomPhase.MELEE_PUNISH, plugin.getPhase());
+        java.lang.reflect.Method handleGear = DoomPlugin.class.getDeclaredMethod("handleAutoGearSwitch");
+        handleGear.setAccessible(true);
+        handleGear.invoke(plugin);
+        assertEquals(DoomGearSwitcher.GearRole.MAIN_RANGED, plugin.getDesiredGearRole());
+        assertEquals(DoomGearSwitcher.GearRole.MELEE_PUNISH, plugin.getHudGearRole());
+
+        setField(plugin, "totalTicks", 11);
+        refreshPhase.invoke(plugin);
+        assertEquals(DoomPlugin.BEAM_CHARGE_TICKS - 1, plugin.getBeamTicksRemaining());
+
+        when(boss.getAnimation()).thenReturn(net.runelite.api.gameval.AnimationID.DOM_BEAM_CANCEL);
+        plugin.onAnimationChanged(animEv);
+        assertEquals(0, plugin.getBeamTicksRemaining());
+
+        // 2. Car Slam 6t countdown starts on DOM_BURROWED_EXPLOSION, decrements in BURROW_CAR, resets in SHIELD
+        when(boss.getId()).thenReturn(NpcID.DOM_BOSS_BURROWED);
+        when(boss.getAnimation()).thenReturn(net.runelite.api.gameval.AnimationID.DOM_BURROWED_EXPLOSION);
+        setField(plugin, "totalTicks", 20);
+        plugin.onAnimationChanged(animEv);
+        assertEquals(DoomPlugin.CAR_SLAM_WINDUP_TICKS, plugin.getCarSlamTicksRemaining());
+
+        setField(plugin, "totalTicks", 21);
+        refreshPhase.invoke(plugin);
+        assertEquals(DoomPlugin.CAR_SLAM_WINDUP_TICKS - 1, plugin.getCarSlamTicksRemaining());
+
+        // Countdown reaches 0 at tick 26 and does NOT re-trigger while DOM_BURROWED_EXPLOSION lingers
+        for (int t = 22; t <= 27; t++)
+        {
+            setField(plugin, "totalTicks", t);
+            refreshPhase.invoke(plugin);
+        }
+        assertEquals(0, plugin.getCarSlamTicksRemaining());
+
+        // Clearing animation/spotanim releases the latch so a subsequent slam starts cleanly
+        when(boss.getAnimation()).thenReturn(-1);
+        setField(plugin, "totalTicks", 28);
+        refreshPhase.invoke(plugin);
+        when(boss.getAnimation()).thenReturn(net.runelite.api.gameval.AnimationID.DOM_BURROWED_EXPLOSION);
+        setField(plugin, "totalTicks", 29);
+        refreshPhase.invoke(plugin);
+        assertEquals(DoomPlugin.CAR_SLAM_WINDUP_TICKS, plugin.getCarSlamTicksRemaining());
+
+        when(boss.getId()).thenReturn(NpcID.DOM_BOSS_SHIELDED);
+        when(boss.getAnimation()).thenReturn(-1);
+        refreshPhase.invoke(plugin);
+        assertEquals(DoomPhase.SHIELD, plugin.getPhase());
+        assertEquals(0, plugin.getCarSlamTicksRemaining());
+
+        // LOADING clears meleePunishActive as well as both countdowns
+        setField(plugin, "meleePunishActive", true);
+        setField(plugin, "beamTicksRemaining", 9);
+        setField(plugin, "carSlamTicksRemaining", 4);
+        net.runelite.api.events.GameStateChanged loadingEv = new net.runelite.api.events.GameStateChanged();
+        loadingEv.setGameState(GameState.LOADING);
+        plugin.onGameStateChanged(loadingEv);
+        assertFalse(plugin.isMeleePunishActive());
+        assertEquals(0, plugin.getBeamTicksRemaining());
+        assertEquals(0, plugin.getCarSlamTicksRemaining());
+
+        // 3. Melee linger counter resets during SHIELD and BURROW_CAR
+        setField(plugin, "consecutiveMeleeRangeTicks", 5);
+        plugin.updateMeleeLingerAlert();
+        assertEquals(0, plugin.getConsecutiveMeleeRangeTicks());
+
+        setField(plugin, "phase", DoomPhase.BURROW_CAR);
+        setField(plugin, "consecutiveMeleeRangeTicks", 7);
+        plugin.updateMeleeLingerAlert();
+        assertEquals(0, plugin.getConsecutiveMeleeRangeTicks());
+
+        // 4. DoomFlashOverlay banner baseline clears HpbarHud.OUTER_BORDER and respects >= 88 floor
+        Rectangle bounds = new Rectangle(0, 0, 1252, 792);
+        assertEquals(88, DoomFlashOverlay.resolveBannerBaselineY(null, bounds, 16));
+
+        Widget hpOuter = mock(Widget.class);
+        when(hpOuter.isHidden()).thenReturn(false);
+        when(hpOuter.getBounds()).thenReturn(new Rectangle(400, 10, 450, 70));
+        when(client.getWidget(InterfaceID.HpbarHud.OUTER_BORDER)).thenReturn(hpOuter);
+        assertEquals(104, DoomFlashOverlay.resolveBannerBaselineY(client, bounds, 16));
+    }
+
     private static Object getField(Object target, String name) throws Exception
     {
         Field f = target.getClass().getDeclaredField(name);

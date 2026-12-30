@@ -19,6 +19,7 @@ public final class BossEncounterRegistry
     public static final int TOA_VAULT_REGION_ID = 14672;
     public static final int TOA_LOBBY_REGION_ID = 13454;
     public static final int TOA_NEXUS_REGION_ID = 14160;
+    public static final int DOOM_SHARED_LOBBY_REGION_ID = 5269;
     public static final int COLOSSEUM_REGION_ID = 7216;
     public static final int COLOSSEUM_LOBBY_REGION_ID = 7316;
     public static final int GAUNTLET_LOBBY_REGION_ID = 12127;
@@ -347,6 +348,19 @@ public final class BossEncounterRegistry
             }
         }
         return Collections.unmodifiableSet(result);
+    }
+
+    public static EncounterInfo matchRegion(
+        int regionId,
+        boolean isInstance,
+        boolean includeSkillingBosses,
+        Set<String> excludedNormalized)
+    {
+        if (regionId == DOOM_SHARED_LOBBY_REGION_ID && !isInstance)
+        {
+            return null;
+        }
+        return matchRegion(regionId, includeSkillingBosses, excludedNormalized);
     }
 
     public static EncounterInfo matchRegion(

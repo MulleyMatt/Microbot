@@ -250,4 +250,76 @@ public class DoomArenaSolverTest
 
         assertEquals(sample.getTemplatePoint(), DoomArenaSolver.resolveRockblockMarkerPoint(sample, 9999));
     }
+
+    @Test
+    public void testCarSlamRayProjectionNoFalseSafeMeleePunishUrgentShieldAndInstanceGuard()
+    {
+        // 1. Instance-aware region 5269 excludes non-instanced surface lobby
+        assertFalse(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(5269, 33, 17, 0), false));
+        assertTrue(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(5269, 31, 37, 0), true));
+        assertTrue(DoomArenaSolver.isInDoomArenaRegion(WorldPoint.fromRegion(13668, 31, 37, 0), false));
+
+        // 2. Off-axis ray projection in region 14180 avoids 45-degree diagonal clamping
+        WorldPoint slamCenter = wp(31, 37);
+        WorldPoint rock = wp(22, 39); // dx=-9, dy=+2 -> ray west-northwest, NOT diagonal SW/NW
+        Set<WorldPoint> cover = DoomArenaSolver.getCarSlamBoulderCoverTiles(
+                slamCenter,
+                Collections.singleton(rock),
+                Collections.emptySet(),
+                Collections.emptySet(),
+                DoomArenaSolver.getFootprintTiles(wp(29, 35), 5)
+        );
+        assertTrue("Expected (21,39) behind rock", cover.contains(wp(21, 39)));
+        assertTrue("Expected (20,39) behind rock", cover.contains(wp(20, 39)));
+        assertTrue("Expected (19,40) behind rock", cover.contains(wp(19, 40)));
+        assertFalse("Must not include 45-deg diagonal (21,40)", cover.contains(wp(21, 40)));
+        assertFalse("Must not include 45-deg diagonal (20,41)", cover.contains(wp(20, 41)));
+
+        // 3. Active Car Slam with no boulders never falls through to SAFE
+        DoomArenaSolver.SafeTileRecommendation noCover = DoomArenaSolver.computeDynamicSafeTiles(
+                wp(26, 37), wp(29, 35), 5, DoomPhase.BURROW_CAR, 6,
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, true, 0, 0
+        );
+        assertEquals("NO COVER - RUN AWAY!", noCover.getGuidance());
+        assertTrue(noCover.isPlayerInDanger());
+
+        // 4. MELEE_PUNISH recommends adjacent melee tiles and includes beam countdown
+        DoomArenaSolver.SafeTileRecommendation punish = DoomArenaSolver.computeDynamicSafeTiles(
+                wp(25, 37), wp(29, 35), 5, DoomPhase.MELEE_PUNISH, 6,
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, 0, 4
+        );
+        assertEquals("MELEE PUNISH! (4t)", punish.getGuidance());
+        assertTrue(punish.isPlayerInDanger());
+        assertFalse(punish.getSafeTiles().isEmpty());
+        for (WorldPoint tile : punish.getSafeTiles())
+        {
+            assertEquals(1, DoomArenaSolver.distanceToFootprint(tile, wp(29, 35), 5));
+        }
+
+        // 5. Imminent Shockwave (<= 3t) prioritizes Earthen Shield even when rocks cover shield tiles
+        Set<WorldPoint> shield = DoomArenaSolver.getEarthenShieldSafeTiles(wp(35, 35), 3);
+        DoomArenaSolver.SafeTileRecommendation urgentShield = DoomArenaSolver.computeDynamicSafeTiles(
+                wp(26, 37), wp(29, 35), 5, DoomPhase.SHOCKWAVE_ACTIVE, 6,
+                shield, Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), shield, Collections.emptySet(),
+                Collections.emptySet(), false, false, 2, 0
+        );
+        assertEquals("STAND IN EARTHEN SHIELD", urgentShield.getGuidance());
+        assertTrue(urgentShield.isPlayerInDanger());
+        assertFalse(urgentShield.getSafeTiles().isEmpty());
+
+        // 6. BURROW_CAR adjacent guidance reads DODGE CAR!
+        DoomArenaSolver.SafeTileRecommendation carAdj = DoomArenaSolver.computeDynamicSafeTiles(
+                wp(28, 37), wp(29, 35), 5, DoomPhase.BURROW_CAR, 5,
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptySet(), false, false, 0, 0
+        );
+        assertEquals("DODGE CAR!", carAdj.getGuidance());
+        assertTrue(carAdj.isPlayerInDanger());
+    }
 }

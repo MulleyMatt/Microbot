@@ -26,6 +26,12 @@ public class BossEncounterRegistryTest
 
         assertRegionMatches(11645, "Maggot King", false, false, false);
         assertRegionMatches(5269, "Doom of Mokhaiotl", true, false, true);
+        assertNull(BossEncounterRegistry.matchRegion(5269, false, false, EMPTY));
+        EncounterInfo instancedDoom = BossEncounterRegistry.matchRegion(5269, true, false, EMPTY);
+        assertNotNull(instancedDoom);
+        assertEquals("Doom of Mokhaiotl", instancedDoom.getCanonicalName());
+        assertTrue(instancedDoom.isContinuousRun());
+        assertTrue(instancedDoom.isAutoStartOnRegionEntry());
         assertRegionMatches(13668, "Doom of Mokhaiotl", true, false, true);
         assertRegionMatches(14180, "Doom of Mokhaiotl", true, false, true);
         assertNpcMatches("Doom of Mokhaiotl", "Doom of Mokhaiotl");

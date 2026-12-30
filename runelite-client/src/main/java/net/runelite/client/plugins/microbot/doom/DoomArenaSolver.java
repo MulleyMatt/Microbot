@@ -133,13 +133,26 @@ public final class DoomArenaSolver
 
     /**
      * Returns true when a template WorldPoint lies inside a known Doom of Mokhaiotl arena region
-     * (Delve 1: 5269, Delves 2-4: 13668, legacy/deeper: 14180).
+     * (Delve 1: 5269, Delves 2-5: 13668, Delve 6+: 14180).
      */
     public static boolean isInDoomArenaRegion(WorldPoint templatePoint)
     {
         return templatePoint != null
                 && templatePoint.getPlane() == 0
                 && DOOM_ARENA_REGION_IDS.contains(templatePoint.getRegionID());
+    }
+
+    /**
+     * Instance-aware arena check that excludes the non-instanced surface lobby / gravestone area
+     * sharing template region 5269.
+     */
+    public static boolean isInDoomArenaRegion(WorldPoint templatePoint, boolean isInstance)
+    {
+        if (!isInDoomArenaRegion(templatePoint))
+        {
+            return false;
+        }
+        return isInstance || templatePoint.getRegionID() != DOOM_DELVE_1_REGION_ID;
     }
 
     /**
@@ -327,6 +340,7 @@ public final class DoomArenaSolver
             return Collections.emptySet();
         }
         int plane = slamCenter.getPlane();
+        boolean centerInArena = isInDoomArenaRegion(slamCenter);
         Set<WorldPoint> rockSet = new LinkedHashSet<>(solidRockTiles);
         Set<WorldPoint> cover = new LinkedHashSet<>();
 
@@ -344,17 +358,27 @@ public final class DoomArenaSolver
                 continue;
             }
 
-            int stepX = Integer.compare(dx, 0);
-            int stepY = Integer.compare(dy, 0);
+            double len = Math.hypot(dx, dy);
+            double ux = dx / len;
+            double uy = dy / len;
+            double stepScale = Math.max(Math.abs(ux), Math.abs(uy));
+
             for (int dist = 1; dist <= 3; dist++)
             {
-                WorldPoint candidate = new WorldPoint(
-                        rock.getX() + stepX * dist,
-                        rock.getY() + stepY * dist,
-                        plane
-                );
+                double scale = dist / stepScale;
+                int cx = (int) Math.round(rock.getX() + ux * scale);
+                int cy = (int) Math.round(rock.getY() + uy * scale);
+                if (Math.hypot(cx - slamCenter.getX(), cy - slamCenter.getY()) <= len)
+                {
+                    continue;
+                }
+                WorldPoint candidate = new WorldPoint(cx, cy, plane);
                 if (Math.max(Math.abs(candidate.getX() - slamCenter.getX()),
                         Math.abs(candidate.getY() - slamCenter.getY())) > CAR_SLAM_PROTECTION_RADIUS)
+                {
+                    break;
+                }
+                if (centerInArena && !isInDoomArenaRegion(candidate))
                 {
                     break;
                 }
@@ -390,6 +414,47 @@ public final class DoomArenaSolver
             Set<WorldPoint> blockedTiles,
             boolean rockLaunchActive)
     {
+        return computeDynamicSafeTiles(
+                playerTemplate,
+                bossSwTemplate,
+                bossSize,
+                phase,
+                delveLevel,
+                fallingRockTiles,
+                previousRockShadowTiles,
+                acidTiles,
+                solidRockTiles,
+                earthenShieldSafeTiles,
+                carTrampleLaneTiles,
+                blockedTiles,
+                rockLaunchActive,
+                false,
+                0,
+                0
+        );
+    }
+
+    /**
+     * Full safe-tile solver including active Car Slam countdown, Shockwave urgency, and Beam countdown.
+     */
+    public static SafeTileRecommendation computeDynamicSafeTiles(
+            WorldPoint playerTemplate,
+            WorldPoint bossSwTemplate,
+            int bossSize,
+            DoomPhase phase,
+            int delveLevel,
+            Set<WorldPoint> fallingRockTiles,
+            Set<WorldPoint> previousRockShadowTiles,
+            Set<WorldPoint> acidTiles,
+            Set<WorldPoint> solidRockTiles,
+            Set<WorldPoint> earthenShieldSafeTiles,
+            Set<WorldPoint> carTrampleLaneTiles,
+            Set<WorldPoint> blockedTiles,
+            boolean rockLaunchActive,
+            boolean carSlamActive,
+            int shockwaveTicksRemaining,
+            int beamTicksRemaining)
+    {
         Set<WorldPoint> bossFootprint = getFootprintTiles(bossSwTemplate, bossSize);
         Set<WorldPoint> meleeRing = phase != DoomPhase.MELEE_PUNISH
                 ? getMeleeRingTiles(bossSwTemplate, bossSize)
@@ -409,6 +474,7 @@ public final class DoomArenaSolver
         }
 
         // Priority 1: Earthen Shield active (or spawned) -> stand inside 3x3 bubble
+        boolean urgentShockwave = shockwaveTicksRemaining > 0 && shockwaveTicksRemaining <= 3;
         if (earthenShieldSafeTiles != null && !earthenShieldSafeTiles.isEmpty())
         {
             List<WorldPoint> shieldCandidates = new ArrayList<>();
@@ -422,38 +488,130 @@ public final class DoomArenaSolver
                     shieldCandidates.add(tile);
                 }
             }
+            if (shieldCandidates.isEmpty() && urgentShockwave)
+            {
+                for (WorldPoint tile : earthenShieldSafeTiles)
+                {
+                    if (!isInSet(acidTiles, tile)
+                            && !isInSet(solidRockTiles, tile)
+                            && !isInSet(blockedTiles, tile))
+                    {
+                        shieldCandidates.add(tile);
+                    }
+                }
+            }
+            if (shieldCandidates.isEmpty() && urgentShockwave)
+            {
+                for (WorldPoint tile : earthenShieldSafeTiles)
+                {
+                    if (!isInSet(solidRockTiles, tile) && !isInSet(blockedTiles, tile))
+                    {
+                        shieldCandidates.add(tile);
+                    }
+                }
+            }
             if (!shieldCandidates.isEmpty())
             {
                 shieldCandidates.sort(Comparator.comparingInt(t -> chebyshev(playerTemplate, t)));
                 Set<WorldPoint> best = new LinkedHashSet<>(shieldCandidates);
-                boolean inDanger = !best.contains(playerTemplate) || isInSet(dangerTiles, playerTemplate);
+                boolean inDanger = urgentShockwave
+                        ? !best.contains(playerTemplate)
+                        : (!best.contains(playerTemplate) || isInSet(dangerTiles, playerTemplate));
                 return new SafeTileRecommendation(best, dangerTiles, "STAND IN EARTHEN SHIELD", inDanger);
             }
         }
 
-        // Priority 2: Delve 6+ Burrow Car Slam boulder cover
-        if (phase == DoomPhase.BURROW_CAR && delveLevel >= 6 && bossSwTemplate != null
-                && solidRockTiles != null && !solidRockTiles.isEmpty())
+        // Priority 2: Delve 6+ Burrow Car Slam boulder cover (never fall through to false SAFE)
+        if (phase == DoomPhase.BURROW_CAR && (delveLevel >= 6 || carSlamActive) && bossSwTemplate != null)
         {
             WorldPoint slamCenter = getBossCenterTile(bossSwTemplate, bossSize);
-            Set<WorldPoint> coverTiles = getCarSlamBoulderCoverTiles(
-                    slamCenter, solidRockTiles, blockedTiles, acidTiles, bossFootprint);
-            List<WorldPoint> validCover = new ArrayList<>();
-            for (WorldPoint tile : coverTiles)
+            if (solidRockTiles != null && !solidRockTiles.isEmpty())
             {
-                if (!isInSet(fallingRockTiles, tile)
-                        && !isInSet(carTrampleLaneTiles, tile)
-                        && !isInSet(meleeRing, tile))
+                Set<WorldPoint> coverTiles = getCarSlamBoulderCoverTiles(
+                        slamCenter, solidRockTiles, blockedTiles, acidTiles, bossFootprint);
+                List<WorldPoint> validCover = new ArrayList<>();
+                for (WorldPoint tile : coverTiles)
                 {
-                    validCover.add(tile);
+                    if (!isInSet(fallingRockTiles, tile)
+                            && !isInSet(carTrampleLaneTiles, tile)
+                            && !isInSet(meleeRing, tile))
+                    {
+                        validCover.add(tile);
+                    }
+                }
+                if (!validCover.isEmpty())
+                {
+                    validCover.sort(Comparator.comparingInt(
+                            t -> chebyshev(playerTemplate, t) * 10 + countAdjacent(t, acidTiles) * 4));
+                    Set<WorldPoint> topCover = new LinkedHashSet<>(validCover.subList(0, Math.min(4, validCover.size())));
+                    boolean inDanger = isInSet(dangerTiles, playerTemplate) || !topCover.contains(playerTemplate);
+                    return new SafeTileRecommendation(topCover, dangerTiles, "HIDE BEHIND BOULDER", inDanger);
                 }
             }
-            if (!validCover.isEmpty())
+            if (carSlamActive)
             {
-                validCover.sort(Comparator.comparingInt(t -> chebyshev(playerTemplate, t)));
-                Set<WorldPoint> topCover = new LinkedHashSet<>(validCover.subList(0, Math.min(4, validCover.size())));
-                boolean inDanger = isInSet(dangerTiles, playerTemplate) || !topCover.contains(playerTemplate);
-                return new SafeTileRecommendation(topCover, dangerTiles, "HIDE BEHIND BOULDER", inDanger);
+                List<WorldPoint> escapeCandidates = new ArrayList<>();
+                int plane = playerTemplate.getPlane();
+                for (int dx = -7; dx <= 7; dx++)
+                {
+                    for (int dy = -7; dy <= 7; dy++)
+                    {
+                        WorldPoint candidate = new WorldPoint(playerTemplate.getX() + dx, playerTemplate.getY() + dy, plane);
+                        if (!isInDoomArenaRegion(candidate))
+                        {
+                            continue;
+                        }
+                        if (isInSet(dangerTiles, candidate) || isInSet(blockedTiles, candidate))
+                        {
+                            continue;
+                        }
+                        escapeCandidates.add(candidate);
+                    }
+                }
+                escapeCandidates.sort(Comparator
+                        .comparingInt((WorldPoint t) -> -chebyshev(t, slamCenter))
+                        .thenComparingInt(t -> chebyshev(t, playerTemplate)));
+                Set<WorldPoint> escape = new LinkedHashSet<>(
+                        escapeCandidates.subList(0, Math.min(3, escapeCandidates.size())));
+                return new SafeTileRecommendation(escape, dangerTiles, "NO COVER - RUN AWAY!", true);
+            }
+        }
+
+        // Priority 2.5: MELEE_PUNISH adjacent tiles & Beam urgency
+        if (phase == DoomPhase.MELEE_PUNISH && bossSwTemplate != null)
+        {
+            boolean onCarLane = isInSet(carTrampleLaneTiles, playerTemplate);
+            boolean onAcid = isInSet(acidTiles, playerTemplate);
+            boolean onRockShadow = isInSet(fallingRockTiles, playerTemplate);
+            boolean urgentBeam = beamTicksRemaining > 0 && beamTicksRemaining <= 5;
+            if (!onCarLane && !onAcid && (!onRockShadow || urgentBeam))
+            {
+                Set<WorldPoint> punishRing = getMeleeRingTiles(bossSwTemplate, bossSize);
+                List<WorldPoint> punishCandidates = collectPunishCandidates(
+                        punishRing, acidTiles, solidRockTiles, blockedTiles, carTrampleLaneTiles, fallingRockTiles, false);
+                if (punishCandidates.isEmpty() && urgentBeam)
+                {
+                    punishCandidates = collectPunishCandidates(
+                            punishRing, acidTiles, solidRockTiles, blockedTiles, carTrampleLaneTiles, fallingRockTiles, true);
+                }
+                if (punishCandidates.isEmpty())
+                {
+                    Set<WorldPoint> reachTwo = getRingAtDistance(bossSwTemplate, bossSize, 2);
+                    punishCandidates = collectPunishCandidates(
+                            reachTwo, acidTiles, solidRockTiles, blockedTiles, carTrampleLaneTiles, fallingRockTiles, urgentBeam);
+                }
+                if (!punishCandidates.isEmpty())
+                {
+                    punishCandidates.sort(Comparator.comparingInt(
+                            t -> chebyshev(playerTemplate, t) * 10 + countAdjacent(t, dangerTiles) * 3));
+                    Set<WorldPoint> punishTiles = new LinkedHashSet<>(
+                            punishCandidates.subList(0, Math.min(3, punishCandidates.size())));
+                    String punishGuidance = beamTicksRemaining > 0
+                            ? "MELEE PUNISH! (" + beamTicksRemaining + "t)"
+                            : "MELEE PUNISH!";
+                    boolean punishDanger = urgentBeam || onRockShadow;
+                    return new SafeTileRecommendation(punishTiles, dangerTiles, punishGuidance, punishDanger);
+                }
             }
         }
 
@@ -499,11 +657,11 @@ public final class DoomArenaSolver
         }
         else if (onMelee)
         {
-            guidance = "STEP OUT OF MELEE";
+            guidance = phase == DoomPhase.BURROW_CAR ? "DODGE CAR!" : "STEP OUT OF MELEE";
         }
         else if (phase == DoomPhase.MELEE_PUNISH)
         {
-            guidance = "MELEE PUNISH!";
+            guidance = beamTicksRemaining > 0 ? "MELEE PUNISH! (" + beamTicksRemaining + "t)" : "MELEE PUNISH!";
         }
         else if (rockLaunchActive)
         {
@@ -547,6 +705,85 @@ public final class DoomArenaSolver
         }
 
         return new SafeTileRecommendation(recommended, dangerTiles, guidance, playerInDanger);
+    }
+
+    private static List<WorldPoint> collectPunishCandidates(
+            Set<WorldPoint> ring,
+            Set<WorldPoint> acidTiles,
+            Set<WorldPoint> solidRockTiles,
+            Set<WorldPoint> blockedTiles,
+            Set<WorldPoint> carTrampleLaneTiles,
+            Set<WorldPoint> fallingRockTiles,
+            boolean allowFallingRock)
+    {
+        List<WorldPoint> out = new ArrayList<>();
+        for (WorldPoint tile : ring)
+        {
+            if (!isInDoomArenaRegion(tile))
+            {
+                continue;
+            }
+            if (isInSet(acidTiles, tile)
+                    || isInSet(solidRockTiles, tile)
+                    || isInSet(blockedTiles, tile)
+                    || isInSet(carTrampleLaneTiles, tile))
+            {
+                continue;
+            }
+            if (!allowFallingRock && isInSet(fallingRockTiles, tile))
+            {
+                continue;
+            }
+            out.add(tile);
+        }
+        return out;
+    }
+
+    private static Set<WorldPoint> getRingAtDistance(WorldPoint swTile, int size, int distance)
+    {
+        if (swTile == null || distance < 1)
+        {
+            return Collections.emptySet();
+        }
+        int effectiveSize = Math.max(1, size);
+        int plane = swTile.getPlane();
+        Set<WorldPoint> ring = new LinkedHashSet<>();
+        for (int dx = -distance; dx < effectiveSize + distance; dx++)
+        {
+            for (int dy = -distance; dy < effectiveSize + distance; dy++)
+            {
+                WorldPoint candidate = new WorldPoint(swTile.getX() + dx, swTile.getY() + dy, plane);
+                if (distanceToFootprint(candidate, swTile, effectiveSize) == distance)
+                {
+                    ring.add(candidate);
+                }
+            }
+        }
+        return ring;
+    }
+
+    private static int countAdjacent(WorldPoint tile, Set<WorldPoint> hazards)
+    {
+        if (tile == null || hazards == null || hazards.isEmpty())
+        {
+            return 0;
+        }
+        int count = 0;
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                if (dx == 0 && dy == 0)
+                {
+                    continue;
+                }
+                if (hazards.contains(new WorldPoint(tile.getX() + dx, tile.getY() + dy, tile.getPlane())))
+                {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     private static int scoreCandidate(
