@@ -237,7 +237,8 @@ public class TormentedDemonHudOverlay extends OverlayPanel
                 .build());
 
         String gearThrallAssists = "Gear:" + (config.autoSwitchGear() ? "ON" : "OFF")
-                + " Thrall:" + (config.autoCastThrall() ? "ON" : "OFF");
+                + " Thrall:" + (config.autoCastThrall() ? "ON" : "OFF")
+                + " Pot:" + (config.autoDrinkPrayerPotion() ? "<" + config.autoDrinkPrayerThreshold() : "OFF");
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Assists:")
                 .right(gearThrallAssists)

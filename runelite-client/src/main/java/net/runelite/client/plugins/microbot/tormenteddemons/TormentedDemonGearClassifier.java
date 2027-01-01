@@ -611,12 +611,15 @@ public final class TormentedDemonGearClassifier
         if (itemId == ItemID._4DOSEPRAYERRESTORE || itemId == ItemID._3DOSEPRAYERRESTORE
                 || itemId == ItemID._2DOSEPRAYERRESTORE || itemId == ItemID._1DOSEPRAYERRESTORE
                 || itemId == ItemID._4DOSE2RESTORE || itemId == ItemID._3DOSE2RESTORE
-                || itemId == ItemID._2DOSE2RESTORE || itemId == ItemID._1DOSE2RESTORE)
+                || itemId == ItemID._2DOSE2RESTORE || itemId == ItemID._1DOSE2RESTORE
+                || itemId == ItemID.SANFEW_SALVE_4_DOSE || itemId == ItemID.SANFEW_SALVE_3_DOSE
+                || itemId == ItemID.SANFEW_SALVE_2_DOSE || itemId == ItemID.SANFEW_SALVE_1_DOSE
+                || itemId == ItemID.HUNTER_MIX_MOONMOTH_2DOSE || itemId == ItemID.HUNTER_MIX_MOONMOTH_1DOSE)
         {
             return true;
         }
         String lower = normalizeName(itemName);
         return lower.startsWith("prayer potion(") || lower.startsWith("super restore(")
-                || lower.startsWith("sanfew serum(");
+                || lower.startsWith("sanfew serum(") || lower.startsWith("moonlight moth mix");
     }
 }

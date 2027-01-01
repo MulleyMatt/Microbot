@@ -19,7 +19,7 @@ public interface TormentedDemonConfig extends Config
 
     @ConfigSection(
             name = "Fight & Micro-Assists",
-            description = "Opt-in auto-prayer switching, thrall summoning, shift-click walk-through, and combat style pair",
+            description = "Opt-in auto-prayer switching, auto-drink prayer potions, auto gear switching, thrall summoning, shift-click walk-through, and combat style pair",
             position = 0
     )
     String fightAssistSection = "fightAssistSection";
@@ -94,10 +94,35 @@ public interface TormentedDemonConfig extends Config
     }
 
     @ConfigItem(
+            name = "Auto-Drink Prayer Potions",
+            keyName = "autoDrinkPrayerPotion",
+            description = "Automatically drinks a Prayer potion, Super restore, Sanfew serum, or Moonlight moth mix (lowest dose first) when Prayer drops below the threshold during combat",
+            position = 3,
+            section = fightAssistSection
+    )
+    default boolean autoDrinkPrayerPotion()
+    {
+        return true;
+    }
+
+    @Range(min = 1, max = 99)
+    @ConfigItem(
+            name = "Auto-Drink Prayer Threshold",
+            keyName = "autoDrinkPrayerThreshold",
+            description = "Drinks a prayer-restoring potion when Prayer points drop below this value during combat (default: 20, drinks at 19 or lower)",
+            position = 4,
+            section = fightAssistSection
+    )
+    default int autoDrinkPrayerThreshold()
+    {
+        return 20;
+    }
+
+    @ConfigItem(
             name = "Auto-Switch Gear On Prayer Swap",
             keyName = "autoSwitchGear",
             description = "Automatically equips your configured Melee/Ranged/Magic gear when the Tormented Demon changes overhead prayers (defaults to Melee when demon prays Magic)",
-            position = 3,
+            position = 5,
             section = fightAssistSection
     )
     default boolean autoSwitchGear()
@@ -109,7 +134,7 @@ public interface TormentedDemonConfig extends Config
             name = "Melee Gear Switch",
             keyName = "meleeGearSwitch",
             description = "Comma-separated items or IDs to equip when switching to Melee (supports shorthands like 'eclipse moon top', 'eclipse moon bottom')",
-            position = 4,
+            position = 6,
             section = fightAssistSection
     )
     default String meleeGearSwitch()
@@ -121,7 +146,7 @@ public interface TormentedDemonConfig extends Config
             name = "Ranged Gear Switch",
             keyName = "rangedGearSwitch",
             description = "Comma-separated items or IDs to equip when switching to Ranged (supports shorthands like 'crystal top', 'crystal bottom', 'bowfa')",
-            position = 5,
+            position = 7,
             section = fightAssistSection
     )
     default String rangedGearSwitch()
@@ -133,7 +158,7 @@ public interface TormentedDemonConfig extends Config
             name = "Magic Gear Switch",
             keyName = "magicGearSwitch",
             description = "Optional comma-separated items or IDs to equip when switching to Magic (used if Combat Style Pair includes Magic)",
-            position = 6,
+            position = 8,
             section = fightAssistSection
     )
     default String magicGearSwitch()
@@ -145,7 +170,7 @@ public interface TormentedDemonConfig extends Config
             name = "Auto-Cast Thralls",
             keyName = "autoCastThrall",
             description = "Automatically summons your Thrall on cooldown during combat (client-thread-safe, requires Arceuus spellbook, Book of the dead, and runes)",
-            position = 7,
+            position = 9,
             section = fightAssistSection
     )
     default boolean autoCastThrall()
@@ -157,7 +182,7 @@ public interface TormentedDemonConfig extends Config
             name = "Thrall Style",
             keyName = "thrallStyle",
             description = "Thrall style to summon (Magic Ghost is ideal as a 3rd style when using Melee + Ranged)",
-            position = 8,
+            position = 10,
             section = fightAssistSection
     )
     default ThrallStyle thrallStyle()
@@ -169,7 +194,7 @@ public interface TormentedDemonConfig extends Config
             name = "Shift-Click Walk Through Demon",
             keyName = "shiftClickWalkThrough",
             description = "Swaps Shift-click (and Ctrl-click during Fire Bombs) over Tormented Demons to 'Walk here' so shifting clickboxes don't trap you",
-            position = 9,
+            position = 11,
             section = fightAssistSection
     )
     default boolean shiftClickWalkThrough()
@@ -181,7 +206,7 @@ public interface TormentedDemonConfig extends Config
             name = "Combat Style Pair",
             keyName = "combatStylePair",
             description = "Your primary two combat styles so the plugin targets the right gear switch when the demon prays against you",
-            position = 10,
+            position = 12,
             section = fightAssistSection
     )
     default CombatStylePair combatStylePair()
@@ -193,7 +218,7 @@ public interface TormentedDemonConfig extends Config
             name = "Prayer Helper Box",
             keyName = "prayerHelper",
             description = "Displays a floating box above the chatbox showing the required protection prayer and status tag",
-            position = 11,
+            position = 13,
             section = fightAssistSection
     )
     default boolean prayerHelper()
@@ -205,7 +230,7 @@ public interface TormentedDemonConfig extends Config
             name = "Prayer Tab Marker",
             keyName = "prayerMarker",
             description = "Highlights the required overhead prayer directly inside the Prayer book tab (Green = active, Red = off)",
-            position = 12,
+            position = 14,
             section = fightAssistSection
     )
     default boolean prayerMarker()

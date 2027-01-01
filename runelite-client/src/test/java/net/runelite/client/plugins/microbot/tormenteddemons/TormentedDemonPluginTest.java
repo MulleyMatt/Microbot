@@ -34,9 +34,11 @@ import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDe
 import net.runelite.client.plugins.microbot.util.magic.Rs2Spellbook;
 import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.magic.thralls.ThrallType;
+import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import org.junit.Test;
 
+import java.awt.Rectangle;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -630,6 +632,232 @@ public class TormentedDemonPluginTest
         plugin.onNpcDespawned(new NpcDespawned(demon));
         assertEquals(togglesBeforeDeath + 1, prayerToggles.size());
         assertEquals(Rs2PrayerEnum.PIETY, prayerToggles.get(prayerToggles.size() - 1));
+    }
+
+    @Test
+    public void testDefaultAutoDrinkPrayerConfigAndClassifierCoverage()
+    {
+        TormentedDemonConfig defaults = new TormentedDemonConfig() {};
+        assertTrue(defaults.autoDrinkPrayerPotion());
+        assertEquals(20, defaults.autoDrinkPrayerThreshold());
+
+        assertTrue(TormentedDemonGearClassifier.isPrayerRestoreItem(ItemID.SANFEW_SALVE_4_DOSE, "Sanfew serum(4)"));
+        assertTrue(TormentedDemonGearClassifier.isPrayerRestoreItem(ItemID.SANFEW_SALVE_1_DOSE, "Sanfew serum(1)"));
+        assertTrue(TormentedDemonGearClassifier.isPrayerRestoreItem(ItemID.HUNTER_MIX_MOONMOTH_2DOSE, "Moonlight moth mix (2)"));
+        assertTrue(TormentedDemonGearClassifier.isPrayerRestoreItem(ItemID.HUNTER_MIX_MOONMOTH_1DOSE, "Moonlight moth mix (1)"));
+        assertTrue(TormentedDemonGearClassifier.isPrayerRestoreItem(999123, "Moonlight moth mix (2)"));
+    }
+
+    @Test
+    public void testAutoDrinkPrayerPotionFlowCooldownAndSafetyGates() throws Exception
+    {
+        TormentedDemonPlugin plugin = new TormentedDemonPlugin();
+        Client client = mock(Client.class);
+        AtomicBoolean autoDrinkEnabled = new AtomicBoolean(true);
+        TormentedDemonConfig config = new TormentedDemonConfig()
+        {
+            @Override
+            public boolean autoSwitchPrayers()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoOffensivePrayer()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoSwitchGear()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoCastThrall()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean soundAlerts()
+            {
+                return false;
+            }
+
+            @Override
+            public boolean autoDrinkPrayerPotion()
+            {
+                return autoDrinkEnabled.get();
+            }
+        };
+        injectField(plugin, "client", client);
+        injectField(plugin, "config", config);
+
+        List<NewMenuEntry> dispatched = new ArrayList<>();
+        plugin.getClientInvoker().setInvokeActionForTest((entry, bounds) -> dispatched.add(entry));
+
+        Player local = mock(Player.class);
+        when(local.isDead()).thenReturn(false);
+
+        NPC demon = mock(NPC.class);
+        when(demon.getId()).thenReturn(NpcID.TORMENTED_DEMON_1);
+        when(demon.isDead()).thenReturn(false);
+        AtomicReference<Player> demonTarget = new AtomicReference<>(local);
+        when(demon.getInteracting()).thenAnswer(inv -> demonTarget.get());
+        when(demon.getOverheadSpriteIds()).thenReturn(new short[0]);
+        when(demon.getHealthRatio()).thenReturn(30);
+        when(demon.getHealthScale()).thenReturn(30);
+
+        List<NPC> npcs = new ArrayList<>();
+        npcs.add(demon);
+
+        AtomicInteger serverTick = new AtomicInteger(300);
+        AtomicInteger hp = new AtomicInteger(99);
+        AtomicInteger currentPrayer = new AtomicInteger(20);
+        AtomicInteger maxPrayer = new AtomicInteger(77);
+        AtomicBoolean menuOpen = new AtomicBoolean(false);
+        AtomicBoolean widgetSelected = new AtomicBoolean(false);
+
+        ItemContainer invContainer = mock(ItemContainer.class);
+        AtomicReference<Item[]> invItems = new AtomicReference<>(new Item[28]);
+        when(invContainer.getItems()).thenAnswer(inv -> invItems.get());
+
+        invItems.get()[0] = new Item(ItemID._4DOSEPRAYERRESTORE, 1);
+        invItems.get()[4] = new Item(ItemID._1DOSEPRAYERRESTORE, 1);
+        invItems.get()[5] = new Item(ItemID._1DOSE2RESTORE, 1);
+
+        mockItemDef(client, ItemID._4DOSEPRAYERRESTORE, "Prayer potion(4)", "Drink");
+        mockItemDef(client, ItemID._1DOSEPRAYERRESTORE, "Prayer potion(1)", "Drink");
+        mockItemDef(client, ItemID._1DOSE2RESTORE, "Super restore(1)", "Drink");
+
+        Widget invWidget = mock(Widget.class);
+        when(invWidget.isHidden()).thenReturn(false);
+        Widget[] slotWidgets = new Widget[28];
+        for (int i = 0; i < 28; i++)
+        {
+            Widget slotWidget = mock(Widget.class);
+            when(slotWidget.getIndex()).thenReturn(i);
+            when(slotWidget.isHidden()).thenReturn(false);
+            when(slotWidget.getBounds()).thenReturn(new Rectangle(600 + (i % 4) * 36, 220 + (i / 4) * 36, 32, 32));
+            when(slotWidget.getActions()).thenReturn(new String[]{null, "Drink", null, null, null, "Drop"});
+            slotWidgets[i] = slotWidget;
+        }
+        when(invWidget.getDynamicChildren()).thenReturn(slotWidgets);
+        when(client.getWidget(InterfaceID.Inventory.ITEMS)).thenReturn(invWidget);
+
+        when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+        when(client.getLocalPlayer()).thenReturn(local);
+        when(client.getNpcs()).thenReturn(npcs);
+        when(client.getTickCount()).thenAnswer(inv -> serverTick.get());
+        when(client.getBoostedSkillLevel(Skill.HITPOINTS)).thenAnswer(inv -> hp.get());
+        when(client.getRealSkillLevel(Skill.HITPOINTS)).thenReturn(99);
+        when(client.getBoostedSkillLevel(Skill.PRAYER)).thenAnswer(inv -> currentPrayer.get());
+        when(client.getRealSkillLevel(Skill.PRAYER)).thenAnswer(inv -> maxPrayer.get());
+        when(client.isMenuOpen()).thenAnswer(inv -> menuOpen.get());
+        when(client.isWidgetSelected()).thenAnswer(inv -> widgetSelected.get());
+        when(client.getItemContainer(InventoryID.INVENTORY)).thenReturn(invContainer);
+
+        plugin.onNpcSpawned(new NpcSpawned(demon));
+
+        // 1. At exactly 20 prayer (threshold is 20): do not drink
+        plugin.onGameTick(new GameTick());
+        assertEquals(0, dispatched.size());
+
+        // 2. At 19 prayer (below 20): drinks lowest-dose Prayer potion(1) in slot 4
+        currentPrayer.set(19);
+        serverTick.incrementAndGet();
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, dispatched.size());
+        NewMenuEntry first = dispatched.get(0);
+        assertEquals(MenuAction.CC_OP, first.getType());
+        assertEquals("Drink", first.getOption());
+        assertEquals(2, first.getIdentifier());
+        assertEquals(4, first.getParam0());
+        assertEquals(InterfaceID.Inventory.ITEMS, first.getParam1());
+        assertEquals(ItemID._1DOSEPRAYERRESTORE, first.getItemId());
+
+        // 3. Cooldown: T+1 and T+2 produce zero duplicate drinks even if prayer stays < 20
+        invItems.get()[4] = null;
+        serverTick.incrementAndGet();
+        plugin.onGameTick(new GameTick());
+        serverTick.incrementAndGet();
+        plugin.onGameTick(new GameTick());
+        assertEquals(1, dispatched.size());
+
+        // 4. T+3 drinks next highest-priority restore (Prayer potion(4) in slot 0 before Super restore(1) in slot 5)
+        serverTick.incrementAndGet();
+        plugin.onGameTick(new GameTick());
+        assertEquals(2, dispatched.size());
+        assertEquals(0, dispatched.get(1).getParam0());
+        assertEquals(ItemID._4DOSEPRAYERRESTORE, dispatched.get(1).getItemId());
+
+        // 5. Zero-prayer recovery after cooldown drinks Super restore(1) in slot 5
+        invItems.get()[0] = null;
+        currentPrayer.set(0);
+        serverTick.addAndGet(3);
+        plugin.onGameTick(new GameTick());
+        assertEquals(3, dispatched.size());
+        assertEquals(5, dispatched.get(2).getParam0());
+        assertEquals(ItemID._1DOSE2RESTORE, dispatched.get(2).getItemId());
+
+        // 6. Reset runtime state clears cooldown so a new session can drink immediately
+        invItems.get()[0] = new Item(ItemID._4DOSEPRAYERRESTORE, 1);
+        invItems.get()[5] = null;
+        plugin.resetRuntimeState();
+        plugin.onNpcSpawned(new NpcSpawned(demon));
+        currentPrayer.set(18);
+        serverTick.incrementAndGet();
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
+
+        // 7. Safety gates block drinking
+        serverTick.addAndGet(3);
+        autoDrinkEnabled.set(false);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
+        autoDrinkEnabled.set(true);
+
+        hp.set(0);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
+        hp.set(99);
+
+        menuOpen.set(true);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
+        menuOpen.set(false);
+
+        widgetSelected.set(true);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
+        widgetSelected.set(false);
+
+        currentPrayer.set(15);
+        maxPrayer.set(15);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
+        maxPrayer.set(77);
+        currentPrayer.set(18);
+
+        // 8. Noted Prayer potion(4) is never drunk
+        ItemComposition notedComp = mock(ItemComposition.class);
+        when(notedComp.getName()).thenReturn("Prayer potion(4)");
+        when(notedComp.getNote()).thenReturn(799);
+        when(notedComp.getInventoryActions()).thenReturn(new String[]{"Drink", null, null, null, "Drop"});
+        when(client.getItemDefinition(ItemID._4DOSEPRAYERRESTORE)).thenReturn(notedComp);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
+
+        // 9. Restore unnoted item and leave combat -> no drink outside active fight
+        mockItemDef(client, ItemID._4DOSEPRAYERRESTORE, "Prayer potion(4)", "Drink");
+        plugin.resetRuntimeState();
+        demonTarget.set(null);
+        plugin.onNpcSpawned(new NpcSpawned(demon));
+        serverTick.addAndGet(3);
+        plugin.onGameTick(new GameTick());
+        assertEquals(4, dispatched.size());
     }
 
     private static void mockItemDef(Client client, int itemId, String name, String equipAction)

@@ -70,6 +70,9 @@ import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.helpercommon.HelperClientInvoker;
+import net.runelite.client.plugins.microbot.helpercommon.HelperConsumableManager;
+import net.runelite.client.plugins.microbot.helpercommon.HelperGearSwitcher;
 import net.runelite.client.plugins.microbot.helpercommon.HelperPrayerDebouncer;
 import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDemonFlashOverlay;
 import net.runelite.client.plugins.microbot.tormenteddemons.overlays.TormentedDemonHudOverlay;
@@ -107,7 +110,7 @@ import java.util.function.Predicate;
 
 @PluginDescriptor(
         name = "Tormented Demons Helper",
-        description = "Interactive money-making PvM helper for Tormented Demons (auto-prayer + offensive prayer, auto gear switching, auto-thralls, shift-click walk-through, punish/spec/switch gear highlights, fire bomb dodge solver, profit tracker, and 1-click Bank & GE filters)",
+        description = "Interactive money-making PvM helper for Tormented Demons (auto-prayer + offensive prayer, auto-drink prayer potions, auto gear switching, auto-thralls, shift-click walk-through, punish/spec/switch gear highlights, fire bomb dodge solver, profit tracker, and 1-click Bank & GE filters)",
         tags = {"user", "helper", "tormented", "demons", "td", "synapse", "burning claws", "pvm", "slayer", "overlay", "microbot"},
         enabledByDefault = false
 )
@@ -262,6 +265,8 @@ public class TormentedDemonPlugin extends Plugin
 
     private final HelperPrayerDebouncer prayerDebouncer = new HelperPrayerDebouncer();
     private final TormentedDemonGearSwitcher gearSwitcher = new TormentedDemonGearSwitcher();
+    private final HelperConsumableManager consumableManager = new HelperConsumableManager();
+    private final HelperClientInvoker clientInvoker = new HelperClientInvoker();
     private final Set<Projectile> handledProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
     private Function<TormentedDemonGearClassifier.CombatStyle, Rs2PrayerEnum> offensivePrayerResolver =
             TormentedDemonPlugin::resolveBestOffensivePrayer;
@@ -274,6 +279,16 @@ public class TormentedDemonPlugin extends Plugin
     TormentedDemonGearSwitcher getGearSwitcher()
     {
         return gearSwitcher;
+    }
+
+    HelperConsumableManager getConsumableManager()
+    {
+        return consumableManager;
+    }
+
+    HelperClientInvoker getClientInvoker()
+    {
+        return clientInvoker;
     }
 
     void setOffensivePrayerResolverForTest(
@@ -356,6 +371,7 @@ public class TormentedDemonPlugin extends Plugin
         handledProjectiles.clear();
         prayerDebouncer.reset();
         gearSwitcher.reset();
+        consumableManager.reset();
     }
 
     public void resetSessionTracker()
@@ -1438,12 +1454,13 @@ public class TormentedDemonPlugin extends Plugin
         }
 
         handleAutoPrayers();
+        boolean drankPrayer = handleAutoPrayerDrink();
         boolean switchedGear = handleAutoGearSwitch();
-        if (!switchedGear)
+        if (!switchedGear && !drankPrayer)
         {
             handleAutoThrall();
         }
-        handleAlerts();
+        handleAlerts(drankPrayer);
     }
 
     private void cleanupDeadOrDespawnedDemons()
@@ -1989,13 +2006,114 @@ public class TormentedDemonPlugin extends Plugin
         lastThrallCastTick = totalTicks;
     }
 
-    private void handleAlerts()
+    private boolean handleAutoPrayerDrink()
+    {
+        if (config == null || !config.autoDrinkPrayerPotion()
+                || client == null || client.getGameState() != GameState.LOGGED_IN)
+        {
+            return false;
+        }
+        boolean active = isInActiveFight();
+        boolean playerAlive = HelperPrayerDebouncer.isPlayerAlive(client);
+        boolean blockingUiOpen = client.isMenuOpen()
+                || client.isWidgetSelected()
+                || (bankInterface != null && bankInterface.isBankOpen())
+                || (geInterface != null && geInterface.isAtGrandExchange());
+        if (!active || !playerAlive || blockingUiOpen)
+        {
+            return false;
+        }
+
+        int currentPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
+        int maxPrayer = client.getRealSkillLevel(Skill.PRAYER);
+        int threshold = Math.max(1, config.autoDrinkPrayerThreshold());
+        if (currentPrayer < 0 || currentPrayer >= threshold || (maxPrayer > 0 && currentPrayer >= maxPrayer))
+        {
+            return false;
+        }
+
+        List<HelperGearSwitcher.InventoryItemSnapshot> inventory = snapshotInventoryForConsumables();
+        if (inventory.isEmpty())
+        {
+            return false;
+        }
+
+        int tick = HelperPrayerDebouncer.resolveTick(client, totalTicks);
+        HelperConsumableManager.ConsumableInput input = HelperConsumableManager.ConsumableInput.builder()
+                .active(true)
+                .playerAlive(true)
+                .blockingUiOpen(false)
+                .inventory(inventory)
+                .currentHp(client.getBoostedSkillLevel(Skill.HITPOINTS))
+                .maxHp(client.getRealSkillLevel(Skill.HITPOINTS))
+                .currentPrayer(currentPrayer)
+                .maxPrayer(maxPrayer)
+                .currentTick(tick)
+                .autoEatFood(false)
+                .autoRestorePrayer(true)
+                .prayerThreshold(threshold)
+                .autoBrewRestorePairing(false)
+                .autoDrinkAntiVenom(false)
+                .autoDrinkStamina(false)
+                .build();
+
+        return !consumableManager.tryConsumeTick(client, clientInvoker, input).isEmpty();
+    }
+
+    private List<HelperGearSwitcher.InventoryItemSnapshot> snapshotInventoryForConsumables()
+    {
+        List<HelperGearSwitcher.InventoryItemSnapshot> shared = HelperGearSwitcher.snapshotInventory(client);
+        if (!shared.isEmpty())
+        {
+            return shared;
+        }
+        ItemContainer inv = client.getItemContainer(InventoryID.INVENTORY);
+        if (inv == null || inv.getItems() == null)
+        {
+            return Collections.emptyList();
+        }
+        Widget invWidget = client.getWidget(InterfaceID.Inventory.ITEMS);
+        Widget[] invChildren = getInventorySlotWidgets(invWidget);
+
+        Item[] invItems = inv.getItems();
+        int limit = Math.min(28, invItems.length);
+        List<HelperGearSwitcher.InventoryItemSnapshot> snapshots = new ArrayList<>(limit);
+        for (int slot = 0; slot < limit; slot++)
+        {
+            Item item = invItems[slot];
+            if (item == null || item.getId() <= 0 || item.getQuantity() <= 0)
+            {
+                continue;
+            }
+            int itemId = item.getId();
+            Widget itemWidget = findInventorySlotWidget(invChildren, slot);
+            String[] widgetActions = itemWidget != null ? itemWidget.getActions() : null;
+            ItemComposition comp = client.getItemDefinition(itemId);
+            String itemName = comp != null && comp.getName() != null
+                    ? comp.getName()
+                    : getCachedItemName(itemId, itemWidget != null ? itemWidget.getName() : "");
+            boolean noted = comp != null && comp.getNote() == 799;
+            String[] compActions = comp != null ? comp.getInventoryActions() : null;
+            snapshots.add(new HelperGearSwitcher.InventoryItemSnapshot(
+                    slot,
+                    itemId,
+                    itemName,
+                    noted,
+                    widgetActions,
+                    compActions
+            ));
+        }
+        return snapshots;
+    }
+
+    private void handleAlerts(boolean drankPrayer)
     {
         if (config == null || !config.soundAlerts() || client == null)
         {
             return;
         }
-        if ((isLowHpInCombat() || isLowPrayerInCombat())
+        boolean lowPrayerAlert = isLowPrayerInCombat() && !drankPrayer;
+        if ((isLowHpInCombat() || lowPrayerAlert)
                 && totalTicks - lastLowResourceAlertTick >= ALERT_COOLDOWN_TICKS)
         {
             Rs2SoundAlert.triggerAlert("", config.soundVolume());
