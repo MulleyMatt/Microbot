@@ -85,7 +85,8 @@ import java.util.concurrent.atomic.AtomicLong;
         name = "Route Pathfinder",
         description = "Draws the shortest tile path to a marked destination using all unlocked teleports without auto-walking",
         tags = {"user", "pathfinder", "map", "route", "waypoint", "teleport", "navigation", "helper", "microbot"},
-        enabledByDefault = false
+        enabledByDefault = true,
+        alwaysOn = true
 )
 public class RoutePathfinderPlugin extends Plugin
 {

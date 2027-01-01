@@ -66,8 +66,8 @@ public class RoutePathfinderPluginTest
         PluginDescriptor desc = RoutePathfinderPlugin.class.getAnnotation(PluginDescriptor.class);
         assertNotNull(desc);
         assertTrue(Arrays.asList(desc.tags()).contains("user"));
-        assertFalse(desc.enabledByDefault());
-        assertFalse(desc.alwaysOn());
+        assertTrue(desc.enabledByDefault());
+        assertTrue(desc.alwaysOn());
 
         RoutePathfinderConfig defaults = new RoutePathfinderConfig() {};
         assertEquals(new Keybind(KeyEvent.VK_X, InputEvent.CTRL_DOWN_MASK), defaults.cancelRouteHotkey());

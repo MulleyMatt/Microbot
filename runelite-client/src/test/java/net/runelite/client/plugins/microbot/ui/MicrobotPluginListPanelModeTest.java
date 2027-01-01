@@ -5,6 +5,7 @@ import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.microbot.AlwaysOnPlugins;
 import net.runelite.client.plugins.microbot.agentserver.AgentServerPlugin;
 import net.runelite.client.plugins.microbot.cachewarningfilter.CacheWarningFilterPlugin;
+import net.runelite.client.plugins.microbot.routepathfinder.RoutePathfinderPlugin;
 import net.runelite.client.ui.components.materialtabs.MaterialTab;
 import net.runelite.client.ui.components.materialtabs.MaterialTabGroup;
 import org.junit.Test;
@@ -36,11 +37,14 @@ public class MicrobotPluginListPanelModeTest {
     public void testAlwaysOnUserPluginsAreLocked() {
         PluginDescriptor agentDesc = AgentServerPlugin.class.getAnnotation(PluginDescriptor.class);
         PluginDescriptor cacheDesc = CacheWarningFilterPlugin.class.getAnnotation(PluginDescriptor.class);
+        PluginDescriptor routeDesc = RoutePathfinderPlugin.class.getAnnotation(PluginDescriptor.class);
 
         assertTrue(AlwaysOnPlugins.isLocked(agentDesc));
         assertTrue(AlwaysOnPlugins.isLocked(cacheDesc));
+        assertTrue(AlwaysOnPlugins.isLocked(routeDesc));
         assertTrue(MicrobotPluginListPanel.isUserBuiltPlugin(new AgentServerPlugin()));
         assertTrue(MicrobotPluginListPanel.isUserBuiltPlugin(new CacheWarningFilterPlugin()));
+        assertTrue(MicrobotPluginListPanel.isUserBuiltPlugin(new RoutePathfinderPlugin()));
     }
 
     @Test
