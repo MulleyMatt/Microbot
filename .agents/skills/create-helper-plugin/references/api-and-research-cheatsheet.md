@@ -54,6 +54,8 @@ Always cross-verify every NPC, Object, Item, Animation, Spotanim, Varbit, and In
 | Topic | Do NOT Use (Fails / Deprecated) | Use Instead (Verified Current API) |
 |---|---|---|
 | Skill sprites | Assuming everything is in `SpriteID.Staticons` (`SLAYER`, `HUNTER`, `FARMING`, `CONSTRUCTION` fail to compile) | Check `SpriteID.java` via `git grep` — newer/member skills are in `SpriteID.Staticons2` (e.g. `SpriteID.Staticons2.SLAYER`) |
+| Boss 25x25 sprites | Guessing `SpriteID.IconBoss.<BOSS>` (does not exist) | Use `SpriteID.IconBoss25x25.<BOSS>` (e.g. `SpriteID.IconBoss25x25.MAD_ANGEL = 8359`) |
+| Death Charge & Thralls | Assuming Death Charge is Magic 50 or guessing thrall runes | `MagicAction.DEATH_CHARGE` requires Magic `80`; Superior Thrall (`57`) uses Earth/Death/Cosmic, Lesser Thrall (`38`) uses Air/Mind/Cosmic (see `Rs2Thrall.java`) |
 | `Runes` varbit ID | `Runes.FIRE.getVarbitId()` (does not exist) | `Runes.FIRE.getId()`, `Runes.FIRE.getItemId()`, `Runes.byVarbitId(int)`, `Runes.getComboRunes(Runes)`, `rune.providesRune(target)` |
 | Rune Pouch varbits | Guessing names | `net.runelite.api.gameval.VarbitID.RUNE_POUCH_TYPE_1..4` (`29, 1622, 1623, 14285`) and `RUNE_POUCH_QUANTITY_1..4` (`1624, 1625, 1626, 14286`) — or call `HelperRunePouchUtil` |
 | Bank mirror check | `Rs2Bank.getBankItemCache() != null` (removed) | `Rs2Bank.hasBankMirrorSnapshot()` |
@@ -73,7 +75,7 @@ Always cross-verify every NPC, Object, Item, Animation, Spotanim, Varbit, and In
 | GE offer prices | Assigning `GrandExchangeOffer.getPrice()` directly to `int` (lossy conversion from `long`) | Store prices as `long` and read `VarPlayerID.GE_NEWOFFER_PRICE` with `client.getVarpLongValue(...)` |
 | Graphics objects deque | Importing `java.util.Deque` for `worldView.getGraphicsObjects()` | Use `net.runelite.api.Deque<GraphicsObject>` |
 | `NewMenuEntry` opcode in tests | Calling `entry.getOpcode()` (does not exist) | Call `entry.getType()` and compare against `MenuAction` (e.g., `assertEquals(MenuAction.CC_OP, entry.getType())`) |
-| Non-obvious `ItemID` / `VarbitID` names | Guessing `ItemID.FIRE_CAPE`, `ItemID.RUNE_POUCH`, `ItemID.BANDOS_TASSETS`, or `VarbitID.KARAMJA_DIARY_HARD_COMPLETE` | Verify via `git grep` in `gameval/`: `ItemID.TZHAAR_CAPE_FIRE`, `ItemID.BH_RUNE_POUCH`, `ItemID.BANDOS_SKIRT` (`11834`), `VarbitID.ATJUN_HARD_DONE` (`3611`) |
+| Non-obvious `ItemID` / `VarbitID` names | Guessing `ItemID.FIRE_CAPE`, `ItemID.RUNE_POUCH`, `ItemID.BANDOS_TASSETS`, `ItemID.BURNING_CLAWS`, `ItemID.ANCIENT_MACE`, or `VarbitID.KARAMJA_DIARY_HARD_COMPLETE` | Verify via `git grep` in `gameval/`: `ItemID.TZHAAR_CAPE_FIRE`, `ItemID.BH_RUNE_POUCH`, `ItemID.BANDOS_SKIRT` (`11834`), `ItemID.BONE_CLAWS` (`29577`), `ItemID.ANCIENT_GOBLIN_MACE` (`11061`), `VarbitID.ATJUN_HARD_DONE` (`3611`) |
 
 ### Verified Repo Paths & Test Classes (Do Not Guess)
 

@@ -117,6 +117,10 @@ public final class BossEncounterRegistry
         putRegions(regions, maggotKing, 11645);
         putNpcs(npcs, maggotKing, "Maggot King");
 
+        EncounterInfo madAngel = boss("Mad Angel");
+        putRegions(regions, madAngel, 10018);
+        putNpcs(npcs, madAngel, "Mad Angel");
+
         EncounterInfo zulrah = boss("Zulrah");
         putRegions(regions, zulrah, 9007);
         putNpcs(npcs, zulrah, "Zulrah");

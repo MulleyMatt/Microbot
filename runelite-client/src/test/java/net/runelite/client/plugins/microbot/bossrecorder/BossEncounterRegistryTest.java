@@ -25,6 +25,8 @@ public class BossEncounterRegistryTest
         assertRegionMatches(10595, "The Whisperer", false, false, false);
 
         assertRegionMatches(11645, "Maggot King", false, false, false);
+        assertRegionMatches(10018, "Mad Angel", false, false, false);
+        assertNpcMatches("Mad Angel", "Mad Angel");
         assertRegionMatches(5269, "Doom of Mokhaiotl", true, false, true);
         assertNull(BossEncounterRegistry.matchRegion(5269, false, false, EMPTY));
         EncounterInfo instancedDoom = BossEncounterRegistry.matchRegion(5269, true, false, EMPTY);
