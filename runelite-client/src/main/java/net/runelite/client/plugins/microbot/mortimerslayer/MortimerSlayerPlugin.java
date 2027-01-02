@@ -5,15 +5,20 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.Skill;
 import net.runelite.api.events.ClientTick;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WidgetClosed;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
@@ -31,6 +36,7 @@ import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.Mortim
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.MortimerModifierType;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.MortimerStateSnapshot;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.OfferedTaskChoice;
+import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.SpecialItemCheckResult;
 import net.runelite.client.plugins.microbot.mortimerslayer.overlays.MortimerActiveTaskHudOverlay;
 import net.runelite.client.plugins.microbot.mortimerslayer.overlays.MortimerChoiceHudOverlay;
 import net.runelite.client.plugins.microbot.mortimerslayer.overlays.MortimerChoiceWidgetOverlay;
@@ -45,7 +51,10 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Slf4j
 @PluginDescriptor(
@@ -206,6 +215,19 @@ public class MortimerSlayerPlugin extends Plugin
     public void onGameTick(GameTick event)
     {
         refreshState();
+    }
+
+    @Subscribe
+    public void onItemContainerChanged(ItemContainerChanged event)
+    {
+        int id = event.getContainerId();
+        if (id == InventoryID.WORN || id == InventoryID.INV)
+        {
+            if (client != null && client.getGameState() == GameState.LOGGED_IN)
+            {
+                refreshState();
+            }
+        }
     }
 
     @Subscribe
@@ -470,6 +492,7 @@ public class MortimerSlayerPlugin extends Plugin
                 .displayedMax(remaining)
                 .build();
         EvaluatedTaskChoice eval = MortimerTaskEvaluator.evaluateTask(asOffered, effectiveGoal, avail);
+        List<SpecialItemCheckResult> specialChecks = evaluateSpecialItems(task);
 
         return ActiveMortimerTask.builder()
                 .task(task)
@@ -477,7 +500,61 @@ public class MortimerSlayerPlugin extends Plugin
                 .remaining(remaining)
                 .initialAmount(initialAmount)
                 .evaluation(eval)
+                .specialItemChecks(specialChecks)
                 .build();
+    }
+
+    private List<SpecialItemCheckResult> evaluateSpecialItems(MortimerTask task)
+    {
+        if (MortimerSpecialItemChecker.getRequirementsFor(task).isEmpty())
+        {
+            return Collections.emptyList();
+        }
+        Set<Integer> wornIds = new HashSet<>();
+        Set<String> wornNames = new HashSet<>();
+        collectContainerItems(InventoryID.WORN, wornIds, wornNames);
+
+        Set<Integer> invIds = new HashSet<>();
+        Set<String> invNames = new HashSet<>();
+        collectContainerItems(InventoryID.INV, invIds, invNames);
+
+        boolean kourendElite = client.getVarbitValue(VarbitID.KOUREND_DIARY_ELITE_COMPLETE) == 1;
+        return MortimerSpecialItemChecker.evaluate(task, wornIds, wornNames, invIds, invNames, kourendElite);
+    }
+
+    private void collectContainerItems(int containerId, Set<Integer> outIds, Set<String> outLowerNames)
+    {
+        ItemContainer container = client.getItemContainer(containerId);
+        if (container == null)
+        {
+            return;
+        }
+        Item[] items = container.getItems();
+        if (items == null)
+        {
+            return;
+        }
+        for (Item item : items)
+        {
+            if (item == null || item.getId() <= 0)
+            {
+                continue;
+            }
+            int itemId = item.getId();
+            outIds.add(itemId);
+            try
+            {
+                ItemComposition comp = client.getItemDefinition(itemId);
+                if (comp != null && comp.getName() != null)
+                {
+                    outLowerNames.add(comp.getName().toLowerCase(Locale.ROOT));
+                }
+            }
+            catch (RuntimeException ex)
+            {
+                log.debug("Failed to resolve item definition for {}", itemId, ex);
+            }
+        }
     }
 
     private MortimerTask resolveTaskBySlayerId(int slayerTaskId)
@@ -679,6 +756,7 @@ public class MortimerSlayerPlugin extends Plugin
                 || varbitId == VarbitID.SLAYER_CHOOSE_TASK_3_MODIFIER_VALUE
                 || varbitId == VarbitID.SLAYER_CHOOSE_TASK_1_MODIFIER_NEGATIVE
                 || varbitId == VarbitID.SLAYER_CHOOSE_TASK_2_MODIFIER_NEGATIVE
-                || varbitId == VarbitID.SLAYER_CHOOSE_TASK_3_MODIFIER_NEGATIVE;
+                || varbitId == VarbitID.SLAYER_CHOOSE_TASK_3_MODIFIER_NEGATIVE
+                || varbitId == VarbitID.KOUREND_DIARY_ELITE_COMPLETE;
     }
 }

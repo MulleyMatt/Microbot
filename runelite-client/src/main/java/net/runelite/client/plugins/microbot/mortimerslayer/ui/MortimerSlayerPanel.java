@@ -9,6 +9,7 @@ import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.Mortim
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.MortimerTaskCategory;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerSlayerConfig;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerSlayerPlugin;
+import net.runelite.client.plugins.microbot.mortimerslayer.MortimerSpecialItemChecker;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerTask;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerTaskEvaluator;
 import net.runelite.client.ui.ColorScheme;
@@ -595,6 +596,16 @@ public class MortimerSlayerPanel extends PluginPanel
         method.setForeground(COLOR_SUBTLE);
         method.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.add(method);
+
+        String itemsSummary = MortimerSpecialItemChecker.formatAllLabelsSummary(task);
+        if (itemsSummary != null)
+        {
+            JLabel itemsLabel = new JLabel("<html><body style='width:185px'>Items: " + itemsSummary + "</body></html>");
+            itemsLabel.setFont(FontManager.getRunescapeSmallFont());
+            itemsLabel.setForeground(COLOR_WARN);
+            itemsLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+            card.add(itemsLabel);
+        }
 
         return card;
     }

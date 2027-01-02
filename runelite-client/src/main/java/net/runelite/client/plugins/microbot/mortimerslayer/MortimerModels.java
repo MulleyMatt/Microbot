@@ -7,6 +7,7 @@ import java.awt.Color;
 import java.awt.Rectangle;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Immutable data models and enums for the Mortimer Slayer Helper plugin.
@@ -205,6 +206,49 @@ public final class MortimerModels
         }
     }
 
+    public enum RequirementSeverity
+    {
+        REQUIRED,
+        RECOMMENDED
+    }
+
+    public enum ItemCarryMode
+    {
+        MUST_EQUIP,
+        EQUIP_OR_INVENTORY
+    }
+
+    public enum ItemCheckStatus
+    {
+        SATISFIED,
+        IN_INVENTORY_NEEDS_EQUIP,
+        MISSING,
+        UNKNOWN
+    }
+
+    @Value
+    @Builder
+    public static class SpecialItemRequirement
+    {
+        String displayLabel;
+        String detailNote;
+        RequirementSeverity severity;
+        ItemCarryMode carryMode;
+        Set<Integer> acceptedItemIds;
+        boolean acceptsAnySlayerHelm;
+        boolean satisfiedByKourendElite;
+        List<String> acceptedNameSubstrings;
+    }
+
+    @Value
+    @Builder
+    public static class SpecialItemCheckResult
+    {
+        SpecialItemRequirement requirement;
+        ItemCheckStatus status;
+        String statusBadge;
+    }
+
     @Value
     @Builder
     public static class MethodAvailability
@@ -352,6 +396,8 @@ public final class MortimerModels
         int remaining;
         int initialAmount;
         EvaluatedTaskChoice evaluation;
+        @Builder.Default
+        List<SpecialItemCheckResult> specialItemChecks = Collections.emptyList();
     }
 
     @Value

@@ -5,6 +5,7 @@ import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.Evalua
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerModels.MortimerStateSnapshot;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerSlayerConfig;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerSlayerPlugin;
+import net.runelite.client.plugins.microbot.mortimerslayer.MortimerSpecialItemChecker;
 import net.runelite.client.plugins.microbot.mortimerslayer.MortimerTaskEvaluator;
 import net.runelite.client.ui.overlay.OverlayPanel;
 import net.runelite.client.ui.overlay.OverlayPosition;
@@ -142,6 +143,20 @@ public class MortimerChoiceHudOverlay extends OverlayPanel
                         .right(eval.getBestAfkMethod().getAfkTier().getShortLabel())
                         .rightColor(eval.getBestAfkMethod().getAfkTier().getColor())
                         .build());
+            }
+
+            if (config.showSpecialItemReminders())
+            {
+                String needSummary = MortimerSpecialItemChecker.formatCompactRequiredSummary(eval.getOffered().getTask());
+                if (needSummary != null)
+                {
+                    panelComponent.getChildren().add(LineComponent.builder()
+                            .left("Need:")
+                            .leftColor(WARN_COLOR)
+                            .right(needSummary)
+                            .rightColor(WARN_COLOR)
+                            .build());
+                }
             }
 
             if (eval.getReason() != null && !eval.getReason().isEmpty())

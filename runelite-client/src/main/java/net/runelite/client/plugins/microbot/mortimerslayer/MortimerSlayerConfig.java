@@ -179,11 +179,23 @@ public interface MortimerSlayerConfig extends Config
     }
 
     @ConfigItem(
+            keyName = "showSpecialItemReminders",
+            name = "Special Slayer Item Reminders",
+            description = "Show required and recommended special Slayer items with live worn/inventory status.",
+            section = displaySection,
+            position = 4
+    )
+    default boolean showSpecialItemReminders()
+    {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = "bestPickColor",
             name = "Best Pick Color",
             description = "Highlight color for the #1 recommended task.",
             section = displaySection,
-            position = 4
+            position = 5
     )
     default Color bestPickColor()
     {
@@ -195,7 +207,7 @@ public interface MortimerSlayerConfig extends Config
             name = "Most AFK Color",
             description = "Highlight color for the most AFKable offered task when different from Best Pick.",
             section = displaySection,
-            position = 5
+            position = 6
     )
     default Color mostAfkColor()
     {
@@ -207,7 +219,7 @@ public interface MortimerSlayerConfig extends Config
             name = "Block Warning Color",
             description = "Highlight color for tasks recommended for Mortimer's block list.",
             section = displaySection,
-            position = 6
+            position = 7
     )
     default Color blockWarningColor()
     {
