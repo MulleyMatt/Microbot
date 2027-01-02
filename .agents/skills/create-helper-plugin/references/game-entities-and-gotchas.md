@@ -9,7 +9,7 @@ Verified NPC, Object, Item, Animation, Spotanim, Varbit, VarPlayer, and Interfac
 | [`entities/bosses-vampyrium.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/bosses-vampyrium.md) | The Blood Moon Rises (MYQ6), Maggot King, Aranei Scout Rescue & Sangvesti Bank Chest |
 | [`entities/raids-waves-and-delve.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/raids-waves-and-delve.md) | Fortis Colosseum, Tombs of Amascut, Doom of Mokhaiotl, Chambers of Xeric & Great Olm |
 | [`entities/skilling-and-sailing.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/skilling-and-sailing.md) | Woodcutting & Redwoods, Farming & Herb Patches, Mage Training Arena & Lumbridge Hard Diary, Barbarian Fishing, Ardy Knight Thieving, Sailing 1-62 Helper |
-| [`entities/ui-ge-and-navigation.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/ui-ge-and-navigation.md) | Chat Filtering via CS2 & Logback, Grand Exchange Offer Setup & Numeric Prompt, Route Pathfinder / World Map / Minimap |
+| [`entities/ui-ge-and-navigation.md`](file:///c:/DEV/Microbot/.agents/skills/create-helper-plugin/references/entities/ui-ge-and-navigation.md) | Chat Filtering via CS2 & Logback, Grand Exchange Offer Setup & Numeric Prompt, Route Pathfinder / World Map / Minimap, Mortimer Slayer Master & Task Choice UI |
 
 ## Maintenance Rules
 
